@@ -13,7 +13,8 @@ final class StrabismusLabSmokeTests: XCTestCase {
             codingScheme: .mSequence,
             searchRadiusFraction: 0.80,
             chipDurationMs: 125,
-            stimulusDiameterMm: 22.0,
+            stimulusDiameterMm: 32.0,
+            fixationDotDiameterMm: 2.8,
             nearDurationSec: 8,
             farDurationSec: 8,
             pursuitDurationSec: 9,
@@ -21,16 +22,21 @@ final class StrabismusLabSmokeTests: XCTestCase {
             includeFar: false,
             includeCover: true,
             includePursuit: false,
-            lightOffsetXMm: 0.0,
-            lightOffsetYMm: 22.0,
+            lightOffsetXMm: 7.3,
+            lightOffsetYMm: 27.0,
             targetDistanceCm: 25.0,
             distanceToleranceCm: 3.0,
             autoStartWhenReady: true
         )
         XCTAssertEqual(cfg.searchRadiusFraction, 0.80, accuracy: 0.0001)
         XCTAssertEqual(cfg.targetDistanceCm, 25.0, accuracy: 0.0001)
+        XCTAssertEqual(cfg.stimulusDiameterMm, 32.0, accuracy: 0.0001)
+        XCTAssertEqual(cfg.fixationDotDiameterMm, 2.8, accuracy: 0.0001)
+        XCTAssertEqual(cfg.lightOffsetYMm, 27.0, accuracy: 0.0001)
         XCTAssertEqual(cfg.activeStages.count, 2)
         XCTAssertEqual(cfg.withPreset(preset: .fullLab).activeStages.count, 4)
+        XCTAssertEqual(StrabismusLabStore.defaultLightOffsetXMm(for: "iPhone15,2"), 7.3, accuracy: 0.01)
+        XCTAssertEqual(StrabismusLabStore.defaultLightOffsetXMm(for: "iPhone14,2"), 0.0, accuracy: 0.01)
     }
 
     func testDatasetDistanceSupervisorArmingAndAbort() {

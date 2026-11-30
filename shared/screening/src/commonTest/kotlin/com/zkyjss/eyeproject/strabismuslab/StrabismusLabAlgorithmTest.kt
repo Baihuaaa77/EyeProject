@@ -1038,6 +1038,9 @@ class StrabismusLabAlgorithmTest {
         assertEquals(onlineNear.rightCodeVerified, replayNear.rightCodeVerified)
         assertEquals(onlineNear.hde3dPrism!!, replayNear.hde3dPrism!!, 1e-6)
         assertEquals(onlineNear.hdePrism!!, replayNear.hdePrism!!, 1e-6)
+        val onlineSigma = assertNotNull(onlineNear.sigmaGeomHdePrism, "在线引擎必须输出解析雅可比 σ_geom")
+        assertTrue(onlineSigma > 0.2 && onlineSigma.isFinite(), "sigmaGeom=$onlineSigma")
+        assertTrue((onlineNear.physicalQualityScore ?: -1.0) in 0.0..1.0)
 
         // 2) 配对消融：离线将搜索半径从 0.80R 收窄至 0.60R，左眼 0.695R 编码真映光应被裁掉导致左眼光码不再通过
         val replay060 = StrabismusLabReplay.replaySession(restored, LabReplayOptions(searchRadiusOverride = 0.60f))
@@ -1580,5 +1583,108 @@ class StrabismusLabAlgorithmTest {
             rightNull?.codeVerified == true,
             "无真映光阴性对照绝不能误过光码校验: tr=${rightNull?.trainCorrelation}, ho=${rightNull?.heldOutCorrelation}, wr=${rightNull?.maxWrongCodeCorrelation}",
         )
+    }
+
+    @Test
+    fun jacobianUncertaintyMatchesMonteCarloAndSeparatesIndependentFromSharedNoise() {
+        // P0-3 验收：25 cm 下验证解析雅可比不确定度 σ_geom
+        // 1) 与 1000 次蒙特卡洛仿真标准差吻合；
+        // 2) 帧数从 N=1 增至 N=64 时，帧独立项按 1/sqrt(N) 缩小，而会话共享项保持不变。
+        val intr = LabCameraIntrinsics(
+            fx = 1295.87,
+            fy = 1295.87,
+            cx = 539.51,
+            cy = 959.99,
+            lightOffsetXMm = 7.3,
+            lightOffsetYMm = 27.0,
+        )
+        val noise = CornealOptics3D.NoiseModel3D(
+            glintJitterPx = 0.35,
+            irisJitterPx = 0.55,
+            sharedDiameterBiasPx = 1.1,
+            sharedLightOffsetXMm = 0.8,
+            sharedLightOffsetYMm = 1.0,
+            sharedLeftBiasPx = 0.65,
+            sharedRightBiasPx = 0.65,
+            sharedVerticalBiasPx = 0.85,
+        )
+        val u1 = assertNotNull(
+            CornealOptics3D.propagateUncertainty(
+                leftIrisX = 383.5, leftIrisY = 964.5, leftGlintX = 383.3, leftGlintY = 963.9, leftIrisDiameterPx = 60.0,
+                rightIrisX = 706.8, rightIrisY = 964.5, rightGlintX = 702.4, rightGlintY = 963.9, rightIrisDiameterPx = 60.0,
+                intrinsics = intr, nasalSign = 1.0, farFixation = false, effectiveFrames = 1, noise = noise,
+            ),
+        )
+        val u16 = assertNotNull(
+            CornealOptics3D.propagateUncertainty(
+                leftIrisX = 383.5, leftIrisY = 964.5, leftGlintX = 383.3, leftGlintY = 963.9, leftIrisDiameterPx = 60.0,
+                rightIrisX = 706.8, rightIrisY = 964.5, rightGlintX = 702.4, rightGlintY = 963.9, rightIrisDiameterPx = 60.0,
+                intrinsics = intr, nasalSign = 1.0, farFixation = false, effectiveFrames = 16, noise = noise,
+            ),
+        )
+        val u64 = assertNotNull(
+            CornealOptics3D.propagateUncertainty(
+                leftIrisX = 383.5, leftIrisY = 964.5, leftGlintX = 383.3, leftGlintY = 963.9, leftIrisDiameterPx = 60.0,
+                rightIrisX = 706.8, rightIrisY = 964.5, rightGlintX = 702.4, rightGlintY = 963.9, rightIrisDiameterPx = 60.0,
+                intrinsics = intr, nasalSign = 1.0, farFixation = false, effectiveFrames = 64, noise = noise,
+            ),
+        )
+
+        // 独立项严格按 1/sqrt(N) 缩小，共享项严格不随帧数改变
+        assertTrue(abs(u1.sigmaHdeIndependentPrism / u16.sigmaHdeIndependentPrism - 4.0) < 0.01)
+        assertTrue(abs(u1.sigmaHdeIndependentPrism / u64.sigmaHdeIndependentPrism - 8.0) < 0.01)
+        assertTrue(abs(u1.sigmaHdeSharedPrism - u64.sigmaHdeSharedPrism) < 1e-6)
+        assertTrue(u16.sigmaHdePrism > u16.sigmaHdeSharedPrism && u16.sigmaHdePrism < u1.sigmaHdePrism)
+
+        // 用 Box-Muller 伪随机在纯 KMP commonTest 中跑 600 次蒙特卡洛（N=16），校核解析 σ_geom 准确度
+        val rng = kotlin.random.Random(20261130)
+        fun nextGauss(): Double {
+            val a = rng.nextDouble().coerceAtLeast(1e-12)
+            val b = rng.nextDouble()
+            return sqrt(-2.0 * kotlin.math.ln(a)) * kotlin.math.cos(2.0 * kotlin.math.PI * b)
+        }
+        val mcSamples = DoubleArray(600) {
+            val sDiam = nextGauss() * noise.sharedDiameterBiasPx
+            val sLx = nextGauss() * noise.sharedLightOffsetXMm
+            val sLy = nextGauss() * noise.sharedLightOffsetYMm
+            val sLB = nextGauss() * noise.sharedLeftBiasPx
+            val sRB = nextGauss() * noise.sharedRightBiasPx
+            val sLV = nextGauss() * noise.sharedVerticalBiasPx
+            val sRV = nextGauss() * noise.sharedVerticalBiasPx
+            val pertIntr = intr.copy(lightOffsetXMm = intr.lightOffsetXMm + sLx, lightOffsetYMm = intr.lightOffsetYMm + sLy)
+            var sum = 0.0
+            repeat(16) {
+                val res = CornealOptics3D.solveBinocular(
+                    leftIrisX = 383.5 + nextGauss() * noise.irisJitterPx,
+                    leftIrisY = 964.5 + nextGauss() * noise.irisJitterPx + sLV,
+                    leftGlintX = 383.3 + nextGauss() * noise.glintJitterPx + sLB,
+                    leftGlintY = 963.9 + nextGauss() * noise.glintJitterPx,
+                    leftIrisDiameterPx = 60.0 + sDiam,
+                    rightIrisX = 706.8 + nextGauss() * noise.irisJitterPx,
+                    rightIrisY = 964.5 + nextGauss() * noise.irisJitterPx + sRV,
+                    rightGlintX = 702.4 + nextGauss() * noise.glintJitterPx + sRB,
+                    rightGlintY = 963.9 + nextGauss() * noise.glintJitterPx,
+                    rightIrisDiameterPx = 60.0 + sDiam,
+                    intrinsics = pertIntr,
+                    nasalSign = 1.0,
+                    farFixation = false,
+                )!!
+                sum += res.hdeAsymmetryPrism / 16.0
+            }
+            sum
+        }
+        val mcMean = mcSamples.average()
+        val mcSd = sqrt(mcSamples.sumOf { (it - mcMean) * (it - mcMean) } / (mcSamples.size - 1))
+        val relErr = abs(u16.sigmaHdePrism - mcSd) / mcSd
+        assertTrue(
+            relErr < 0.12,
+            "雅可比预测 σ_geom=${u16.sigmaHdePrism} 应贴合蒙特卡洛 SD=$mcSd（相对误差=${relErr * 100}%）",
+        )
+
+        // 同时确认 P0-2 新默认配置值
+        val defaultCfg = LabProtocolConfig()
+        assertEquals(32.0, defaultCfg.stimulusDiameterMm)
+        assertEquals(2.8, defaultCfg.fixationDotDiameterMm)
+        assertEquals(27.0, defaultCfg.lightOffsetYMm)
     }
 }

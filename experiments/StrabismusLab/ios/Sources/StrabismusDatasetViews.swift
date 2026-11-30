@@ -285,10 +285,11 @@ struct LabDatasetCaptureView: View {
                     .onAppear { store.onDisplayTick() }
                     .onChange(of: context.date) { _ in store.onDisplayTick() }
 
-                // 顶部编码白点（仅在 `.recording` 阶段按 60Hz 严格同步亮灭）
+                // 顶部编码白点（P0-2：与主采集 1:1 对齐的 32 mm 静态白点 + 中心 2.8 mm 黑色固视点）
                 if store.datasetPhase == .recording {
                     let lum = Double(min(1, max(0, store.renderedIntensity)))
-                    let dotPt = CGFloat(min(140, max(28, store.config.stimulusDiameterMm * 6.3)))
+                    let dotPt = CGFloat(min(220, max(28, store.config.stimulusDiameterMm * 6.05)))
+                    let fixPt = CGFloat(min(26, max(0, store.config.fixationDotDiameterMm * 6.05)))
                     VStack {
                         ZStack {
                             Circle()
@@ -298,7 +299,16 @@ struct LabDatasetCaptureView: View {
                                 .fill(Color(white: lum))
                                 .frame(width: dotPt, height: dotPt)
                                 .transaction { $0.animation = nil }
-                            if lum > 0.5 {
+                            if fixPt >= 4 {
+                                Circle()
+                                    .fill(Color.black)
+                                    .frame(width: fixPt, height: fixPt)
+                                if lum > 0.5 {
+                                    Circle()
+                                        .fill(LabPalette.accent.opacity(0.75))
+                                        .frame(width: 2.5, height: 2.5)
+                                }
+                            } else if lum > 0.5 {
                                 Circle().fill(LabPalette.accent.opacity(0.45)).frame(width: 2.5, height: 2.5)
                             }
                         }

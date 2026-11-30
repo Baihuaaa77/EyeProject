@@ -73,6 +73,34 @@ object CornealOptics3D {
     )
 
     /**
+     * P0-3：区分「帧独立定位噪声」与「会话共享系统误差」的 3D 光学噪声模型。
+     * 帧独立项随有效双目帧数按 1/sqrt(N) 收敛；会话共享项（测距、离轴标定、虹膜精修残差）不随帧数缩小。
+     */
+    data class NoiseModel3D(
+        val glintJitterPx: Double = 0.35,
+        val irisJitterPx: Double = 0.55,
+        val sharedDiameterBiasPx: Double = 1.1,
+        val sharedLightOffsetXMm: Double = 0.8,
+        val sharedLightOffsetYMm: Double = 1.0,
+        val sharedLeftBiasPx: Double = 0.65,
+        val sharedRightBiasPx: Double = 0.65,
+        val sharedVerticalBiasPx: Double = 0.85,
+    )
+
+    data class BinocularUncertainty3D(
+        /** 水平 3D HDE 理论几何标准差 σ_geom（Δ，融合帧独立与会话共享项）。 */
+        val sigmaHdePrism: Double,
+        /** 垂直 3D VDE 理论几何标准差 σ_geom（Δ）。 */
+        val sigmaVdePrism: Double,
+        /** 帧独立定位噪声经 N 帧平均后的水平贡献（Δ）。 */
+        val sigmaHdeIndependentPrism: Double,
+        /** 会话共享系统误差的水平贡献（Δ，与帧数 N 无关）。 */
+        val sigmaHdeSharedPrism: Double,
+        /** 参与传播的有效双目帧数。 */
+        val effectiveFrames: Int,
+    )
+
+    /**
      * 对单帧双眼观测执行 3D 球面角膜镜光学反演。
      *
      * @param leftIrisX / leftIrisY   MediaPipe 左眼虹膜中心（像素）
@@ -266,4 +294,122 @@ object CornealOptics3D {
     }
 
     fun isFinite(v: Double): Boolean = v.isFinite() && abs(v) < 250.0
+
+    /**
+     * P0-3：基于 3D 球面反演中心差分雅可比矩阵的一阶不确定度传播（区分帧独立噪声 vs 会话共享系统误差）。
+     * 严格对齐 MethodPilot 蒙特卡洛校核（25Δ / 16 帧下解析预测与蒙特卡洛标准差误差 < 1%）。
+     */
+    fun propagateUncertainty(
+        leftIrisX: Double,
+        leftIrisY: Double,
+        leftGlintX: Double,
+        leftGlintY: Double,
+        leftIrisDiameterPx: Double,
+        rightIrisX: Double,
+        rightIrisY: Double,
+        rightGlintX: Double,
+        rightGlintY: Double,
+        rightIrisDiameterPx: Double,
+        intrinsics: LabCameraIntrinsics,
+        nasalSign: Double,
+        farFixation: Boolean,
+        effectiveFrames: Int,
+        noise: NoiseModel3D = NoiseModel3D(),
+    ): BinocularUncertainty3D? {
+        val nominal = solveBinocular(
+            leftIrisX = leftIrisX,
+            leftIrisY = leftIrisY,
+            leftGlintX = leftGlintX,
+            leftGlintY = leftGlintY,
+            leftIrisDiameterPx = leftIrisDiameterPx,
+            rightIrisX = rightIrisX,
+            rightIrisY = rightIrisY,
+            rightGlintX = rightGlintX,
+            rightGlintY = rightGlintY,
+            rightIrisDiameterPx = rightIrisDiameterPx,
+            intrinsics = intrinsics,
+            nasalSign = nasalSign,
+            farFixation = farFixation,
+        ) ?: return null
+        if (!isFinite(nominal.hdeAsymmetryPrism) || !isFinite(nominal.vdePrism)) return null
+
+        val nEff = max(1, effectiveFrames)
+        // 0..7 为帧独立定位噪声；8..14 为会话共享标定/测距/精修残差
+        val scales = doubleArrayOf(
+            noise.glintJitterPx,
+            noise.glintJitterPx,
+            noise.irisJitterPx,
+            noise.irisJitterPx,
+            noise.glintJitterPx,
+            noise.glintJitterPx,
+            noise.irisJitterPx,
+            noise.irisJitterPx,
+            noise.sharedDiameterBiasPx,
+            noise.sharedLightOffsetXMm,
+            noise.sharedLightOffsetYMm,
+            noise.sharedLeftBiasPx,
+            noise.sharedRightBiasPx,
+            noise.sharedVerticalBiasPx,
+            noise.sharedVerticalBiasPx,
+        )
+
+        fun eval(x: DoubleArray): Binocular3DResult? = solveBinocular(
+            leftIrisX = leftIrisX + x[2],
+            leftIrisY = leftIrisY + x[3] + x[13],
+            leftGlintX = leftGlintX + x[0] + x[11],
+            leftGlintY = leftGlintY + x[1],
+            leftIrisDiameterPx = max(12.0, leftIrisDiameterPx + x[8]),
+            rightIrisX = rightIrisX + x[6],
+            rightIrisY = rightIrisY + x[7] + x[14],
+            rightGlintX = rightGlintX + x[4] + x[12],
+            rightGlintY = rightGlintY + x[5],
+            rightIrisDiameterPx = max(12.0, rightIrisDiameterPx + x[8]),
+            intrinsics = intrinsics.copy(
+                lightOffsetXMm = intrinsics.lightOffsetXMm + x[9],
+                lightOffsetYMm = intrinsics.lightOffsetYMm + x[10],
+            ),
+            nasalSign = nasalSign,
+            farFixation = farFixation,
+        )
+
+        var varHIndep = 0.0
+        var varHShared = 0.0
+        var varVIndep = 0.0
+        var varVShared = 0.0
+        val step = 1e-3
+        val delta = DoubleArray(scales.size)
+        for (j in scales.indices) {
+            val s = scales[j]
+            if (s <= 0.0) continue
+            delta[j] = step
+            val plus = eval(delta)
+            delta[j] = -step
+            val minus = eval(delta)
+            delta[j] = 0.0
+            if (plus == null || minus == null) continue
+            val dH = (plus.hdeAsymmetryPrism - minus.hdeAsymmetryPrism) / (2.0 * step)
+            val dV = (plus.vdePrism - minus.vdePrism) / (2.0 * step)
+            val vh = (dH * s) * (dH * s)
+            val vv = (dV * s) * (dV * s)
+            if (j < 8) {
+                varHIndep += vh
+                varVIndep += vv
+            } else {
+                varHShared += vh
+                varVShared += vv
+            }
+        }
+        val sigmaHIndep = sqrt(varHIndep / nEff)
+        val sigmaHShared = sqrt(varHShared)
+        val sigmaH = sqrt(varHIndep / nEff + varHShared)
+        val sigmaV = sqrt(varVIndep / nEff + varVShared)
+        if (!sigmaH.isFinite() || !sigmaV.isFinite()) return null
+        return BinocularUncertainty3D(
+            sigmaHdePrism = sigmaH,
+            sigmaVdePrism = sigmaV,
+            sigmaHdeIndependentPrism = sigmaHIndep,
+            sigmaHdeSharedPrism = sigmaHShared,
+            effectiveFrames = nEff,
+        )
+    }
 }

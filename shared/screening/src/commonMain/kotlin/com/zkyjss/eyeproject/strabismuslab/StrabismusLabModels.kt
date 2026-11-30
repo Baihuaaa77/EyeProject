@@ -53,9 +53,9 @@ data class LabCameraIntrinsics(
     val fy: Double = 0.0,
     val cx: Double = 0.0,
     val cy: Double = 0.0,
-    /** 屏幕白点中心相对前置相机光学中心的物理偏移（mm，相机坐标系：+x 向右，+y 向下）。 */
+    /** 屏幕白点中心相对前置相机光学中心的物理偏移（mm，非镜像相机坐标系：+x 向右，+y 向下）。 */
     val lightOffsetXMm: Double = 0.0,
-    val lightOffsetYMm: Double = 22.0,
+    val lightOffsetYMm: Double = 27.0,
 ) {
     val isValid: Boolean get() = fx > 10.0 && fy > 10.0
 }
@@ -71,8 +71,10 @@ data class LabProtocolConfig(
     val searchRadiusFraction: Float = 0.80f,
     /** 默认 125ms × 64 码元 = 8s 完整 6 位 m-序列（EXP-003 25cm 实测验证）。 */
     val chipDurationMs: Long = 125L,
-    /** 与双端 140pt/dp 绘制上限严格对齐的真实白点物理直径（mm，约 22.0mm）。 */
-    val stimulusDiameterMm: Double = 22.0,
+    /** P0-2：静态放大至 32.0 mm 固定白点（映光面积较 22 mm 提升 2.1 倍；采集中禁止动态缩放）。 */
+    val stimulusDiameterMm: Double = 32.0,
+    /** P0-2：白点正中央黑色固视点直径（mm，面积占比 <0.8%，抑制固视游移而不损映光能量）。 */
+    val fixationDotDiameterMm: Double = 2.8,
     val nearDurationSec: Int = 8,
     val farDurationSec: Int = 8,
     val pursuitDurationSec: Int = 9,
@@ -80,9 +82,9 @@ data class LabProtocolConfig(
     val includeFar: Boolean = false,
     val includeCover: Boolean = true,
     val includePursuit: Boolean = false,
-    /** 屏幕白点中心相对前摄镜头中心的物理偏移（mm），用于 3D 球面光学离轴补偿。 */
+    /** 屏幕白点中心相对前摄镜头中心的物理偏移（mm），用于 3D 球面光学离轴补偿（32 mm 白点中心下移 +5 mm 至 27 mm）。 */
     val lightOffsetXMm: Double = 0.0,
-    val lightOffsetYMm: Double = 22.0,
+    val lightOffsetYMm: Double = 27.0,
     /** 全流程统一光学工作距离（cm，EXP-003 消融确定 25 cm 为消费级前摄最优平衡点）。 */
     val targetDistanceCm: Float = 25f,
     /** 目标距离绿色容差（±cm）。 */
@@ -294,6 +296,13 @@ data class LabAlignmentMetrics(
     val hde3dCi95HalfPrism: Double? = null,
     val vde3dCi95HalfPrism: Double? = null,
     val hdeVergence3dPrism: Double? = null,
+    /** P0-3：解析雅可比传播的 3D 水平/垂直理论几何标准差 σ_geom（Δ，区分帧独立与会话共享误差）。 */
+    val sigmaGeomHdePrism: Double? = null,
+    val sigmaGeomVdePrism: Double? = null,
+    val sigmaGeomIndependentPrism: Double? = null,
+    val sigmaGeomSharedPrism: Double? = null,
+    /** P0-3：融合 σ_geom、光码留出相关与有效帧数的物理质量门控分（[0, 1]，支撑 Risk-Coverage 曲线）。 */
+    val physicalQualityScore: Double? = null,
     val stableOnOnly: Boolean = false,
     val validBinocularFrames: Int = 0,
     val totalStageFrames: Int = 0,
@@ -361,7 +370,7 @@ data class LabSessionReport(
     val sessionId: String,
     val createdAtMs: Long,
     val schemaVersion: Int = 2,
-    val algorithmVersion: String = "strabismus-lab-v1.0.2-ptmf-limb",
+    val algorithmVersion: String = "strabismus-lab-v1.0.3-ptmf-limb",
     val sessionStatus: LabSessionStatus = LabSessionStatus.COMPLETED,
     val terminationReason: String? = null,
     val platform: String = "Android",

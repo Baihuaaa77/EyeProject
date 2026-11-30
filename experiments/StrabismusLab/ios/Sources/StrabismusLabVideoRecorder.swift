@@ -36,6 +36,7 @@ final class StrabismusLabVideoRecorder {
         let rightIrisDiameterPx: Float?
         let stimulusIntensity: Float
         let stimulusCode: Double
+        let stage: String?
     }
 
     struct RecordedFrameStamp {
@@ -346,12 +347,17 @@ final class StrabismusLabVideoRecorder {
             guard let v = v else { return "null" }
             return "\(v)"
         }
+        func snum(_ v: String?) -> String {
+            guard let v = v, !v.isEmpty else { return "null" }
+            let escaped = v.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            return "\"\(escaped)\""
+        }
         var lines: [String] = []
         lines.reserveCapacity(stamps.count)
         for (idx, s) in stamps.enumerated() {
             let t = s.telemetry
             let line = """
-            {"videoFrameIndex":\(idx),"ptsMs":\(s.ptsMs),"engineFrameIndex":\(s.frameIndex),"hostTimeMs":\(inum(t?.hostTimeMs)),"sourceTimestampMs":\(inum(t?.sourceTimestampMs)),"exposureSec":\(dnum(t?.exposureSec)),"exposureLocked":\((t?.exposureLocked ?? false) ? "true" : "false"),"distanceCm":\(num(t?.distanceCm)),"rawDistanceCm":\(num(t?.rawDistanceCm)),"fps":\(num(t?.fps)),"sourceWidth":\(sourceWidth),"sourceHeight":\(sourceHeight),"videoWidth":\(videoWidth),"videoHeight":\(videoHeight),"yawDeg":\(num(t?.yawDeg)),"pitchDeg":\(num(t?.pitchDeg)),"rollDeg":\(num(t?.rollDeg)),"leftIrisX":\(num(t?.leftIrisX)),"leftIrisY":\(num(t?.leftIrisY)),"leftIrisDiameterPx":\(num(t?.leftIrisDiameterPx)),"rightIrisX":\(num(t?.rightIrisX)),"rightIrisY":\(num(t?.rightIrisY)),"rightIrisDiameterPx":\(num(t?.rightIrisDiameterPx)),"stimulusIntensity":\(num(t?.stimulusIntensity)),"stimulusCode":\(dnum(t?.stimulusCode))}
+            {"videoFrameIndex":\(idx),"ptsMs":\(s.ptsMs),"engineFrameIndex":\(s.frameIndex),"stage":\(snum(t?.stage)),"hostTimeMs":\(inum(t?.hostTimeMs)),"sourceTimestampMs":\(inum(t?.sourceTimestampMs)),"exposureSec":\(dnum(t?.exposureSec)),"exposureLocked":\((t?.exposureLocked ?? false) ? "true" : "false"),"distanceCm":\(num(t?.distanceCm)),"rawDistanceCm":\(num(t?.rawDistanceCm)),"fps":\(num(t?.fps)),"sourceWidth":\(sourceWidth),"sourceHeight":\(sourceHeight),"videoWidth":\(videoWidth),"videoHeight":\(videoHeight),"yawDeg":\(num(t?.yawDeg)),"pitchDeg":\(num(t?.pitchDeg)),"rollDeg":\(num(t?.rollDeg)),"leftIrisX":\(num(t?.leftIrisX)),"leftIrisY":\(num(t?.leftIrisY)),"leftIrisDiameterPx":\(num(t?.leftIrisDiameterPx)),"rightIrisX":\(num(t?.rightIrisX)),"rightIrisY":\(num(t?.rightIrisY)),"rightIrisDiameterPx":\(num(t?.rightIrisDiameterPx)),"stimulusIntensity":\(num(t?.stimulusIntensity)),"stimulusCode":\(dnum(t?.stimulusCode))}
             """
             lines.append(line)
         }
@@ -413,6 +419,8 @@ final class StrabismusLabVideoRecorder {
             let capturedStamps = self.stamps
             let srcW = self.sourceWidth > 0 ? self.sourceWidth : Int(report.sourceWidth)
             let srcH = self.sourceHeight > 0 ? self.sourceHeight : Int(report.sourceHeight)
+            let vidW = self.videoWidth
+            let vidH = self.videoHeight
 
             inp.markAsFinished()
             let sema = DispatchSemaphore(value: 0)
@@ -424,11 +432,22 @@ final class StrabismusLabVideoRecorder {
             self.adaptor = nil
             self.outputURL = nil
             self.sessionDirectory = nil
+            self.stamps.removeAll()
 
             guard ok, FileManager.default.fileExists(atPath: rawURL.path) else {
                 DispatchQueue.main.async { completion(nil, nil) }
                 return
             }
+
+            // P0-1：主流程同步落盘与 original.mp4 解码帧 1:1 绑定的精确帧映射表，保证离线消融零丢帧错位
+            Self.writeVideoFramesJsonl(
+                stamps: capturedStamps,
+                sourceWidth: srcW,
+                sourceHeight: srcH,
+                videoWidth: vidW,
+                videoHeight: vidH,
+                to: directory.appendingPathComponent("video_frames.jsonl")
+            )
 
             let annotatedURL = directory.appendingPathComponent("annotated.mp4")
             let tmpURL = directory.appendingPathComponent("annotated.tmp.mp4")

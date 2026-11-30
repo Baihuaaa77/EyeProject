@@ -224,6 +224,37 @@ struct LabConsoleView: View {
                         .tint(LabPalette.accent)
 
                         HStack {
+                            Text("白点直径（静态固定）").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+                            Spacer()
+                            ForEach([22.0, 30.0, 32.0], id: \.self) { diam in
+                                pillButton("\(Int(diam)) mm", active: abs(store.config.stimulusDiameterMm - diam) < 0.5) {
+                                    store.feedback.toggle()
+                                    store.updateConfig { cfg in
+                                        let deltaHalf = (diam - cfg.stimulusDiameterMm) * 0.5
+                                        let nextY = min(40.0, max(8.0, (cfg.lightOffsetYMm + deltaHalf).rounded()))
+                                        return copyConfig(cfg, stimulusDiameterMm: diam, lightOffsetYMm: nextY)
+                                    }
+                                }
+                            }
+                        }
+
+                        HStack {
+                            Text("白点-前摄水平离轴 Δx").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+                            Spacer()
+                            Text(String(format: "%+.1f mm", store.config.lightOffsetXMm))
+                                .font(LabFont.microMono).foregroundColor(LabPalette.accent)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { store.config.lightOffsetXMm },
+                                set: { v in store.updateConfig { copyConfig($0, lightOffsetXMm: (v * 10).rounded() / 10) } }
+                            ),
+                            in: -10.0...10.0,
+                            step: 0.5
+                        )
+                        .tint(LabPalette.accent)
+
+                        HStack {
                             Text("白点-前摄垂直离轴 Δy").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
                             Spacer()
                             Text(String(format: "%.0f mm", store.config.lightOffsetYMm))
@@ -331,10 +362,11 @@ struct LabCaptureStageView: View {
                     .onAppear { store.onDisplayTick() }
                     .onChange(of: context.date) { _ in store.onDisplayTick() }
 
-                // 顶部贴近前摄的纯白实心编码白点（外围细环引导注视，绝不在核心区画大红十字挖暗峰值！）
+                // 顶部贴近前摄的纯白实心编码白点（P0-2：静态 32 mm 固定尺寸 + 中心 2.8 mm 黑点固视，面积占比 <0.8%）
                 if store.live.stage.usesOpticalStimulus && !store.live.stageWaitingConfirm {
                     let lum = store.live.stage.forcesSteadyStimulus ? 1.0 : Double(min(1, max(0, store.renderedIntensity)))
-                    let dotPt = CGFloat(min(140, max(28, store.config.stimulusDiameterMm * 6.3)))
+                    let dotPt = CGFloat(min(220, max(28, store.config.stimulusDiameterMm * 6.05)))
+                    let fixPt = CGFloat(min(26, max(0, store.config.fixationDotDiameterMm * 6.05)))
                     VStack {
                         ZStack {
                             if store.live.stage != .farFixation {
@@ -346,7 +378,16 @@ struct LabCaptureStageView: View {
                                 .fill(Color(white: lum))
                                 .frame(width: dotPt, height: dotPt)
                                 .transaction { $0.animation = nil }
-                            if lum > 0.5 && store.live.stage != .farFixation {
+                            if store.live.stage != .farFixation && fixPt >= 4 {
+                                Circle()
+                                    .fill(Color.black)
+                                    .frame(width: fixPt, height: fixPt)
+                                if lum > 0.5 {
+                                    Circle()
+                                        .fill(LabPalette.accent.opacity(0.75))
+                                        .frame(width: 2.5, height: 2.5)
+                                }
+                            } else if lum > 0.5 && store.live.stage != .farFixation {
                                 Circle().fill(LabPalette.accent.opacity(0.45)).frame(width: 2.5, height: 2.5)
                             }
                         }
@@ -730,8 +771,14 @@ struct LabDashboardView: View {
                     Text("3D 球面光学消融对照（vs 线性 175.5）").font(LabFont.section).foregroundColor(LabPalette.inkPrimary)
                     auditRow("3D 不对称 HDE / 3D 聚散 HDE", "\(nm.hde3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—") / \(nm.hdeVergence3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—")")
                     auditRow("线性 175.5 HDE / 3D SD", "\(nm.hdePrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—") / ±\(nm.hde3dSdPrism.map { String(format: "%.1fΔ", $0.doubleValue) } ?? "—")")
+                    if let sg = nm.sigmaGeomHdePrism?.doubleValue {
+                        let ind = nm.sigmaGeomIndependentPrism?.doubleValue ?? 0
+                        let sh = nm.sigmaGeomSharedPrism?.doubleValue ?? 0
+                        let pq = nm.physicalQualityScore.map { String(format: "%.2f", $0.doubleValue) } ?? "—"
+                        auditRow("理论误差 σ_geom · 物理质量", "±\(String(format: "%.1fΔ", sg)) (独立 \(String(format: "%.1f", ind)) / 共享 \(String(format: "%.1f", sh))) · Q=\(pq)")
+                    }
                     if let intr = report.cameraIntrinsics {
-                        auditRow("相机内参 fx/fy · 离轴 Δy", "\(String(format: "%.0f/%.0f px", intr.fx, intr.fy)) · \(String(format: "%.0f mm", intr.lightOffsetYMm))")
+                        auditRow("相机内参 fx/fy · 离轴 Δx/Δy", "\(String(format: "%.0f/%.0f px", intr.fx, intr.fy)) · \(String(format: "%+.1f/%.0f mm", intr.lightOffsetXMm, intr.lightOffsetYMm))")
                     }
                 }
                 .labCard()
@@ -1141,7 +1188,7 @@ private func gradeColor(_ grade: LabRiskGrade) -> Color {
     }
 }
 
-private func copyConfig(
+func copyConfig(
     _ base: LabProtocolConfig,
     subjectId: String? = nil,
     glassesState: String? = nil,
@@ -1150,6 +1197,8 @@ private func copyConfig(
     codingScheme: LabCodingScheme? = nil,
     searchRadiusFraction: Float? = nil,
     chipDurationMs: Int64? = nil,
+    stimulusDiameterMm: Double? = nil,
+    fixationDotDiameterMm: Double? = nil,
     includeNear: Bool? = nil,
     includeFar: Bool? = nil,
     includeCover: Bool? = nil,
@@ -1168,7 +1217,8 @@ private func copyConfig(
         codingScheme: codingScheme ?? base.codingScheme,
         searchRadiusFraction: searchRadiusFraction ?? base.searchRadiusFraction,
         chipDurationMs: chipDurationMs ?? base.chipDurationMs,
-        stimulusDiameterMm: base.stimulusDiameterMm,
+        stimulusDiameterMm: stimulusDiameterMm ?? base.stimulusDiameterMm,
+        fixationDotDiameterMm: fixationDotDiameterMm ?? base.fixationDotDiameterMm,
         nearDurationSec: base.nearDurationSec,
         farDurationSec: base.farDurationSec,
         pursuitDurationSec: base.pursuitDurationSec,

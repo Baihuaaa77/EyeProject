@@ -245,7 +245,7 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
             fy = f
             source = "AVCAPTURE_FOV_FALLBACK"
         }
-        return (LabCameraIntrinsics(fx: fx, fy: fy, cx: cx, cy: cy, lightOffsetXMm: 0.0, lightOffsetYMm: 22.0), source)
+        return (LabCameraIntrinsics(fx: fx, fy: fy, cx: cx, cy: cy, lightOffsetXMm: 0.0, lightOffsetYMm: 27.0), source)
     }
 
     private func process(_ sampleBuffer: CMSampleBuffer) {

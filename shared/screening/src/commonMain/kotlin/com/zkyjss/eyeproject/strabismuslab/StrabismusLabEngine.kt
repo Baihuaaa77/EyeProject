@@ -1182,6 +1182,23 @@ class StrabismusLabEngine(
             var sessionVerg3d = median(verg3dVals)
             var sessionHdeLin = median(hVals)
             var sessionVdeLin = median(vVals)
+            var uncertainty3d: CornealOptics3D.BinocularUncertainty3D? = null
+            val geomRows = usable.ifEmpty { stageRows }
+            val medLx = median(geomRows.mapNotNull { it.leftIrisX?.toDouble() })
+            val medLy = median(geomRows.mapNotNull { it.leftIrisY?.toDouble() })
+            val medLd = median(geomRows.mapNotNull { it.leftIrisDiameterPx?.toDouble() })
+            val medRx = median(geomRows.mapNotNull { it.rightIrisX?.toDouble() })
+            val medRy = median(geomRows.mapNotNull { it.rightIrisY?.toDouble() })
+            val medRd = median(geomRows.mapNotNull { it.rightIrisDiameterPx?.toDouble() })
+            var refLIrisX: Double? = null
+            var refLIrisY: Double? = null
+            var refLGlintX: Double? = null
+            var refLGlintY: Double? = null
+            var refRIrisX: Double? = null
+            var refRIrisY: Double? = null
+            var refRGlintX: Double? = null
+            var refRGlintY: Double? = null
+
             if (usedPtmf && codeBothVerified && lCode?.referenceRelX != null && lCode.referenceRelY != null &&
                 rCode?.referenceRelX != null && rCode.referenceRelY != null
             ) {
@@ -1191,28 +1208,29 @@ class StrabismusLabEngine(
                 val adjRRelY = rCode.referenceRelY - rShiftY
                 sessionHdeLin = (adjLRelX * nasalSign - adjRRelX * (-nasalSign)) * kPrismPerRadius
                 sessionVdeLin = (adjLRelY - adjRRelY) * kPrismPerRadius
-                val geomRows = usable.ifEmpty { stageRows }
-                val medLx = median(geomRows.mapNotNull { it.leftIrisX?.toDouble() })
-                val medLy = median(geomRows.mapNotNull { it.leftIrisY?.toDouble() })
-                val medLd = median(geomRows.mapNotNull { it.leftIrisDiameterPx?.toDouble() })
-                val medRx = median(geomRows.mapNotNull { it.rightIrisX?.toDouble() })
-                val medRy = median(geomRows.mapNotNull { it.rightIrisY?.toDouble() })
-                val medRd = median(geomRows.mapNotNull { it.rightIrisDiameterPx?.toDouble() })
                 if (intrinsics != null && medLx != null && medLy != null && medLd != null &&
                     medRx != null && medRy != null && medRd != null
                 ) {
                     val lRad = medLd * 0.5
                     val rRad = medRd * 0.5
+                    refLIrisX = medLx + lShiftX * lRad
+                    refLIrisY = medLy + lShiftY * lRad
+                    refLGlintX = medLx + lCode.referenceRelX * lRad
+                    refLGlintY = medLy + lCode.referenceRelY * lRad
+                    refRIrisX = medRx + rShiftX * rRad
+                    refRIrisY = medRy + rShiftY * rRad
+                    refRGlintX = medRx + rCode.referenceRelX * rRad
+                    refRGlintY = medRy + rCode.referenceRelY * rRad
                     val agg3d = CornealOptics3D.solveBinocular(
-                        leftIrisX = medLx + lShiftX * lRad,
-                        leftIrisY = medLy + lShiftY * lRad,
-                        leftGlintX = medLx + lCode.referenceRelX * lRad,
-                        leftGlintY = medLy + lCode.referenceRelY * lRad,
+                        leftIrisX = refLIrisX,
+                        leftIrisY = refLIrisY,
+                        leftGlintX = refLGlintX,
+                        leftGlintY = refLGlintY,
                         leftIrisDiameterPx = medLd,
-                        rightIrisX = medRx + rShiftX * rRad,
-                        rightIrisY = medRy + rShiftY * rRad,
-                        rightGlintX = medRx + rCode.referenceRelX * rRad,
-                        rightGlintY = medRy + rCode.referenceRelY * rRad,
+                        rightIrisX = refRIrisX,
+                        rightIrisY = refRIrisY,
+                        rightGlintX = refRGlintX,
+                        rightGlintY = refRGlintY,
                         rightIrisDiameterPx = medRd,
                         intrinsics = intrinsics,
                         nasalSign = nasalSign.toDouble(),
@@ -1224,7 +1242,74 @@ class StrabismusLabEngine(
                         sessionVerg3d = agg3d.hdeVergencePrism
                     }
                 }
+            } else if (intrinsics != null && medLx != null && medLy != null && medLd != null &&
+                medRx != null && medRy != null && medRd != null
+            ) {
+                refLIrisX = medLx
+                refLIrisY = medLy
+                refLGlintX = median(geomRows.mapNotNull { it.leftGlintX?.toDouble() })
+                refLGlintY = median(geomRows.mapNotNull { it.leftGlintY?.toDouble() })
+                refRIrisX = medRx
+                refRIrisY = medRy
+                refRGlintX = median(geomRows.mapNotNull { it.rightGlintX?.toDouble() })
+                refRGlintY = median(geomRows.mapNotNull { it.rightGlintY?.toDouble() })
             }
+
+            if (intrinsics != null && medLd != null && medRd != null &&
+                refLIrisX != null && refLIrisY != null && refLGlintX != null && refLGlintY != null &&
+                refRIrisX != null && refRIrisY != null && refRGlintX != null && refRGlintY != null
+            ) {
+                // P0-3：按实际虹膜像素分辨率、OFF 虹膜缘精修质量与光码相关性标定解析雅可比噪声尺度
+                val resScale = (0.5 * (medLd + medRd) / 60.0).coerceIn(0.6, 3.0)
+                val lRefinedGood = (lCode?.irisRefineScore ?: 0.0) >= 25.0
+                val rRefinedGood = (rCode?.irisRefineScore ?: 0.0) >= 25.0
+                val minHo = min(lCode?.heldOutCorrelation ?: 0.0, rCode?.heldOutCorrelation ?: 0.0)
+                val codeNoiseBoost = if (config.codingScheme.usesTemporalCode && minHo < 0.55) 1.35 else 1.0
+                val noiseModel = CornealOptics3D.NoiseModel3D(
+                    glintJitterPx = 0.35 * resScale * codeNoiseBoost,
+                    irisJitterPx = 0.55 * resScale,
+                    sharedDiameterBiasPx = 1.1 * resScale,
+                    sharedLightOffsetXMm = 0.8,
+                    sharedLightOffsetYMm = 1.0,
+                    sharedLeftBiasPx = (if (lRefinedGood) 0.55 else 1.15) * resScale,
+                    sharedRightBiasPx = (if (rRefinedGood) 0.55 else 1.15) * resScale,
+                    sharedVerticalBiasPx = 0.85 * resScale,
+                )
+                uncertainty3d = CornealOptics3D.propagateUncertainty(
+                    leftIrisX = refLIrisX,
+                    leftIrisY = refLIrisY,
+                    leftGlintX = refLGlintX,
+                    leftGlintY = refLGlintY,
+                    leftIrisDiameterPx = medLd,
+                    rightIrisX = refRIrisX,
+                    rightIrisY = refRIrisY,
+                    rightGlintX = refRGlintX,
+                    rightGlintY = refRGlintY,
+                    rightIrisDiameterPx = medRd,
+                    intrinsics = intrinsics,
+                    nasalSign = nasalSign.toDouble(),
+                    farFixation = stage == LabStage.FAR_FIXATION,
+                    effectiveFrames = max(1, usable.size),
+                    noise = noiseModel,
+                )
+            }
+
+            // 融合 σ_geom、光码留出相关与有效双目帧数构成统一物理质量门控分（[0, 1]）
+            val lVer = lCode?.codeVerified == true
+            val rVer = rCode?.codeVerified == true
+            val codeFactor = if (!config.codingScheme.usesTemporalCode) {
+                0.55
+            } else {
+                val minHo = min(lCode?.heldOutCorrelation ?: 0.0, rCode?.heldOutCorrelation ?: 0.0).coerceIn(0.0, 1.0)
+                if (lVer && rVer) minHo else 0.25 * minHo
+            }
+            val geomFactor = uncertainty3d?.sigmaHdePrism?.let { s ->
+                kotlin.math.exp(-0.5 * (s / 4.0) * (s / 4.0))
+            } ?: 0.0
+            val frameFactor = min(1.0, usable.size / 36.0)
+            val physicalQuality = if (sessionHde3d != null && uncertainty3d != null) {
+                (0.45 * codeFactor + 0.40 * geomFactor + 0.15 * frameFactor).coerceIn(0.0, 1.0)
+            } else null
 
             return LabAlignmentMetrics(
                 stage = stage,
@@ -1241,11 +1326,16 @@ class StrabismusLabEngine(
                 hde3dCi95HalfPrism = h3dSd?.let { 1.96 * it / sqrt(effN) },
                 vde3dCi95HalfPrism = v3dSd?.let { 1.96 * it / sqrt(effN) },
                 hdeVergence3dPrism = sessionVerg3d,
+                sigmaGeomHdePrism = uncertainty3d?.sigmaHdePrism,
+                sigmaGeomVdePrism = uncertainty3d?.sigmaVdePrism,
+                sigmaGeomIndependentPrism = uncertainty3d?.sigmaHdeIndependentPrism,
+                sigmaGeomSharedPrism = uncertainty3d?.sigmaHdeSharedPrism,
+                physicalQualityScore = physicalQuality,
                 stableOnOnly = stableOnOnly,
                 validBinocularFrames = usable.size,
                 totalStageFrames = stageRows.size,
-                leftCodeVerified = lCode?.codeVerified == true,
-                rightCodeVerified = rCode?.codeVerified == true,
+                leftCodeVerified = lVer,
+                rightCodeVerified = rVer,
             )
         }
 
@@ -1337,12 +1427,15 @@ class StrabismusLabEngine(
             nearMetrics?.let { nm ->
                 val ver = if (nearVerified) "双眼光码通过" else "光码未全过"
                 val onTag = if (nm.stableOnOnly) "稳定ON帧" else "全测帧"
-                val h3d = nm.hde3dPrism?.let { "3D HDE ${fmt1(it)}Δ / VDE ${fmt1(nm.vde3dPrism ?: 0.0)}Δ" }
+                val sigmaTag = nm.sigmaGeomHdePrism?.let { " ±σ_geom ${fmt1(it)}Δ" } ?: ""
+                val qTag = nm.physicalQualityScore?.let { " · 物理质量 ${fmt2(it)}" } ?: ""
+                val h3d = nm.hde3dPrism?.let { "3D HDE ${fmt1(it)}Δ$sigmaTag / VDE ${fmt1(nm.vde3dPrism ?: 0.0)}Δ" }
                 val hLin = nm.hdePrism?.let { "线性 ${fmt1(it)}Δ" }
-                add("看近眼位：${listOfNotNull(h3d, hLin).joinToString("（对照 ") + if (h3d != null && hLin != null) "）" else ""}，有效 ${nm.validBinocularFrames} 帧（$onTag · $ver）")
+                add("看近眼位：${listOfNotNull(h3d, hLin).joinToString("（对照 ") + if (h3d != null && hLin != null) "）" else ""}，有效 ${nm.validBinocularFrames} 帧（$onTag · $ver$qTag）")
             }
             farMetrics?.let { fm ->
-                val h3d = fm.hde3dPrism?.let { "3D HDE ${fmt1(it)}Δ / VDE ${fmt1(fm.vde3dPrism ?: 0.0)}Δ" }
+                val sigmaTag = fm.sigmaGeomHdePrism?.let { " ±σ ${fmt1(it)}Δ" } ?: ""
+                val h3d = fm.hde3dPrism?.let { "3D HDE ${fmt1(it)}Δ$sigmaTag / VDE ${fmt1(fm.vde3dPrism ?: 0.0)}Δ" }
                 val hLin = fm.hdePrism?.let { "线性 ${fmt1(it)}Δ" }
                 add("看远眼位：${listOfNotNull(h3d, hLin).joinToString(" / ")}，有效 ${fm.validBinocularFrames} 帧")
             }
@@ -1385,7 +1478,7 @@ class StrabismusLabEngine(
             medianExposureMs = median(exposureSamplesSec)?.let { it * 1000.0 },
             exposureLockedStages = exposureLockedStages.sorted(),
             droppedFramesCount = droppedFramesTotal,
-            lightOffsetCalibrationSource = if (config.lightOffsetXMm == 0.0 && config.lightOffsetYMm == 22.0) {
+            lightOffsetCalibrationSource = if (config.lightOffsetXMm == 0.0 && config.lightOffsetYMm == 27.0) {
                 "CONFIG_DEFAULT"
             } else {
                 "CUSTOM_MEASURED"

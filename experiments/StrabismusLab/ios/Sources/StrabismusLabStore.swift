@@ -14,12 +14,13 @@ enum DatasetCapturePhase: Equatable {
 }
 
 enum LabExportFormat: String, CaseIterable, Identifiable {
-    case annotatedVideo, originalVideo, summaryJson, framesJsonl, displayEventsJsonl, framesCsv
+    case annotatedVideo, originalVideo, videoFramesJsonl, summaryJson, framesJsonl, displayEventsJsonl, framesCsv
     var id: String { rawValue }
     var label: String {
         switch self {
         case .annotatedVideo: return "四联科研拼接视频 (MP4)"
         case .originalVideo: return "原始高清录制视频 (MP4)"
+        case .videoFramesJsonl: return "视频帧 1:1 映射表 (JSONL)"
         case .summaryJson: return "完整科研报告 (JSON)"
         case .framesJsonl: return "逐帧明细日志 (JSONL)"
         case .displayEventsJsonl: return "显示事件时间线 (JSONL)"
@@ -30,6 +31,7 @@ enum LabExportFormat: String, CaseIterable, Identifiable {
         switch self {
         case .annotatedVideo: return "annotated.mp4"
         case .originalVideo: return "original.mp4"
+        case .videoFramesJsonl: return "video_frames.jsonl"
         case .summaryJson: return "session_summary.json"
         case .framesJsonl: return "frames.jsonl"
         case .displayEventsJsonl: return "display_events.jsonl"
@@ -57,7 +59,8 @@ final class StrabismusLabStore: ObservableObject {
         codingScheme: .mSequence,
         searchRadiusFraction: 0.80,
         chipDurationMs: 125,
-        stimulusDiameterMm: 22.0,
+        stimulusDiameterMm: 32.0,
+        fixationDotDiameterMm: 2.8,
         nearDurationSec: 8,
         farDurationSec: 8,
         pursuitDurationSec: 9,
@@ -66,7 +69,7 @@ final class StrabismusLabStore: ObservableObject {
         includeCover: true,
         includePursuit: false,
         lightOffsetXMm: 0.0,
-        lightOffsetYMm: 22.0,
+        lightOffsetYMm: 27.0,
         targetDistanceCm: 25.0,
         distanceToleranceCm: 3.0,
         autoStartWhenReady: true
@@ -151,6 +154,7 @@ final class StrabismusLabStore: ObservableObject {
         let ver = UIDevice.current.systemVersion
         self.hardwareModelId = model
         self.platformDescription = "iOS \(ver)"
+        self.config = copyConfig(self.config, lightOffsetXMm: Self.defaultLightOffsetXMm(for: model))
         self.engine = StrabismusLabEngine(platformName: self.platformDescription, deviceModel: model)
         let shortVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.5"
         let buildNum = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
@@ -524,6 +528,7 @@ final class StrabismusLabStore: ObservableObject {
             searchRadiusFraction: config.searchRadiusFraction,
             chipDurationMs: Self.datasetChipDurationMs,
             stimulusDiameterMm: config.stimulusDiameterMm,
+            fixationDotDiameterMm: config.fixationDotDiameterMm,
             nearDurationSec: Self.datasetDurationSec,
             farDurationSec: 0,
             pursuitDurationSec: 0,
@@ -794,16 +799,42 @@ final class StrabismusLabStore: ObservableObject {
         let prevIndex = engine.lastLoggedFrameIndex
         let completed = engine.onFrameWithAudit(frame: frame, intrinsics: intrinsics, nowMs: nowMs, captureMeta: captureMeta)
         let newIndex = engine.lastLoggedFrameIndex
+        let latestState = engine.live.value as? LabLiveState
         if recordVideo && destination == .capture && newIndex > prevIndex {
             let face = frame.faces.first
             let lCands = (face?.leftOptical?.reflexCandidates ?? []).map { ($0.point.x, $0.point.y) }
             let rCands = (face?.rightOptical?.reflexCandidates ?? []).map { ($0.point.x, $0.point.y) }
+            let lCenter = face?.leftEye?.irisPoints.first
+            let rCenter = face?.rightEye?.irisPoints.first
+            let rawDistCm = computeInstantDistanceCm(frame: frame, intrinsics: intrinsics)
+            let telemetry = StrabismusLabVideoRecorder.DatasetFrameTelemetry(
+                hostTimeMs: nowMs,
+                sourceTimestampMs: captureMeta.sourceTimestampMs?.int64Value,
+                exposureSec: captureMeta.exposureSec?.doubleValue,
+                exposureLocked: captureMeta.exposureLocked,
+                distanceCm: latestState?.distanceCm ?? rawDistCm ?? 0,
+                rawDistanceCm: rawDistCm,
+                fps: frame.fps,
+                yawDeg: face?.headPose?.yawDeg,
+                pitchDeg: face?.headPose?.pitchDeg,
+                rollDeg: face?.headPose?.rollDeg,
+                leftIrisX: lCenter?.x,
+                leftIrisY: lCenter?.y,
+                leftIrisDiameterPx: face?.leftEye?.irisDiameterPx,
+                rightIrisX: rCenter?.x,
+                rightIrisY: rCenter?.y,
+                rightIrisDiameterPx: face?.rightEye?.irisDiameterPx,
+                stimulusIntensity: latestState?.stimulusIntensity ?? renderedIntensity,
+                stimulusCode: latestState?.stimulusCode ?? 0.0,
+                stage: latestState?.stage.name
+            )
             videoRecorder.appendFrame(
                 pixelBuffer,
                 frameIndex: newIndex,
                 timeMs: nowMs,
                 leftCandidates: lCands,
-                rightCandidates: rCands
+                rightCandidates: rCands,
+                telemetry: telemetry
             )
         }
         if let completed = completed {
@@ -898,7 +929,8 @@ final class StrabismusLabStore: ObservableObject {
                         rightIrisY: rCenter?.y,
                         rightIrisDiameterPx: face?.rightEye?.irisDiameterPx,
                         stimulusIntensity: state?.stimulusIntensity ?? renderedIntensity,
-                        stimulusCode: state?.stimulusCode ?? 0.0
+                        stimulusCode: state?.stimulusCode ?? 0.0,
+                        stage: state?.stage.name ?? "NEAR_FIXATION"
                     )
                     videoRecorder.appendFrame(
                         pixelBuffer,
@@ -1085,6 +1117,16 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     /// 读取真实硬件机型标识（如 iPhone16,2），便于多机型物理几何参数与误差分层溯源。
+    /// P0-2：灵动岛机型（iPhone 14 Pro 及后续 15/16/17 系列）前摄位于屏幕中线右侧 ~7.3 mm，
+    /// 在非镜像相机坐标系（+x 指向相机右侧即屏幕左侧）中，屏幕中心白点横向离轴为 +7.3 mm（经 Blender 6m 看远双向校核确认）。
+    static func defaultLightOffsetXMm(for modelId: String) -> Double {
+        let dynamicIslandPrefixes = ["iPhone15,2", "iPhone15,3", "iPhone15,4", "iPhone15,5", "iPhone16,", "iPhone17,", "iPhone18,"]
+        if dynamicIslandPrefixes.contains(where: { modelId.hasPrefix($0) }) {
+            return 7.3
+        }
+        return 0.0
+    }
+
     private static func hardwareModelIdentifier() -> String {
         var sysInfo = utsname()
         uname(&sysInfo)

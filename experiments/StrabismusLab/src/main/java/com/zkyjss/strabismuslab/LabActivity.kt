@@ -654,8 +654,9 @@ private fun CaptureStageScreen(
         }
     }
 
-    // 根据物理直径（mm）换算屏幕逻辑像素直径（近似 160dp/inch = 6.3 dp/mm）
-    val dotDiameterDp = (config.stimulusDiameterMm * 6.3).coerceIn(28.0, 140.0).dp
+    // P0-2：根据物理直径（mm）换算屏幕逻辑像素直径（支持静态放大至 32 mm ≈ 202 dp，采集中恒定不缩放）
+    val dotDiameterDp = (config.stimulusDiameterMm * 6.3).coerceIn(28.0, 220.0).dp
+    val fixDiameterDp = (config.fixationDotDiameterMm * 6.3).coerceIn(0.0, 26.0).dp
 
     Box(
         modifier = Modifier
@@ -663,7 +664,7 @@ private fun CaptureStageScreen(
             .background(LabColors.stimulusBlack)
             .safeDrawingPadding(),
     ) {
-        // 顶部贴近前置摄像头的光学编码白点（纯黑画布，真实 0% 灭灯；确认页期间隐藏）
+        // 顶部贴近前置摄像头的光学编码白点（纯黑画布，真实 0% 灭灯；中心 2.8 mm 实心黑点锁定注视）
         if (live.stage.usesOpticalStimulus && !live.stageWaitingConfirm) {
             val lum = if (live.stage.forcesSteadyStimulus) 1f else renderedIntensity.coerceIn(0f, 1f)
             Box(
@@ -677,8 +678,13 @@ private fun CaptureStageScreen(
                     if (lum > 0.005f) {
                         drawCircle(color = Color(lum, lum, lum, 1f))
                     }
-                    // 极微弱中心固视准星（仅亮灯时显示，辅助受试者稳固注视）
-                    if (lum > 0.5f && live.stage != LabStage.FAR_FIXATION) {
+                    if (live.stage != LabStage.FAR_FIXATION && fixDiameterDp.value >= 4f) {
+                        val fixRadiusPx = with(density) { (fixDiameterDp / 2f).toPx() }
+                        drawCircle(color = LabColors.stimulusBlack, radius = fixRadiusPx)
+                        if (lum > 0.5f) {
+                            drawCircle(color = LabColors.accent.copy(alpha = 0.75f), radius = 3f)
+                        }
+                    } else if (lum > 0.5f && live.stage != LabStage.FAR_FIXATION) {
                         drawCircle(color = LabColors.accent.copy(alpha = 0.45f), radius = 3f)
                     }
                 }
