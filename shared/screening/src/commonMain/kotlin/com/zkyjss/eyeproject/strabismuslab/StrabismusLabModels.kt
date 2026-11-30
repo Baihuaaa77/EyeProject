@@ -361,7 +361,7 @@ data class LabSessionReport(
     val sessionId: String,
     val createdAtMs: Long,
     val schemaVersion: Int = 2,
-    val algorithmVersion: String = "strabismus-lab-v1.0-ptmf-limb",
+    val algorithmVersion: String = "strabismus-lab-v1.0.1-ptmf-limb",
     val sessionStatus: LabSessionStatus = LabSessionStatus.COMPLETED,
     val terminationReason: String? = null,
     val platform: String = "Android",

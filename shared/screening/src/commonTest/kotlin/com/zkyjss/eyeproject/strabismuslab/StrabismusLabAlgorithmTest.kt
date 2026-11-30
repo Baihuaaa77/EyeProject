@@ -1356,4 +1356,107 @@ class StrabismusLabAlgorithmTest {
         }
         assertTrue(engine.live.value.stageWaitingConfirm, "看远阶段未手动确认前不应自动开始")
     }
+
+    @Test
+    fun coverContralateralRejectsGlintJumpAndPitchArtifactWhileDetectingTrueTropia() {
+        fun runCoverCase(moveRealEye: Boolean): LabSessionReport {
+            val engine = StrabismusLabEngine(platformName = "Test", deviceModel = "Sim")
+            val cfg = LabProtocolConfig(
+                codingScheme = LabCodingScheme.M_SEQUENCE,
+                includeNear = false,
+                includeFar = false,
+                includeCover = true,
+                includePursuit = false,
+            )
+            engine.startSession(cfg, nowMs = 50_000L)
+            engine.confirmStageReady(nowMs = 50_000L)
+
+            var tMs = 50_000L
+            for (i in 0 until 150) {
+                tMs = 50_000L + i * 33L
+                engine.recordDisplayTick(tMs, screenBrightness = 1.0)
+                val sec = (i * 33L) / 1000.0
+                val rightCovered = sec >= 1.2
+                val pitch = if (!moveRealEye && rightCovered) 11.5f else 0f
+
+                // 左眼：
+                // - 伪影病例（正视眼）：眼球不动（iris=400），但抬手导致抬头 +11.5° 且映光跳到左侧边缘顶灯 (-0.65R)
+                // - 真显斜病例：遮右眼后左眼真实向右旋转 +10px（normX 同步移动，映光相对虹膜左移 -0.22R ≈ 19Δ）
+                val lIrisShift = if (moveRealEye && sec >= 1.45) 10f else 0f
+                val lIrisCenter = Point2f(400f + lIrisShift, 500f)
+                val lGlint = when {
+                    !rightCovered -> Point2f(400f, 495f)
+                    moveRealEye && sec >= 1.45 -> Point2f(lIrisCenter.x - 10f, 495f) // -0.22R 同向真转动
+                    !moveRealEye && sec >= 1.45 -> Point2f(lIrisCenter.x - 29f, 488f) // -0.65R 环境灯跳点 + 抬头垂直漂移
+                    else -> Point2f(400f, 495f)
+                }
+                val lEye = EyeLandmarks(
+                    "LEFT",
+                    listOf(Point2f(350f, 500f), Point2f(375f, 482f), Point2f(425f, 482f), Point2f(450f, 500f), Point2f(425f, 518f), Point2f(375f, 518f)),
+                    listOf(lIrisCenter),
+                    90f,
+                )
+                val rEye = EyeLandmarks(
+                    "RIGHT",
+                    listOf(Point2f(650f, 500f), Point2f(675f, 482f), Point2f(725f, 482f), Point2f(750f, 500f), Point2f(725f, 518f), Point2f(675f, 518f)),
+                    listOf(Point2f(700f, 500f)),
+                    90f,
+                )
+                val rGlint = if (!rightCovered) Point2f(700f, 495f) else null
+                val face = FaceMetrics(
+                    faceBox = BoundingBox(200f, 300f, 900f, 900f),
+                    leftEye = lEye,
+                    rightEye = rEye,
+                    leftOptical = OpticalEyeMeasurement(
+                        pupilCenter = lIrisCenter,
+                        cornealReflex = lGlint,
+                        irisDiameterPx = 90f,
+                        pupilContrast = 30f,
+                        reflexContrast = 90f,
+                        rejectionReason = null,
+                        irisVisibilityContrast = 58f,
+                        reflexCandidates = listOf(ReflexCandidate(lGlint, 90f, 225f, 0.85f, 16f, 2.8f, 0.9f)),
+                        reflexConfidence = 0.85f,
+                    ),
+                    rightOptical = OpticalEyeMeasurement(
+                        pupilCenter = rEye.irisPoints.first(),
+                        cornealReflex = rGlint,
+                        irisDiameterPx = 90f,
+                        pupilContrast = 30f,
+                        reflexContrast = if (rGlint != null) 90f else 0f,
+                        rejectionReason = if (rGlint == null) "遮盖" else null,
+                        irisVisibilityContrast = if (rightCovered) 0f else 58f,
+                        reflexCandidates = rGlint?.let { listOf(ReflexCandidate(it, 90f, 225f, 0.85f, 16f, 2.8f, 0.9f)) } ?: emptyList(),
+                        reflexConfidence = if (rGlint != null) 0.85f else null,
+                    ),
+                    headPose = HeadPoseEstimate(0f, pitch, 0f),
+                )
+                val frame = FaceLandmarkFrame(
+                    faces = listOf(face),
+                    sourceWidth = 1080,
+                    sourceHeight = 1920,
+                    timestampMillis = tMs,
+                    detectionLatencyMillis = 8L,
+                    fps = 30f,
+                    analysisElapsedRealtimeMs = tMs,
+                )
+                engine.onFrame(frame, focalLengthPx = 2200f, nowMs = tMs)
+            }
+            return engine.stopAndBuildReport(tMs + 33L)
+        }
+
+        val artifactReport = runCoverCase(moveRealEye = false)
+        assertFalse(
+            artifactReport.coverClassification?.contains("显斜") == true,
+            "正视眼抬头+边缘顶灯跳点绝不应误判显斜: class=${artifactReport.coverClassification}, tropia=${artifactReport.coverTropiaMedianPrism}",
+        )
+        assertTrue(artifactReport.riskGrade != LabRiskGrade.SUSPECT && artifactReport.riskGrade != LabRiskGrade.HIGH_RISK)
+
+        val trueTropiaReport = runCoverCase(moveRealEye = true)
+        assertTrue(
+            trueTropiaReport.coverClassification?.contains("显斜") == true,
+            "真实对侧眼同向复位应稳健检出显斜: class=${trueTropiaReport.coverClassification}, tropia=${trueTropiaReport.coverTropiaMedianPrism}",
+        )
+        assertTrue((trueTropiaReport.coverTropiaMedianPrism ?: 0.0) >= 12.0, "tropia=${trueTropiaReport.coverTropiaMedianPrism}")
+    }
 }

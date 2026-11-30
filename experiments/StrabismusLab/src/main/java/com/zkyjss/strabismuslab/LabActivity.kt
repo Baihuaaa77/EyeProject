@@ -323,7 +323,7 @@ private fun ConsoleScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("StrabismusLab", style = LabType.title)
-                    Text("PTMF 3D CORNEAL LAB · v1.0", style = LabType.microMono, color = LabColors.accent)
+                    Text("PTMF 3D CORNEAL LAB · v1.0.1", style = LabType.microMono, color = LabColors.accent)
                 }
                 OutlinedButton(
                     onClick = onOpenHistory,

@@ -1251,10 +1251,25 @@ class StrabismusLabEngine(
 
         val nearMetrics = computeAlignment(LabStage.NEAR_FIXATION, nearL, nearR)
         val farMetrics = computeAlignment(LabStage.FAR_FIXATION, farL, farR)
+        val nearVerifiedBoth = (nearL?.codeVerified == true && nearR?.codeVerified == true)
+        val nearOrthoConfirmed = nearVerifiedBoth &&
+            nearMetrics != null &&
+            nearMetrics.validBinocularFrames >= 12 &&
+            abs(nearMetrics.hde3dPrism ?: nearMetrics.hdePrism ?: 99.0) < 5.0 &&
+            abs(nearMetrics.vde3dPrism ?: nearMetrics.vdePrism ?: 99.0) < 5.0
+        val leftNearAnchor = if (nearL?.referenceRelX != null && nearL.referenceRelY != null) {
+            (nearL.referenceRelX - (nearL.irisRefineRelX ?: 0.0)) to (nearL.referenceRelY - (nearL.irisRefineRelY ?: 0.0))
+        } else null
+        val rightNearAnchor = if (nearR?.referenceRelX != null && nearR.referenceRelY != null) {
+            (nearR.referenceRelX - (nearR.irisRefineRelX ?: 0.0)) to (nearR.referenceRelY - (nearR.irisRefineRelY ?: 0.0))
+        } else null
         val coverSummary = computeCoverKinematics(
             enrichedFrames = enrichedFrames,
             kPrismPerRadius = kPrismPerRadius,
-            codeConfirmed = (nearL?.codeVerified == true && nearR?.codeVerified == true),
+            codeConfirmed = nearVerifiedBoth,
+            leftAnchorRel = leftNearAnchor,
+            rightAnchorRel = rightNearAnchor,
+            nearBinocularOrtho = nearOrthoConfirmed,
         )
         val pursuitMetrics = computePursuit()
 
@@ -1292,8 +1307,7 @@ class StrabismusLabEngine(
 
         val coverMedian = coverSummary.overallMedianPrism
         val coverNoise = coverSummary.noiseFloorPrism
-        val coverAbnormal = coverMedian != null && coverMedian >= StrabismusProtocol.REFIX_PRISM &&
-            (coverNoise == null || coverMedian > coverNoise)
+        val coverAbnormal = coverSummary.significant
         val bsiAbnormal = (pursuitMetrics?.bsi ?: 1.0) < StrabismusProtocol.BSI_ABNORMAL
 
         val riskGrade = when {
@@ -1434,19 +1448,25 @@ class StrabismusLabEngine(
         val phoriaMedianPrism: Double?,
         val classification: String?,
         val noiseFloorPrism: Double?,
+        val significant: Boolean = false,
     )
 
     /**
-     * 瓶颈 4 核心实现：
-     * 1. 仅用看近稳定 ON + OBSERVED 帧计算 500ms 稳态窗位移 95% 分位噪声底（剔除 TRANSITION 污染）；
-     * 2. 对每次 COVER（遮盖）和 UNCOVER（去遮盖）动作，沿逐帧 visibilityContrast 缓存向前回溯 1200ms 锁定精确拐点；
-     * 3. COVER 动作观测对侧未遮眼（显斜 Tropia 标志），UNCOVER 动作观测刚露出同侧眼（隐斜 Phoria / IXT 标志）；
-     * 4. 融合稳定角膜映光与连续归一化虹膜轨迹，提取稳态前后净幅度、峰值速度、潜伏期、90% 复位耗时与毫秒级轨迹曲线。
+     * 遮盖动力学核心分析（v1.0.1 抗环境反光跳点与头动伪影加固）：
+     * 1. 仅用看近稳定 ON + OBSERVED 帧计算 500ms 稳态窗位移 95% 分位噪声底；
+     * 2. 对每次 COVER（遮盖）和 UNCOVER（去遮盖）动作，沿逐帧 visibilityContrast 向前回溯 1200ms 锁定精确拐点；
+     * 3. 遮盖阶段常亮映光仅采用 OBSERVED 且处于看近锚点 ±0.32R 内的连续点（坚决屏蔽 WEAK 边缘顶灯跳点）；
+     * 4. COVER_CONTRALATERAL 基线窗取遮盖前干净双眼段 [-450, -120]ms（避开手掌横扫与关键点崩坏瞬间），
+     *    水平位移与抬头俯仰垂直伪影分轴门控（|Δpitch| > 4° 屏蔽垂直分量），并要求映光与虹膜眼角坐标 normX 同向一致；
+     * 5. 若看近光码已双目实锤正位（|HDE3D| < 5Δ && |VDE3D| < 5Δ），对矛盾的高幅对侧显斜信号执行跨阶段物理过滤。
      */
     private fun computeCoverKinematics(
         enrichedFrames: List<LabFrameLog>,
         kPrismPerRadius: Double,
         codeConfirmed: Boolean,
+        leftAnchorRel: Pair<Double, Double>? = null,
+        rightAnchorRel: Pair<Double, Double>? = null,
+        nearBinocularOrtho: Boolean = false,
     ): CoverKinematicsSummary {
         val coverFrames = enrichedFrames.filter { it.stage == LabStage.COVER_TEST }
         val nearAll = enrichedFrames.filter { it.stage == LabStage.NEAR_FIXATION && it.valid }
@@ -1469,8 +1489,24 @@ class StrabismusLabEngine(
         }
         val noiseFloor = noiseSamples.sorted().takeIf { it.size >= 5 }?.let { it[(it.size * 0.95).toInt().coerceAtMost(it.lastIndex)] }
 
-        val nearLeftBaseX = median(nearStable.mapNotNull { it.leftRelX?.toDouble() })
-        val nearRightBaseX = median(nearStable.mapNotNull { it.rightRelX?.toDouble() })
+        val nearLeftBaseX = leftAnchorRel?.first ?: median(nearStable.mapNotNull { it.leftRelX?.toDouble() })
+        val nearRightBaseX = rightAnchorRel?.first ?: median(nearStable.mapNotNull { it.rightRelX?.toDouble() })
+        // 若看近无锚点，则用遮盖期该眼所有 OBSERVED 帧的中位数作空间门控参考，拦截边缘静态环境灯跳点
+        val fallbackLeftAnchor = run {
+            val obs = coverFrames.filter { it.leftGlintSource == LabGlintSource.OBSERVED && it.leftRelX != null && it.leftRelY != null }
+            val mx = median(obs.map { it.leftRelX!!.toDouble() })
+            val my = median(obs.map { it.leftRelY!!.toDouble() })
+            if (mx != null && my != null) mx to my else null
+        }
+        val fallbackRightAnchor = run {
+            val obs = coverFrames.filter { it.rightGlintSource == LabGlintSource.OBSERVED && it.rightRelX != null && it.rightRelY != null }
+            val mx = median(obs.map { it.rightRelX!!.toDouble() })
+            val my = median(obs.map { it.rightRelY!!.toDouble() })
+            if (mx != null && my != null) mx to my else null
+        }
+        val leftGateAnchor = leftAnchorRel ?: fallbackLeftAnchor
+        val rightGateAnchor = rightAnchorRel ?: fallbackRightAnchor
+
         val baseLeftVis = median(nearAll.mapNotNull { it.leftVisibilityContrast?.toDouble() })
             ?: median(coverFrames.mapNotNull { it.leftVisibilityContrast?.toDouble()?.takeIf { v -> v >= 20.0 } }) ?: 50.0
         val baseRightVis = median(nearAll.mapNotNull { it.rightVisibilityContrast?.toDouble() })
@@ -1493,7 +1529,6 @@ class StrabismusLabEngine(
             val vHigh = max(baseVisOf(eye), visVals.max())
             if (vHigh - vMin < 10.0) return markTimeMs
             val thresh = vMin + (vHigh - vMin) * 0.35
-            // 从确认点向前回扫，找到最后一个仍处于低谷（< thresh）的帧，其紧邻下一帧即为精确去遮盖首帧
             var lastLowIdx = -1
             for (i in seg.indices.reversed()) {
                 val v = visOf(seg[i], eye) ?: continue
@@ -1525,37 +1560,55 @@ class StrabismusLabEngine(
         }
 
         data class RawSample(val timeMs: Long, val x: Double, val y: Double, val fromGlint: Boolean)
+        data class AnalyzedCoverEvent(val event: LabCoverRefixation, val reliable: Boolean)
 
         fun analyzeEyeWindow(
             mark: RecordedCoverMark,
             observedEye: VisionEye,
             eventType: String,
             onsetMs: Long,
-        ): LabCoverRefixation? {
-            val window = coverFrames.filter { it.timestampMs in (onsetMs - 120L)..(onsetMs + 820L) }
+        ): AnalyzedCoverEvent? {
+            val winStart = if (eventType == "COVER_CONTRALATERAL") onsetMs - 480L else onsetMs - 120L
+            val window = coverFrames.filter { it.timestampMs in winStart..(onsetMs + 850L) }
             if (window.size < 5) return null
 
-            // 提取稳定角膜映光（排除 OFF 与极低置信噪点），并与归一化虹膜轨迹做偏移对齐融合
+            val gateAnchor = if (observedEye == VisionEye.LEFT) leftGateAnchor else rightGateAnchor
+            val minVisGate = max(18.0, baseVisOf(observedEye) * 0.55)
+
+            // 提取高置信 OBSERVED 角膜映光（彻底排除 WEAK 边缘环境灯跳点与头姿崩坏帧），并与归一化虹膜轨迹对齐融合
             val glintPoints = mutableListOf<Triple<Long, Double, Double>>()
             val irisPoints = mutableListOf<Triple<Long, Double, Double>>()
             // 归一化眼裂坐标到虹膜半径单位的经验换算（眼裂宽约 2.6× 虹膜直径 ≈ 5.2× 虹膜半径）
             val normToRelScale = 5.2
             for (f in window) {
+                val yaw = f.yawDeg
+                val pitch = f.pitchDeg
+                val roll = f.rollDeg
+                val framePoseClean = yaw == null || pitch == null || roll == null ||
+                    (abs(yaw) <= 18f && abs(pitch) <= 22f && abs(roll) <= 15f)
+                if (!framePoseClean) continue
+
+                val ear = (if (observedEye == VisionEye.LEFT) f.leftEar else f.rightEar)?.toDouble() ?: 1.0
+                val vis = visOf(f, observedEye) ?: 0.0
+                if (ear < 0.14 || vis < minVisGate) continue
+
                 val gx = if (observedEye == VisionEye.LEFT) f.leftRelX?.toDouble() else f.rightRelX?.toDouble()
                 val gy = if (observedEye == VisionEye.LEFT) f.leftRelY?.toDouble() else f.rightRelY?.toDouble()
                 val src = if (observedEye == VisionEye.LEFT) f.leftGlintSource else f.rightGlintSource
                 val ph = if (observedEye == VisionEye.LEFT) f.leftEmissionPhase else f.rightEmissionPhase
+                val inAnchorGate = if (gx != null && gy != null && gateAnchor != null) {
+                    hypot(gx - gateAnchor.first, gy - gateAnchor.second) <= 0.32
+                } else true
                 val conf = (if (observedEye == VisionEye.LEFT) f.leftGlintConfidence else f.rightGlintConfidence)?.toDouble() ?: 0.0
-                if (gx != null && gy != null && src.measured && ph != LabEmissionPhase.OFF &&
-                    (src == LabGlintSource.OBSERVED || (ph != LabEmissionPhase.TRANSITION && conf >= 0.35))
-                ) {
+                val srcOk = src == LabGlintSource.OBSERVED ||
+                    (src == LabGlintSource.WEAK && ph != LabEmissionPhase.TRANSITION && conf >= 0.35)
+                if (gx != null && gy != null && srcOk && ph != LabEmissionPhase.OFF && inAnchorGate) {
                     glintPoints += Triple(f.timestampMs, gx, gy)
                 }
+
                 val nx = if (observedEye == VisionEye.LEFT) f.leftNormX?.toDouble() else f.rightNormX?.toDouble()
                 val ny = if (observedEye == VisionEye.LEFT) f.leftNormY?.toDouble() else f.rightNormY?.toDouble()
-                val ear = (if (observedEye == VisionEye.LEFT) f.leftEar else f.rightEar)?.toDouble() ?: 1.0
-                val vis = visOf(f, observedEye) ?: 0.0
-                if (nx != null && ny != null && ear >= 0.14 && vis >= 15.0) {
+                if (nx != null && ny != null) {
                     // 虹膜向右移相当于映光相对虹膜向左移，取负号保持与 glintRel 方向一致
                     irisPoints += Triple(f.timestampMs, -nx * normToRelScale, -ny * normToRelScale)
                 }
@@ -1600,9 +1653,13 @@ class StrabismusLabEngine(
             val postOnset = smoothed.filter { it.timeMs >= onsetMs }
             if (postOnset.size < 3) return null
 
-            // 起始参考点：COVER 动作取遮盖前 [-120, +40]ms 稳态中位；UNCOVER 动作取露出后前 100ms 稳态中位
+            // 起始参考点：
+            // - COVER_CONTRALATERAL：优先取遮盖前干净双眼稳态 [-450, -120]ms，彻底避开手掌横扫过脸瞬间的关键点崩坏；
+            // - UNCOVER_IPSILATERAL：取去遮盖完全露出后的前 100ms 稳态中位。
             val earlyWindow = if (eventType == "COVER_CONTRALATERAL") {
-                smoothed.filter { it.timeMs in (onsetMs - 120L)..(onsetMs + 40L) }.ifEmpty { postOnset.take(3) }
+                val cleanPre = smoothed.filter { it.timeMs in (onsetMs - 450L)..(onsetMs - 120L) }
+                if (cleanPre.size >= 2) cleanPre
+                else smoothed.filter { it.timeMs in (onsetMs - 150L)..(onsetMs + 40L) }.ifEmpty { postOnset.take(3) }
             } else {
                 val tFirst = postOnset.first().timeMs
                 postOnset.filter { it.timeMs <= tFirst + 100L }.ifEmpty { postOnset.take(2) }
@@ -1614,11 +1671,65 @@ class StrabismusLabEngine(
             val y0 = median(earlyWindow.map { it.y })!!
             val x1 = median(lateWindow.map { it.x })!!
             val y1 = median(lateWindow.map { it.y })!!
-            val ampPrism = hypot(x1 - x0, y1 - y0) * kPrismPerRadius
 
-            // 构建毫秒级位移与瞬时速度曲线
+            // 计算起始与稳态窗口之间的头姿变化，屏蔽抬手遮眼时伴随的抬头/偏头/歪头伪影
+            val frameByT = window.associateBy { it.timestampMs }
+            val earlyYaws = earlyWindow.mapNotNull { frameByT[it.timeMs]?.yawDeg?.toDouble() }
+            val lateYaws = lateWindow.mapNotNull { frameByT[it.timeMs]?.yawDeg?.toDouble() }
+            val earlyPitches = earlyWindow.mapNotNull { frameByT[it.timeMs]?.pitchDeg?.toDouble() }
+            val latePitches = lateWindow.mapNotNull { frameByT[it.timeMs]?.pitchDeg?.toDouble() }
+            val earlyRolls = earlyWindow.mapNotNull { frameByT[it.timeMs]?.rollDeg?.toDouble() }
+            val lateRolls = lateWindow.mapNotNull { frameByT[it.timeMs]?.rollDeg?.toDouble() }
+            val dYaw = if (earlyYaws.isNotEmpty() && lateYaws.isNotEmpty()) abs(median(lateYaws)!! - median(earlyYaws)!!) else 0.0
+            val dPitch = if (earlyPitches.isNotEmpty() && latePitches.isNotEmpty()) abs(median(latePitches)!! - median(earlyPitches)!!) else 0.0
+            val dRoll = if (earlyRolls.isNotEmpty() && lateRolls.isNotEmpty()) abs(median(lateRolls)!! - median(earlyRolls)!!) else 0.0
+
+            // 分轴幅度：水平分量始终保留；垂直分量仅在头俯仰极其稳定（|Δpitch| <= 3°）且非刚去遮盖眼睑回弹期才计入，
+            // 杜绝抬头 10° 或手指移开瞬间的上睑垂直回弹把 dy 混成假复位。
+            val dxRel = x1 - x0
+            val horizAmp = abs(dxRel) * kPrismPerRadius
+            val vertAmp = if (dPitch <= 3.0 && eventType == "COVER_CONTRALATERAL") abs(y1 - y0) * kPrismPerRadius else 0.0
+            var ampPrism = hypot(horizAmp, vertAmp)
+            var reliable = true
+
+            // 对侧眼显斜事件（COVER_CONTRALATERAL）附加双源一致性 + 头姿稳定 + 真实映光门控：
+            // 1) 抬手造成明显偏头/歪头（dYaw > 4.5° 或 dRoll > 4.5°）或剧烈俯仰（dPitch > 8°）时不可信；
+            // 2) 若遮盖前后任一稳态窗缺少 >=2 帧真实 OBSERVED 映光（纯靠半遮脸时畸变的 MediaPipe 眼角 normX 回退），不可判显斜；
+            // 3) 真显斜复位时眼球真实转动，虹膜相对眼角位移（irisDx）必然与映光位移同向且具备可观幅度；
+            //    若映光位移 >= 8Δ 而虹膜纹丝不动或反向，则说明是常亮映光跳到静态环境反光上（非真眼动）。
+            if (eventType == "COVER_CONTRALATERAL") {
+                val headArtifact = dYaw > 4.5 || dRoll > 4.5 || dPitch > 8.0
+                val earlyGlints = earlyWindow.count { it.fromGlint }
+                val lateGlints = lateWindow.count { it.fromGlint }
+                if (earlyGlints < 2 || lateGlints < 2) {
+                    reliable = false
+                }
+                val earlyIris = earlyWindow.mapNotNull { irisByT[it.timeMs]?.second }
+                val lateIris = lateWindow.mapNotNull { irisByT[it.timeMs]?.second }
+                if (earlyIris.size >= 2 && lateIris.size >= 2) {
+                    val irisDx = median(lateIris)!! - median(earlyIris)!!
+                    val irisHorizAmp = abs(irisDx) * kPrismPerRadius
+                    val sameDirection = dxRel * irisDx > 0.0
+                    val glintOnlyJump = horizAmp >= 8.0 && (!sameDirection || irisHorizAmp < max(3.5, horizAmp * 0.25))
+                    if (glintOnlyJump) {
+                        reliable = false
+                        // 用双源一致性受限幅度替代单源跳点幅度，避免报告里出现 30–50Δ 虚高假数字
+                        ampPrism = min(ampPrism, irisHorizAmp)
+                    }
+                }
+                if (headArtifact && ampPrism >= 6.0) {
+                    reliable = false
+                }
+            }
+
+            // 构建毫秒级位移与瞬时速度曲线（同步屏蔽非稳态垂直俯仰漂移）
+            val useVertInTrace = dPitch <= 4.0
             val dispSeries = smoothed.map { s ->
-                val d = hypot(s.x - x0, s.y - y0) * kPrismPerRadius
+                val d = if (useVertInTrace) {
+                    hypot(s.x - x0, s.y - y0) * kPrismPerRadius
+                } else {
+                    abs(s.x - x0) * kPrismPerRadius
+                }
                 Triple(s.timeMs - onsetMs, d, s.fromGlint)
             }
             val trace = mutableListOf<LabRefixationTracePoint>()
@@ -1652,7 +1763,7 @@ class StrabismusLabEngine(
             val residual = baseX?.let { abs(x1 - it) * kPrismPerRadius } ?: 0.0
             val shiftMs = mark.eventTimeMs - onsetMs
 
-            return LabCoverRefixation(
+            val ev = LabCoverRefixation(
                 index = mark.index,
                 eye = observedEye.name,
                 label = mark.label,
@@ -1665,38 +1776,52 @@ class StrabismusLabEngine(
                 latencyMs = latencyMs,
                 recoveryDurationMs = recoveryMs,
                 residualPrism = residual,
-                codeConfirmed = codeConfirmed,
+                codeConfirmed = codeConfirmed && reliable,
                 trace = trace,
             )
+            return AnalyzedCoverEvent(ev, reliable)
         }
 
-        val events = mutableListOf<LabCoverRefixation>()
+        val analyzedEvents = mutableListOf<AnalyzedCoverEvent>()
         for (mark in coverMarks) {
             // 1) 遮盖瞬间 → 观察对侧未遮眼（显斜 Tropia 关键信号）
             val coveredEye = mark.covered
             if (coveredEye != null) {
                 val contralateral = if (coveredEye == VisionEye.LEFT) VisionEye.RIGHT else VisionEye.LEFT
                 val coverOnset = refineCoverOnsetMs(coveredEye, mark.eventTimeMs, mark.confirmedAtMs)
-                analyzeEyeWindow(mark, contralateral, "COVER_CONTRALATERAL", coverOnset)?.let { events += it }
+                analyzeEyeWindow(mark, contralateral, "COVER_CONTRALATERAL", coverOnset)?.let { analyzedEvents += it }
             }
             // 2) 去遮盖瞬间 → 观察被解除遮盖的同侧眼（隐斜 Phoria / IXT 关键信号）
             val uncoveredEye = mark.uncovered
             if (uncoveredEye != null) {
                 val uncoverOnset = refineUncoverOnsetMs(uncoveredEye, mark.eventTimeMs, mark.confirmedAtMs)
-                analyzeEyeWindow(mark, uncoveredEye, "UNCOVER_IPSILATERAL", uncoverOnset)?.let { events += it }
+                analyzeEyeWindow(mark, uncoveredEye, "UNCOVER_IPSILATERAL", uncoverOnset)?.let { analyzedEvents += it }
             }
         }
 
-        val tropiaAmps = events.filter { it.eventType == "COVER_CONTRALATERAL" }.map { it.amplitudePrism }
-        val phoriaAmps = events.filter { it.eventType == "UNCOVER_IPSILATERAL" }.map { it.amplitudePrism }
-        val tropiaMed = median(tropiaAmps)
+        val events = analyzedEvents.map { it.event }
+        val reliableTropiaAmps = analyzedEvents.filter { it.reliable && it.event.eventType == "COVER_CONTRALATERAL" }.map { it.event.amplitudePrism }
+        val anyTropiaFiltered = analyzedEvents.any { !it.reliable && it.event.eventType == "COVER_CONTRALATERAL" }
+        val phoriaAmps = analyzedEvents.filter { it.reliable && it.event.eventType == "UNCOVER_IPSILATERAL" }.map { it.event.amplitudePrism }
+        val tropiaMed = median(reliableTropiaAmps)
         val phoriaMed = median(phoriaAmps)
-        val overallMed = phoriaMed ?: tropiaMed
-        val sigThresh = max(StrabismusProtocol.REFIX_PRISM, (noiseFloor ?: 0.0))
+        // 无头托手持自测下，遮盖期固有噪声底约 7–8.5Δ；提高显著复位下限至 >= 8.5Δ（无噪声底时 9.0Δ），防正常微抖误报
+        val sigThresh = max(if (noiseFloor != null) 8.5 else 9.0, max(StrabismusProtocol.REFIX_PRISM, (noiseFloor ?: 0.0)))
+
+        // 跨阶段物理一致性：若看近双目光码实锤正位（|HDE3D|<5Δ 且 |VDE3D|<5Δ），生理上不可能同时存在 >=10Δ 显斜对侧复位
+        val tropiaConsistent = tropiaMed != null && tropiaMed >= sigThresh && !nearBinocularOrtho
+        val phoriaSignificant = phoriaMed != null && phoriaMed >= sigThresh
+        val overallMed = when {
+            tropiaConsistent -> tropiaMed
+            phoriaSignificant -> phoriaMed
+            else -> phoriaMed ?: tropiaMed
+        }
         val classification = when {
             events.isEmpty() -> null
-            tropiaMed != null && tropiaMed >= sigThresh -> "显斜倾向（Tropia：遮盖瞬间对侧眼明显复位）"
-            phoriaMed != null && phoriaMed >= sigThresh -> "隐斜 / 间歇性斜视倾向（Phoria / IXT：去遮盖同侧眼复位）"
+            tropiaConsistent -> "显斜倾向（Tropia：遮盖瞬间对侧眼明显复位）"
+            phoriaSignificant -> "隐斜 / 间歇性斜视倾向（Phoria / IXT：去遮盖同侧眼复位）"
+            tropiaMed != null && tropiaMed >= sigThresh && nearBinocularOrtho -> "遮盖期存在头动或环境反光干扰（与看近正位交叉过滤）"
+            anyTropiaFiltered -> "未见显著遮盖复位（已过滤遮盖期反光跳点或头动干扰）"
             else -> "未见显著遮盖复位"
         }
 
@@ -1707,6 +1832,7 @@ class StrabismusLabEngine(
             phoriaMedianPrism = phoriaMed,
             classification = classification,
             noiseFloorPrism = noiseFloor,
+            significant = tropiaConsistent || phoriaSignificant,
         )
     }
 
