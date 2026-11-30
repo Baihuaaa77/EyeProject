@@ -595,6 +595,60 @@ class ServiceVisualTest {
         capture("ppt-5-result-bloom")
     }
 
+    @Test fun presbyopiaSproutStagesRenderWiltAndReadyCards() {
+        var page by androidx.compose.runtime.mutableIntStateOf(0)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            EyeProjectTheme(darkTheme = true) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .background(LocalEyeColors.current.appBackground)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    when (page) {
+                        0 -> {
+                            SproutPushUpReadyCard(
+                                roundText = "本眼第 1/3 次",
+                                cueText = "遮住左眼，用右眼看；先把手机移到 45 cm 以外，再点开始",
+                                distanceCm = 52f,
+                                minStartCm = 45f,
+                                coverReady = true,
+                            )
+                            SproutCoverWaitCard(hint = "请轻遮左眼，用右眼正对屏幕")
+                        }
+                        else -> {
+                            SproutPushUpStage(
+                                size = 64.dp,
+                                visible = true,
+                                startCm = 67f,
+                                currentCm = 31f,
+                                speedCmPerSec = 1.6f,
+                                roundLabel = "右眼 第 1/3 次",
+                                canStillClear = false,
+                                onBlur = {},
+                                onStillClear = {},
+                                previewWiltPhase = 0.55f,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText("本眼第 1/3 次").assertExists()
+        compose.onNodeWithText("起跑距离已达标（≥ 45cm），可以开始送水啦").assertExists()
+        compose.onNodeWithText("请轻遮左眼，用右眼正对屏幕").assertExists()
+        capture("ppt-4b-pushup-ready-and-cover")
+
+        page = 1
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText("小芽缺水萎蔫").assertExists()
+        capture("ppt-4c-pushup-blur-wilt")
+    }
+
     @Test fun strabismusMoonlitFireflySessionRenders() {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         val vm = ScreeningTestViewModel(context,

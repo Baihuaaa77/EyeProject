@@ -328,19 +328,31 @@ private fun EnvironmentContent(kind: ScreeningKind, s: ScreeningState, vm: Scree
     EyeButton("开始测试", EyeButtonRole.PRIMARY, vm::begin, Modifier.fillMaxWidth(), enabled = s.faceDetected && s.distanceCm > 0f)
 }
 
+private fun presbyopiaCorrectStreak(answers: List<VisionAnswer>): Int {
+    var streak = 0
+    for (i in answers.lastIndex downTo 0) {
+        if (answers[i].correct) streak++ else break
+    }
+    return streak
+}
+
+private fun isDistanceNearTarget(distanceCm: Float, targetCm: Float, toleranceCm: Float): Boolean =
+    distanceCm <= 0f || kotlin.math.abs(distanceCm - targetCm) <= toleranceCm
+
 @Composable
 internal fun VisionContent(s: ScreeningState, vm: ScreeningTestViewModel) {
     val size = with(LocalDensity.current) { s.trialOptotypePx.toDp() }
     val correctCount = s.answers.count { it.correct }
     val wrongCount = s.answers.count { !it.correct }
+    val streak = presbyopiaCorrectStreak(s.answers)
+    val inRange = isDistanceNearTarget(s.distanceCm, PresbyopiaProtocol.NEAR_DISTANCE_CM, PresbyopiaProtocol.DISTANCE_TOLERANCE_CM)
     TestStageCard(title = "第一关 | 40cm 看清 E 字 · ${s.visionEye.label} (${s.visionEye.ordinal + 1}/3)") {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             if (s.resolutionAdvancePending) {
                 EyeText(s.nearStopReason.orEmpty(), LocalEyeTypography.current.body, LocalEyeColors.current.textPrimary)
                 EyeButton("继续下一轮", EyeButtonRole.PRIMARY, vm::advanceAfterDisplayLimit)
             } else if (s.nearAwaitingEyeReady || !s.presbyopiaCoverReady) {
-                EyeText(s.presbyopiaCoverHint ?: "按提示准备，等待相机确认",
-                    LocalEyeTypography.current.subtitle, LocalEyeColors.current.textPrimary)
+                SproutCoverWaitCard(hint = s.presbyopiaCoverHint ?: "按提示准备，等待相机确认")
             } else if (s.nearRetryRequired) {
                 EyeButton("重做本题", EyeButtonRole.PRIMARY, vm::retryNearQuestion)
             } else {
@@ -355,6 +367,9 @@ internal fun VisionContent(s: ScreeningState, vm: ScreeningTestViewModel) {
                     wrongCount = wrongCount,
                     lastAnswerCorrect = s.answers.lastOrNull()?.correct,
                     gesture = s.gestureFeedback,
+                    targetDistanceCm = PresbyopiaProtocol.NEAR_DISTANCE_CM,
+                    streakCount = streak,
+                    distanceInRange = inRange,
                     onAnswer = { vm.answer(it) },
                 )
             }
@@ -368,17 +383,19 @@ internal fun VisionContent(s: ScreeningState, vm: ScreeningTestViewModel) {
 @Composable
 internal fun PushUpContent(s: ScreeningState, vm: ScreeningTestViewModel) {
     val size = with(LocalDensity.current) { s.trialOptotypePx.toDp() }
-    val colors = LocalEyeColors.current
-    val typography = LocalEyeTypography.current
     val done = s.nearPoints.count { it.eye == s.visionEye }
     TestStageCard(title = "第二关 | 慢慢靠近 · ${s.visionEye.label} (${s.visionEye.ordinal + 1}/2)") {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             if (s.pushStage == PushStage.READY) {
-                EyeText("本眼第 ${(done + 1).coerceAtMost(PresbyopiaProtocol.PUSH_REPEATS)}/${PresbyopiaProtocol.PUSH_REPEATS} 次",
-                    typography.bodySecondary, colors.textSecondary)
-                EyeText(s.presbyopiaCoverHint ?: "${pushEyeCue(s.visionEye)}；先把手机移到 45 cm 以外，再点开始",
-                    typography.body, colors.textPrimary)
+                SproutPushUpReadyCard(
+                    roundText = "本眼第 ${(done + 1).coerceAtMost(PresbyopiaProtocol.PUSH_REPEATS)}/${PresbyopiaProtocol.PUSH_REPEATS} 次",
+                    cueText = s.presbyopiaCoverHint ?: "${pushEyeCue(s.visionEye)}；先把手机移到 45 cm 以外，再点开始",
+                    distanceCm = s.distanceCm,
+                    minStartCm = PresbyopiaProtocol.PUSH_START_MIN_CM,
+                    coverReady = s.presbyopiaCoverReady,
+                )
                 EyeButton("开始第 ${done + 1} 次", EyeButtonRole.PRIMARY, vm::startPushTrial,
+                    Modifier.fillMaxWidth(),
                     enabled = s.presbyopiaCoverReady && s.distanceCm >= PresbyopiaProtocol.PUSH_START_MIN_CM)
             } else {
                 SproutPushUpStage(
@@ -407,6 +424,8 @@ private fun CurveContent(s: ScreeningState, vm: ScreeningTestViewModel) {
     val target = PresbyopiaProtocol.CURVE_DISTANCES.getOrElse(s.curveIndex) { 40f }
     val correctCount = s.answers.count { it.correct }
     val wrongCount = s.answers.count { !it.correct }
+    val streak = presbyopiaCorrectStreak(s.answers)
+    val inRange = isDistanceNearTarget(s.distanceCm, target, PresbyopiaProtocol.DISTANCE_TOLERANCE_CM)
     TestStageCard(title = "多距离浇水 · ${target.toInt()} cm (${s.curveIndex + 1}/${PresbyopiaProtocol.CURVE_DISTANCES.size})") {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             if (s.resolutionAdvancePending) {
@@ -423,6 +442,9 @@ private fun CurveContent(s: ScreeningState, vm: ScreeningTestViewModel) {
                     wrongCount = wrongCount,
                     lastAnswerCorrect = s.answers.lastOrNull()?.correct,
                     gesture = s.gestureFeedback,
+                    targetDistanceCm = target,
+                    streakCount = streak,
+                    distanceInRange = inRange,
                     onAnswer = { vm.answer(it) },
                 )
             }
@@ -437,6 +459,8 @@ internal fun FlipperContent(s: ScreeningState, vm: ScreeningTestViewModel) {
     val target = if (s.trialIndex % 2 == 0) PresbyopiaProtocol.FLIPPER_FAR_CM else PresbyopiaProtocol.FLIPPER_NEAR_CM
     val correctCount = s.answers.count { it.correct }
     val wrongCount = s.answers.count { !it.correct }
+    val streak = presbyopiaCorrectStreak(s.answers)
+    val inRange = isDistanceNearTarget(s.distanceCm, target, PresbyopiaProtocol.DISTANCE_TOLERANCE_CM)
     TestStageCard(title = if (s.flipperCheck) "先确认看得清 · ${target.toInt()} cm" else "远近浇水 · ${target.toInt()} cm · ${s.secondsLeft} 秒") {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             if (!s.trialVisible) EyeText(if (s.flipperCheck) "移到 ${target.toInt()} cm 停稳" else "停稳后开始",
@@ -451,6 +475,9 @@ internal fun FlipperContent(s: ScreeningState, vm: ScreeningTestViewModel) {
                 wrongCount = wrongCount,
                 lastAnswerCorrect = s.answers.lastOrNull()?.correct,
                 gesture = s.gestureFeedback,
+                targetDistanceCm = target,
+                streakCount = streak,
+                distanceInRange = inRange,
                 onAnswer = { vm.answer(it) },
             )
         }

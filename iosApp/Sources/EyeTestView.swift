@@ -377,14 +377,21 @@ struct EyeTestView: View {
                 Button("继续") { runtime.act("advanceAfterDisplayLimit") }.buttonStyle(EyeButtonStyle())
             } else if phase == "NEAR_VISION" && (runtime.bool("nearAwaitingEyeReady") || !runtime.bool("presbyopiaCoverReady")) {
                 let hint = runtime.string("presbyopiaCoverHint")
-                Text(hint.isEmpty ? "请按提示遮眼，等待相机确认" : hint).font(EyeStyle.subtitle)
+                SproutCoverWaitCardView(hint: hint.isEmpty ? "请按提示遮眼，等待相机确认" : hint)
             } else if phase == "NEAR_VISION" && runtime.bool("nearRetryRequired") {
                 Button("重做本题") { runtime.act("retryNearQuestion") }.buttonStyle(EyeButtonStyle())
             } else if phase == "PUSH_UP" && runtime.string("pushStage") == "READY" {
                 let hint = runtime.string("presbyopiaCoverHint")
-                Text("本眼第 \(min(Int(runtime.number("pushDone")) + 1, 3))/3 次").font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.secondary)
-                Text(hint.isEmpty ? (runtime.string("pushEye") == "左眼" ? "遮住右眼，用左眼看" : "遮住左眼，用右眼看") + "；先移到 45 cm 以外" : hint)
-                Button("开始第 \(Int(runtime.number("pushDone")) + 1) 次") { runtime.act("pushStart") }
+                let doneCount = Int(runtime.number("pushDone"))
+                let cueText = hint.isEmpty ? (runtime.string("pushEye") == "左眼" ? "遮住右眼，用左眼看" : "遮住左眼，用右眼看") + "；先移到 45 cm 以外" : hint
+                SproutPushUpReadyCardView(
+                    roundText: "本眼第 \(min(doneCount + 1, 3))/3 次",
+                    cueText: cueText,
+                    distanceCm: runtime.number("distanceCm"),
+                    minStartCm: 45,
+                    coverReady: runtime.bool("presbyopiaCoverReady")
+                )
+                Button("开始第 \(doneCount + 1) 次") { runtime.act("pushStart") }
                     .buttonStyle(EyeButtonStyle()).disabled(!runtime.bool("presbyopiaCoverReady") ||
                         runtime.number("distanceCm") < 45)
             } else {
@@ -852,7 +859,7 @@ private struct DarkControlsHeight: PreferenceKey {
 
 enum SproutBackdropMode { case scenic, clean }
 
-/// 准备与 40 cm 校准卡（高度还原甲方 PPT 图 1 & 图 2）。
+/// 准备与 40 cm 校准卡（极简通透版：单层完整湖景 + 顶部精简标题与距离状态胶囊 + 底部轻量甜区滑轨与图文提示）。
 private struct SproutSetupCardView: View {
     let title: String
     let subtitle: String
@@ -864,90 +871,175 @@ private struct SproutSetupCardView: View {
 
     var body: some View {
         let inRange = faceDetected && distanceCm > 0 && abs(distanceCm - targetCm) <= toleranceCm
-        let distanceLabel: String = (!faceDetected || distanceCm <= 0)
-            ? "当前距离：检测中…"
+        let statusChipText: String = (!faceDetected || distanceCm <= 0)
+            ? "请保持约 \(Int(targetCm)) cm · 检测中…"
             : inRange
-                ? "当前距离：\(Int(distanceCm)) cm · 已稳定"
+                ? "\(Int(distanceCm)) cm · 距离正好"
                 : distanceCm < targetCm - toleranceCm
-                    ? "当前距离：\(Int(distanceCm)) cm · 请微调远一点至 \(Int(targetCm)) cm"
-                    : "当前距离：\(Int(distanceCm)) cm · 请微调近一点至 \(Int(targetCm)) cm"
-        let ratio = (faceDetected && distanceCm > 0) ? min(max((distanceCm - 20) / 40, 0.05), 0.95) : 0.5
+                    ? "\(Int(distanceCm)) cm · 请拿远一点至 \(Int(targetCm)) cm"
+                    : "\(Int(distanceCm)) cm · 请拿近一点至 \(Int(targetCm)) cm"
+        let ratio = (faceDetected && distanceCm > 0) ? min(max((distanceCm - 20) / 40, 0.06), 0.94) : 0.5
+        let sweetCenter = min(max((targetCm - 20) / 40, 0.2), 0.8)
+        let sweetHalf = min(max(toleranceCm / 40, 0.06), 0.22)
 
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
-            let wave: CGFloat = reduceMotion ? 0.5 : CGFloat(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6) / 2.6)
+            let wave: CGFloat = reduceMotion ? 0.35 : CGFloat(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.4) / 3.4)
             ZStack {
                 Canvas { ctx, size in
                     SproutSceneRenderer.drawBackdrop(ctx, size: size, mode: .scenic, wave: wave)
+                    let w = size.width, h = size.height
+                    let sc = min(max(min(w, h) / 260, 0.95), 1.32)
+                    let bounce: CGFloat = inRange ? 1 + 0.04 * sin(wave * 4 * .pi) : 1
+                    SproutSceneRenderer.drawPottedSprout(
+                        ctx,
+                        center: CGPoint(x: w * 0.44, y: h * 0.69),
+                        scale: sc,
+                        growthStage: inRange ? 2 : 1,
+                        wilted: false,
+                        wave: wave,
+                        bounce: bounce,
+                        moistness: inRange ? 0.55 : 0.15
+                    )
+                    SproutSceneRenderer.drawDropletMascot(
+                        ctx,
+                        center: CGPoint(x: w * 0.76, y: h * 0.635 + sin(wave * 2 * .pi) * 4),
+                        radius: min(w, h) * 0.102,
+                        cheer: inRange ? 0.42 : 0.08,
+                        wave: wave
+                    )
+                    SproutSceneRenderer.drawWaterDrop(ctx, center: CGPoint(x: w * 0.64, y: h * 0.37 + sin(wave * 2 * .pi) * 5), radius: 7.5)
+                    SproutSceneRenderer.drawWaterDrop(ctx, center: CGPoint(x: w * 0.74, y: h * 0.48 - sin(wave * 2 * .pi) * 4), radius: 5.8)
+                    if inRange {
+                        SproutSceneRenderer.drawFourPointStar(ctx, center: CGPoint(x: w * 0.30, y: h * 0.40), radius: 5.5 + 2 * sin(wave * 4 * .pi), color: EyeStyle.Game.Sprout.skySunWarm.opacity(0.92))
+                    }
                 }
-                VStack(spacing: 10) {
-                    Text("←  请保持 \(Int(targetCm))cm  →")
-                        .font(EyeStyle.caption)
+                VStack(spacing: 8) {
+                    Text(title)
+                        .font(EyeStyle.title)
                         .foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
+                        .multilineTextAlignment(.center)
                         .padding(.horizontal, 14).padding(.vertical, 4)
-                        .background(EyeStyle.Game.Sprout.arrowDark.opacity(0.72), in: EyeStyle.chipShape)
-                        .overlay { EyeStyle.chipShape.strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.25), lineWidth: 1) }
+                        .background(EyeStyle.Game.Sprout.glassSurface.opacity(0.36), in: EyeStyle.chipShape)
 
-                    VStack(spacing: 10) {
-                        Text(title).font(EyeStyle.title).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite).multilineTextAlignment(.center)
-                        Text(subtitle).font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Sprout.dropLight).multilineTextAlignment(.center)
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(inRange ? EyeStyle.Game.Sprout.badgeStable : EyeStyle.Game.Sprout.dropLight)
+                            .frame(width: 7, height: 7)
+                        Text(statusChipText)
+                            .font(EyeStyle.caption)
+                            .foregroundStyle(inRange ? EyeStyle.Game.Sprout.leafHighlight : EyeStyle.Game.Sprout.cloudWhite)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 4)
+                    .background(EyeStyle.Game.Sprout.glassSurface.opacity(0.72), in: EyeStyle.chipShape)
+                    .overlay {
+                        EyeStyle.chipShape.strokeBorder(
+                            inRange ? EyeStyle.Game.Sprout.badgeStable.opacity(0.65) : EyeStyle.Game.Sprout.cloudWhite.opacity(0.25),
+                            lineWidth: 1
+                        )
+                    }
 
-                        Canvas { ctx, size in
-                            SproutSceneRenderer.drawBackdrop(ctx, size: size, mode: .scenic, wave: wave)
-                            let sc = min(size.width, size.height) / 145
-                            SproutSceneRenderer.drawPottedSprout(ctx, center: CGPoint(x: size.width * 0.45, y: size.height * 0.84), scale: sc, growthStage: 1, wilted: false, wave: wave, bounce: 1)
-                            SproutSceneRenderer.drawDropletMascot(ctx, center: CGPoint(x: size.width * 0.78, y: size.height * 0.78 + sin(wave * 2 * .pi) * 4), radius: min(size.width, size.height) * 0.16, cheer: 0)
-                            SproutSceneRenderer.drawWaterDrop(ctx, center: CGPoint(x: size.width * 0.67, y: size.height * 0.34 + sin(wave * 2 * .pi) * 5), radius: 8)
-                            SproutSceneRenderer.drawWaterDrop(ctx, center: CGPoint(x: size.width * 0.75, y: size.height * 0.49 - sin(wave * 2 * .pi) * 4), radius: 6)
-                        }
-                        .frame(height: 142)
-                        .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous)
-                                .strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.45), lineWidth: 2)
-                        }
+                    Spacer(minLength: 148)
 
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("标准测试距离：\(Int(targetCm))cm").font(EyeStyle.chip).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
-                                Spacer()
-                                Text("可手持，也可放立桌上").font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Sprout.dropLight)
+                    VStack(spacing: 8) {
+                        Canvas { ctx, sz in
+                            let trackY = sz.height * 0.5
+                            let trackH: CGFloat = 7
+                            let trackRect = CGRect(x: 0, y: trackY - trackH * 0.5, width: sz.width, height: trackH)
+                            ctx.fill(Capsule().path(in: trackRect), with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(0.22)))
+                            let sweetL = CGFloat(max(0, sweetCenter - sweetHalf)) * sz.width
+                            let sweetR = CGFloat(min(1, sweetCenter + sweetHalf)) * sz.width
+                            let sweetRect = CGRect(x: sweetL, y: trackY - trackH * 0.5, width: max(8, sweetR - sweetL), height: trackH)
+                            ctx.fill(Capsule().path(in: sweetRect), with: .color(EyeStyle.Game.Sprout.badgeStable.opacity(inRange ? 0.62 : 0.36)))
+                            let fillW = max(trackH, sz.width * CGFloat(ratio))
+                            let fillRect = CGRect(x: 0, y: trackY - trackH * 0.5, width: fillW, height: trackH)
+                            ctx.fill(
+                                Capsule().path(in: fillRect),
+                                with: .linearGradient(
+                                    Gradient(colors: [EyeStyle.Game.Sprout.dropBlue, inRange ? EyeStyle.Game.Sprout.badgeStable : EyeStyle.Game.Sprout.dropLight]),
+                                    startPoint: CGPoint(x: 0, y: trackY),
+                                    endPoint: CGPoint(x: fillW, y: trackY)
+                                )
+                            )
+                            let knobX = sz.width * CGFloat(ratio)
+                            if inRange {
+                                let pulse = (wave * 2).truncatingRemainder(dividingBy: 1)
+                                let pr = 7.5 + pulse * 8
+                                ctx.stroke(Path(ellipseIn: CGRect(x: knobX - pr, y: trackY - pr, width: pr * 2, height: pr * 2)),
+                                           with: .color(EyeStyle.Game.Sprout.badgeStable.opacity(Double(1 - pulse) * 0.55)), lineWidth: 1.6)
                             }
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(EyeStyle.Game.Sprout.cloudWhite.opacity(0.22))
-                                    Capsule()
-                                        .fill(LinearGradient(colors: [EyeStyle.Game.Sprout.dropBlue, inRange ? EyeStyle.Game.Sprout.badgeStable : EyeStyle.Game.Sprout.dropLight], startPoint: .leading, endPoint: .trailing))
-                                        .frame(width: geo.size.width * CGFloat(ratio))
-                                }
-                            }
-                            .frame(height: 8)
-                            Text(distanceLabel)
-                                .font(EyeStyle.bodySecondary)
-                                .foregroundStyle(inRange ? EyeStyle.Game.Sprout.leafBright : EyeStyle.Game.Sprout.cloudWhite)
+                            ctx.fill(Path(ellipseIn: CGRect(x: knobX - 6.5, y: trackY - 6.5, width: 13, height: 13)), with: .color(EyeStyle.Game.Sprout.cloudWhite))
+                            ctx.fill(Path(ellipseIn: CGRect(x: knobX - 4, y: trackY - 4, width: 8, height: 8)),
+                                     with: .color(inRange ? EyeStyle.Game.Sprout.badgeStable : EyeStyle.Game.Sprout.dropBlue))
+                        }
+                        .frame(height: 18)
+                        .animation(.spring(response: 0.35, dampingFraction: 0.72), value: ratio)
+
+                        HStack(spacing: 8) {
+                            SproutPostureMiniIcon(isStand: false, wave: wave)
+                            Text("可手持，也可放立桌上")
+                                .font(EyeStyle.caption)
+                                .foregroundStyle(EyeStyle.Game.Sprout.cloudWhite.opacity(0.90))
+                            SproutPostureMiniIcon(isStand: true, wave: wave)
                         }
                     }
-                    .padding(14)
-                    .background(EyeStyle.Game.Sprout.arrowDark.opacity(0.80), in: RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(EyeStyle.Game.Sprout.glassSurface.opacity(0.76), in: RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous)
-                            .strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.22), lineWidth: 1)
+                            .strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.22), lineWidth: 0.8)
                     }
                 }
-                .padding(14)
+                .padding(16)
             }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title)，\(subtitle.isEmpty ? statusChipText : subtitle)")
         .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusHero, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: EyeStyle.radiusHero, style: .continuous)
-                .strokeBorder(EyeStyle.Game.Sprout.dropLight.opacity(0.45), lineWidth: 1)
+                .strokeBorder(inRange ? EyeStyle.Game.Sprout.badgeStable.opacity(0.78) : EyeStyle.Game.Sprout.dropLight.opacity(0.45), lineWidth: inRange ? 1.5 : 1)
         }
     }
 }
 
-/// 看 E 浇水挑战主舞台（干眼与老视共用）：
-/// - 默认呈现高保真阳光湖景草地 + 陶土盆小芽 + 小露精灵 + 四周实心白大箭头（不保留底部四向行），右上角可一键切清爽高对比背景。
-/// - 每次答对触发 1.15s 电影级抛物线浇水喷泉 + 水花四溅 + 小芽 Q 弹长高 + 金星闪烁 + 浮现「浇水 +1」；
-/// - 每次答错/跳过触发 1.0s 水滴蒸发冒白雾 + 小芽轻晃 + 浮现「水滴蒸发啦」。
+private struct SproutPostureMiniIcon: View {
+    let isStand: Bool
+    let wave: CGFloat
+
+    var body: some View {
+        Canvas { ctx, sz in
+            let w = sz.width, h = sz.height
+            let phoneW = w * 0.44, phoneH = h * 0.66
+            let phoneL = (w - phoneW) * 0.5, phoneT = h * 0.18
+            if isStand {
+                var desk = Path()
+                desk.move(to: CGPoint(x: w * 0.14, y: h * 0.88))
+                desk.addLine(to: CGPoint(x: w * 0.86, y: h * 0.88))
+                ctx.stroke(desk, with: .color(EyeStyle.Game.Sprout.dropLight.opacity(0.65)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                var stand = Path()
+                stand.move(to: CGPoint(x: phoneL + phoneW, y: phoneT + phoneH * 0.48))
+                stand.addLine(to: CGPoint(x: w * 0.82, y: h * 0.86))
+                ctx.stroke(stand, with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(0.78)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                SproutSceneRenderer.drawPlant(ctx, base: CGPoint(x: w * 0.5, y: phoneT + 1), s: 0.16, growthStage: 1, wilted: false, wave: wave)
+            } else {
+                ctx.fill(RoundedRectangle(cornerRadius: 2).path(in: CGRect(x: phoneL - 3.5, y: phoneT + phoneH * 0.36, width: 4, height: phoneH * 0.44)),
+                         with: .color(EyeStyle.Game.Sprout.potHighlight.opacity(0.90)))
+                ctx.fill(RoundedRectangle(cornerRadius: 2).path(in: CGRect(x: phoneL + phoneW - 0.5, y: phoneT + phoneH * 0.36, width: 4, height: phoneH * 0.44)),
+                         with: .color(EyeStyle.Game.Sprout.potHighlight.opacity(0.90)))
+            }
+            ctx.fill(RoundedRectangle(cornerRadius: 2.5).path(in: CGRect(x: phoneL, y: phoneT, width: phoneW, height: phoneH)),
+                     with: .color(EyeStyle.Game.Sprout.arrowDark))
+            ctx.fill(RoundedRectangle(cornerRadius: 1.5).path(in: CGRect(x: phoneL + 1.5, y: phoneT + 2, width: phoneW - 3, height: phoneH - 4)),
+                     with: .color(EyeStyle.Game.Sprout.skyCleanTop))
+        }
+        .frame(width: 22, height: 22)
+    }
+}
+
+/// 看 E 浇水挑战主舞台（干眼与老视共用，融合设计图 3 & 图 6 精修升级）：
+/// - 湖景模式：阳光丁达尔光束 + 立体山峦湖景 + 5 阶成长里程碑轨 + 连浇暖金徽章 + 6 颗弧线水柱浇水 + 升阶花瓣星环 + 蒸发白雾；
+/// - 清爽模式：纯淡蓝晴空 + 顶部蓝金渐变稳定条 + 视标下方精密临床刻度标尺 + 纯黑高对比 E + 悬垂发光水滴萌芽。
 private struct SproutWateringAnswerPadView: View {
     @ObservedObject var runtime: EyeRuntime
     let stageBadge: String
@@ -955,9 +1047,16 @@ private struct SproutWateringAnswerPadView: View {
     @State private var mode: SproutBackdropMode = .scenic
     @State private var waterStart: Date? = nil
     @State private var evapStart: Date? = nil
+    @State private var levelUpStart: Date? = nil
     @State private var prevCorrect = 0
     @State private var prevWrong = 0
+    @State private var prevStage = 0
+    @State private var streak = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static func stageFor(_ count: Int) -> Int {
+        count >= 10 ? 4 : count >= 6 ? 3 : count >= 3 ? 2 : count >= 1 ? 1 : 0
+    }
 
     var body: some View {
         let visible = runtime.bool("trialVisible")
@@ -966,60 +1065,81 @@ private struct SproutWateringAnswerPadView: View {
         let correctCount = Int(runtime.number("correctCount"))
         let wrongCount = Int(runtime.number("wrongCount"))
         let lastCorrect = runtime.state["lastAnswerCorrect"] as? Bool
-        let growthStage = correctCount >= 10 ? 4 : correctCount >= 6 ? 3 : correctCount >= 3 ? 2 : correctCount >= 1 ? 1 : 0
+        let targetCmRaw = runtime.number("targetDistanceCm")
+        let targetCm = targetCmRaw > 0 ? targetCmRaw : 40
+        let distCm = runtime.number("distanceCm")
+        let tolCmRaw = runtime.number("distanceToleranceCm")
+        let tolCm = tolCmRaw > 0 ? tolCmRaw : 5
+        let distanceInRange = distCm <= 0 || abs(distCm - targetCm) <= tolCm
+        let growthStage = Self.stageFor(correctCount)
         let wilted = (lastCorrect == false) && wrongCount > correctCount
         let isClean = mode == .clean
         let optotypeColor = isClean ? EyeStyle.Game.Sprout.optotypeInk : EyeStyle.Game.Sprout.cloudWhite
         let headlineColor = EyeStyle.Game.Sprout.arrowDark
-        let centerBox = max(76, edge + 18)
+        let centerBox = max(78, edge + 20)
 
         VStack(spacing: 10) {
             TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: reduceMotion)) { timeline in
                 let now = timeline.date
-                let wave: CGFloat = reduceMotion ? 0.25 : CGFloat(now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.6) / 3.6)
+                let wave: CGFloat = reduceMotion ? 0.25 : CGFloat(now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4.2) / 4.2)
                 let wt: CGFloat = {
                     guard !reduceMotion, let start = waterStart else { return 1 }
-                    let d = now.timeIntervalSince(start) / 1.15
+                    let d = now.timeIntervalSince(start) / 1.20
                     return d >= 0 && d < 1 ? CGFloat(d) : 1
                 }()
                 let et: CGFloat = {
                     guard !reduceMotion, let start = evapStart else { return 1 }
-                    let d = now.timeIntervalSince(start) / 1.0
+                    let d = now.timeIntervalSince(start) / 1.05
                     return d >= 0 && d < 1 ? CGFloat(d) : 1
                 }()
-                let statusText: String = wt < 0.98
-                    ? "浇水成功 +1！小芽喝饱水正在长高"
-                    : et < 0.98
-                        ? "水滴蒸发啦，看清 E 开口方向再浇水"
-                        : lastCorrect == true
-                            ? "已成功浇水 \(correctCount) 滴 · 全部通关小芽会开花"
-                            : lastCorrect == false
-                                ? "水滴蒸发了，稳住视线看清方向再答"
-                                : "答对浇水让小芽长大 · 可手持或放立桌上"
+                let lt: CGFloat = {
+                    guard !reduceMotion, let start = levelUpStart else { return 1 }
+                    let d = now.timeIntervalSince(start) / 1.10
+                    return d >= 0 && d < 1 ? CGFloat(d) : 1
+                }()
+                let statusText: String = {
+                    if wt < 0.98 {
+                        if growthStage == 4 { return "浇水成功 +1！健康小雏菊盛开啦" }
+                        if growthStage == 3 { return "浇水成功 +1！小芽已经含苞待放" }
+                        return "浇水成功 +1！小芽喝饱水正在长高"
+                    }
+                    if et < 0.98 { return "水滴蒸发啦，看清 E 开口方向再浇水" }
+                    if lastCorrect == true { return "已成功浇水 \(correctCount) 滴 · 全部通关小芽会开花" }
+                    if lastCorrect == false { return "水滴蒸发了，稳住视线看清方向再答" }
+                    return "答对浇水让小芽长大 · 可手持或放立桌上"
+                }()
 
                 ZStack {
                     Canvas { ctx, size in
                         SproutSceneRenderer.drawWateringStage(
                             ctx, size: size, mode: mode, wave: wave,
                             growthStage: growthStage, wilted: wilted,
-                            waterPhase: wt, evapPhase: et
+                            waterPhase: wt, evapPhase: et,
+                            levelUpPhase: lt, streak: streak
                         )
                     }
 
-                    // 浇水 / 蒸发飘字气泡
-                    if wt >= 0.25 && wt <= 0.96 {
-                        let lift = (wt - 0.25) / 0.71
+                    // 浇水 / 蒸发飘字气泡（从小芽右上方浮起，不遮挡叶片与刻度尺）
+                    if wt >= 0.22 && wt <= 0.96 {
+                        let lift = (wt - 0.22) / 0.74
                         let fade = sin(lift * .pi)
                         VStack {
                             Spacer()
-                            Text("浇水 +1")
-                                .font(EyeStyle.chip)
-                                .foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
-                                .padding(.horizontal, 12).padding(.vertical, 4)
-                                .background(EyeStyle.Game.Sprout.dropBlue, in: EyeStyle.chipShape)
-                                .overlay { EyeStyle.chipShape.strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.7), lineWidth: 1) }
-                                .opacity(Double(fade))
-                                .padding(.bottom, 86 + lift * 28)
+                            HStack(spacing: 5) {
+                                Text("浇水 +1").font(EyeStyle.chip).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
+                                if streak >= 2 {
+                                    Text("· 连浇×\(streak)").font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Sprout.skySunWarm)
+                                }
+                            }
+                            .padding(.horizontal, 11).padding(.vertical, 4)
+                            .background(
+                                LinearGradient(colors: [EyeStyle.Game.Sprout.dropBlue, EyeStyle.Game.Sprout.badgeStable], startPoint: .leading, endPoint: .trailing),
+                                in: EyeStyle.chipShape
+                            )
+                            .overlay { EyeStyle.chipShape.strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.75), lineWidth: 1) }
+                            .opacity(Double(fade))
+                            .offset(x: isClean ? 64 : 48)
+                            .padding(.bottom, 98 + lift * 24)
                         }
                         .allowsHitTesting(false)
                     } else if et >= 0.08 && et <= 0.92 {
@@ -1031,9 +1151,11 @@ private struct SproutWateringAnswerPadView: View {
                                 .font(EyeStyle.chip)
                                 .foregroundStyle(EyeStyle.Game.Sprout.daisyCenter)
                                 .padding(.horizontal, 12).padding(.vertical, 4)
-                                .background(EyeStyle.Game.Sprout.cardSoilBase.opacity(0.86), in: EyeStyle.chipShape)
+                                .background(EyeStyle.Game.Sprout.cardSoilBase.opacity(0.88), in: EyeStyle.chipShape)
+                                .overlay { EyeStyle.chipShape.strokeBorder(EyeStyle.Game.Sprout.blurAmber.opacity(0.60), lineWidth: 1) }
                                 .opacity(Double(fade))
-                                .padding(.bottom, 84 + lift * 24)
+                                .offset(x: isClean ? 64 : 44)
+                                .padding(.bottom, 96 + lift * 20)
                         }
                         .allowsHitTesting(false)
                     }
@@ -1046,13 +1168,13 @@ private struct SproutWateringAnswerPadView: View {
                                     Text(stageBadge).font(EyeStyle.chip).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 4)
-                                .background(EyeStyle.Game.Sprout.badgeStable, in: EyeStyle.chipShape)
+                                .background(distanceInRange ? EyeStyle.Game.Sprout.badgeStable : EyeStyle.Game.Sprout.blurAmber, in: EyeStyle.chipShape)
 
                                 Text("已浇 \(correctCount) 滴")
                                     .font(EyeStyle.caption)
                                     .foregroundStyle(EyeStyle.Game.Sprout.dropLight)
                                     .padding(.horizontal, 9).padding(.vertical, 4)
-                                    .background(EyeStyle.Game.Sprout.arrowDark.opacity(0.72), in: EyeStyle.chipShape)
+                                    .background(EyeStyle.Game.Sprout.glassSurface.opacity(0.74), in: EyeStyle.chipShape)
                             }
                             Spacer()
                             Button {
@@ -1062,17 +1184,23 @@ private struct SproutWateringAnswerPadView: View {
                                     .font(EyeStyle.caption)
                                     .foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
                                     .padding(.horizontal, 10).padding(.vertical, 4)
-                                    .background(EyeStyle.Game.Sprout.arrowDark.opacity(0.72), in: EyeStyle.chipShape)
+                                    .background(EyeStyle.Game.Sprout.glassSurface.opacity(0.74), in: EyeStyle.chipShape)
                                     .overlay { EyeStyle.chipShape.strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.35), lineWidth: 1) }
                             }
                             .buttonStyle(.plain)
+                        }
+
+                        if isClean {
+                            SproutCleanDistanceBar(targetCm: targetCm, stable: distanceInRange)
+                        } else {
+                            SproutGrowthMilestoneStripView(growthStage: growthStage, streak: streak)
                         }
 
                         if !stageHeadline.isEmpty {
                             Text(stageHeadline).font(EyeStyle.subtitle).foregroundStyle(headlineColor).multilineTextAlignment(.center)
                         }
 
-                        // 中央 E 字 + 紧贴四周的实心粗大方向箭头（高度还原图 3，无圆圈边框）+ 右上「方向?」气泡
+                        // 中央 E 字 + 紧贴四周的实心粗大方向箭头 + 右上「方向?」气泡
                         ZStack(alignment: .topTrailing) {
                             VStack(spacing: 2) {
                                 solidArrowButton("向上", 3, visible: visible, isClean: isClean)
@@ -1080,8 +1208,19 @@ private struct SproutWateringAnswerPadView: View {
                                     solidArrowButton("向左", 2, visible: visible, isClean: isClean)
                                     ZStack {
                                         if !isClean {
-                                            RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous)
-                                                .fill(EyeStyle.Game.Sprout.arrowDark.opacity(visible ? 0.16 : 0.08))
+                                            Circle()
+                                                .fill(
+                                                    RadialGradient(
+                                                        stops: [
+                                                            .init(color: EyeStyle.Game.Sprout.glassSurface.opacity(visible ? 0.34 : 0.16), location: 0),
+                                                            .init(color: EyeStyle.Game.Sprout.glassSurface.opacity(visible ? 0.14 : 0.05), location: 0.72),
+                                                            .init(color: .clear, location: 1),
+                                                        ],
+                                                        center: .center,
+                                                        startRadius: 0,
+                                                        endRadius: centerBox * 0.55
+                                                    )
+                                                )
                                         }
                                         if visible && edge > 0 {
                                             Canvas { ctx, sz in
@@ -1089,7 +1228,7 @@ private struct SproutWateringAnswerPadView: View {
                                             }
                                             .frame(width: centerBox, height: centerBox)
                                         } else {
-                                            Text("准备").font(EyeStyle.caption).foregroundStyle(headlineColor.opacity(0.7))
+                                            Text("准备").font(EyeStyle.caption).foregroundStyle(headlineColor.opacity(0.72))
                                         }
                                     }
                                     .frame(width: centerBox, height: centerBox)
@@ -1101,12 +1240,17 @@ private struct SproutWateringAnswerPadView: View {
                                 .font(EyeStyle.caption)
                                 .foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
                                 .padding(.horizontal, 8).padding(.vertical, 2)
-                                .background(EyeStyle.Game.Sprout.arrowDark.opacity(0.56), in: EyeStyle.chipShape)
+                                .background(EyeStyle.Game.Sprout.glassSurface.opacity(0.62), in: EyeStyle.chipShape)
+                                .overlay { EyeStyle.chipShape.strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.28), lineWidth: 0.8) }
                                 .offset(x: 10, y: 12)
                                 .allowsHitTesting(false)
                         }
 
-                        Spacer(minLength: 108)
+                        if isClean {
+                            SproutCleanRulerTicks(distanceCm: targetCm)
+                        }
+
+                        Spacer(minLength: isClean ? 104 : 120)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 10)
 
@@ -1117,30 +1261,46 @@ private struct SproutWateringAnswerPadView: View {
                             .font(EyeStyle.caption)
                             .foregroundStyle(lastCorrect == false ? EyeStyle.Game.Sprout.daisyCenter : EyeStyle.Game.Sprout.cloudWhite)
                             .padding(.horizontal, 12).padding(.vertical, 4)
-                            .background(EyeStyle.Game.Sprout.cardSoilBase.opacity(0.82), in: EyeStyle.chipShape)
+                            .background(EyeStyle.Game.Sprout.cardSoilBase.opacity(0.84), in: EyeStyle.chipShape)
+                            .overlay { EyeStyle.chipShape.strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.18), lineWidth: 0.8) }
                             .padding(.bottom, 10)
                     }
                     .allowsHitTesting(false)
                 }
             }
-            .stageHeight(max(346, edge + 252))
+            .stageHeight(max(368, edge + 276))
             .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusHero, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: EyeStyle.radiusHero, style: .continuous)
-                    .strokeBorder(EyeStyle.glassEdgeTop.opacity(0.45), lineWidth: 1)
+                    .strokeBorder(distanceInRange ? EyeStyle.glassEdgeTop.opacity(0.45) : EyeStyle.Game.Sprout.blurAmber.opacity(0.75), lineWidth: distanceInRange ? 1 : 1.5)
             }
             .onAppear {
                 prevCorrect = correctCount
                 prevWrong = wrongCount
+                prevStage = growthStage
                 runtime.schedulePresented(Int32(runtime.number("trialId")))
             }
             .onChange(of: runtime.number("trialId")) { id in runtime.schedulePresented(Int32(id)) }
             .onChange(of: correctCount) { newVal in
-                if newVal > prevCorrect { evapStart = nil; waterStart = Date() }
+                if newVal > prevCorrect {
+                    streak += (newVal - prevCorrect)
+                    evapStart = nil
+                    waterStart = Date()
+                    let ns = Self.stageFor(newVal)
+                    if ns > prevStage { levelUpStart = Date() }
+                    prevStage = ns
+                } else if newVal == 0 {
+                    streak = 0
+                    prevStage = 0
+                }
                 prevCorrect = newVal
             }
             .onChange(of: wrongCount) { newVal in
-                if newVal > prevWrong { waterStart = nil; evapStart = Date() }
+                if newVal > prevWrong {
+                    streak = 0
+                    waterStart = nil
+                    evapStart = Date()
+                }
                 prevWrong = newVal
             }
 
@@ -1174,27 +1334,121 @@ private struct SproutWateringAnswerPadView: View {
                 arrow.addLine(to: CGPoint(x: w * 0.12, y: h * 0.66))
                 arrow.closeSubpath()
 
-                let shadow = arrow.offsetBy(dx: 0, dy: 2)
-                ctx.fill(shadow, with: .color(EyeStyle.Game.Sprout.arrowDark.opacity(0.22)))
+                let shadow = arrow.offsetBy(dx: 0, dy: 2.4)
+                ctx.fill(shadow, with: .color(EyeStyle.Game.Sprout.arrowDark.opacity(0.24)))
                 ctx.fill(arrow, with: .color(holding ? EyeStyle.primary : EyeStyle.Game.Sprout.cloudWhite))
-                ctx.stroke(arrow, with: .color(holding ? EyeStyle.Game.Sprout.cloudWhite : EyeStyle.Game.Sprout.arrowDark.opacity(isClean ? 0.45 : 0.25)),
-                           style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                ctx.stroke(arrow, with: .color(holding ? EyeStyle.Game.Sprout.cloudWhite : EyeStyle.Game.Sprout.arrowDark.opacity(isClean ? 0.42 : 0.24)),
+                           style: StrokeStyle(lineWidth: 1.8, lineJoin: .round))
+                var shine = Path()
+                shine.move(to: CGPoint(x: w * 0.18, y: h * 0.41))
+                shine.addLine(to: CGPoint(x: w * 0.54, y: h * 0.41))
+                ctx.stroke(shine, with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(0.68)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
             }
             .frame(width: 44, height: 44)
             .rotationEffect(.degrees(Double(direction) * 90))
             .frame(width: 54, height: 54)
-            .opacity(visible ? 1 : 0.38)
+            .opacity(visible ? 1 : 0.36)
         }
-        .buttonStyle(PressScale(scale: 0.88))
+        .buttonStyle(PressScale(scale: 0.86))
         .disabled(!visible)
         .accessibilityLabel(label)
     }
 }
 
-/// 第二关「67cm 慢慢靠近」移近法互动舞台（高度还原甲方 PPT 图 4）。
+private struct SproutGrowthMilestoneStripView: View {
+    let growthStage: Int
+    let streak: Int
+
+    var body: some View {
+        let stageName = ["破土萌芽", "舒展双叶", "繁茂四叶", "含苞待放", "雏菊盛放"][min(max(growthStage, 0), 4)]
+        HStack {
+            HStack(spacing: 6) {
+                ForEach(0..<5, id: \.self) { s in
+                    let reached = s <= growthStage
+                    let current = s == growthStage
+                    let dotColor = (s == 4 && reached)
+                        ? EyeStyle.Game.Sprout.daisyCenter
+                        : reached
+                            ? EyeStyle.Game.Sprout.leafHighlight
+                            : EyeStyle.Game.Sprout.cloudWhite.opacity(0.28)
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: current ? 9 : 7, height: current ? 9 : 7)
+                        .overlay {
+                            if current { Circle().strokeBorder(EyeStyle.Game.Sprout.cloudWhite, lineWidth: 1.2) }
+                        }
+                }
+                Text(stageName).font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
+            }
+            Spacer()
+            if streak >= 2 {
+                Text("连浇 ×\(streak)")
+                    .font(EyeStyle.caption)
+                    .foregroundStyle(EyeStyle.Game.Sprout.cardSoilBase)
+                    .padding(.horizontal, 8).padding(.vertical, 1)
+                    .background(EyeStyle.Game.Sprout.comboGold.opacity(0.92), in: EyeStyle.chipShape)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 4)
+        .background(EyeStyle.Game.Sprout.glassSurface.opacity(0.34), in: EyeStyle.chipShape)
+    }
+}
+
+private struct SproutCleanDistanceBar: View {
+    let targetCm: Double
+    let stable: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("\(Int(targetCm))cm").font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Sprout.arrowDark)
+            Capsule()
+                .fill(
+                    LinearGradient(
+                        colors: stable
+                            ? [EyeStyle.Game.Sprout.dropBlue, EyeStyle.Game.Sprout.dropLight, EyeStyle.Game.Sprout.rulerGold]
+                            : [EyeStyle.Game.Sprout.blurAmber, EyeStyle.Game.Sprout.rulerGold],
+                        startPoint: .leading, endPoint: .trailing
+                    )
+                )
+                .frame(height: 6)
+            Text(stable ? "稳定" : "微调").font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Sprout.arrowDark)
+        }
+        .padding(.horizontal, 6)
+    }
+}
+
+private struct SproutCleanRulerTicks: View {
+    let distanceCm: Double
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Canvas { ctx, sz in
+                let count = 24
+                let baseY = sz.height
+                for i in 0...count {
+                    let x = sz.width * CGFloat(i) / CGFloat(count)
+                    let tall = i % 4 == 0
+                    let h = tall ? sz.height * 0.92 : sz.height * 0.50
+                    var p = Path()
+                    p.move(to: CGPoint(x: x, y: baseY))
+                    p.addLine(to: CGPoint(x: x, y: baseY - h))
+                    ctx.stroke(p, with: .color(EyeStyle.Game.Sprout.arrowDark.opacity(tall ? 0.48 : 0.25)),
+                               style: StrokeStyle(lineWidth: tall ? 1.5 : 1, lineCap: .round))
+                }
+            }
+            .frame(height: 14)
+            Text("\(Int(distanceCm))cm").font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Sprout.arrowDark.opacity(0.78))
+        }
+        .padding(.horizontal, 24)
+    }
+}
+
+/// 第二关「67cm 慢慢靠近」移近法互动舞台（融合设计图 4：实时送水小露 + 发光水滴游标 + 持续模糊缺水萎蔫反馈）。
 private struct SproutPushUpStageView: View {
     @ObservedObject var runtime: EyeRuntime
     @State private var mode: SproutBackdropMode = .scenic
+    @State private var wiltStart: Date? = nil
+    @State private var lastBlurCm: Int? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -1205,6 +1459,8 @@ private struct SproutPushUpStageView: View {
         let startCm = rawStart > 25 ? rawStart : 67
         let progress = currentCm > 0 ? min(max((startCm - currentCm) / max(startCm - 10, 10), 0.05), 1) : 0.08
         let speed = (runtime.state["pushSpeedCmPerSec"] as? NSNumber)?.doubleValue
+        let fastSpeed = (speed ?? 0) > 3.2
+        let steadySpeed = (speed ?? 0) >= 0.25 && !fastSpeed
         let speedText: String = {
             guard let s = speed, s > 0.15 else { return "速度提示：缓慢平稳靠近（建议约 1–2 cm/s）" }
             if s > 3.2 { return String(format: "速度偏快：约 %.1f cm/s，请慢一点", s) }
@@ -1212,97 +1468,195 @@ private struct SproutPushUpStageView: View {
         }()
         let isClean = mode == .clean
         let textColor = isClean ? EyeStyle.Game.Sprout.arrowDark : EyeStyle.Game.Sprout.cloudWhite
-        let boxSize = max(114, edge + 34)
+        let boxSize = max(114, edge + 36)
 
         VStack(spacing: 10) {
-            ZStack {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
-                    let wave: CGFloat = reduceMotion ? 0.25 : CGFloat(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.4) / 3.4)
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
+                let now = timeline.date
+                let wave: CGFloat = reduceMotion ? 0.25 : CGFloat(now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.6) / 3.6)
+                let wiltPhase: CGFloat = {
+                    guard !reduceMotion, let start = wiltStart else { return 0 }
+                    let d = now.timeIntervalSince(start) / 1.1
+                    return d > 0 && d < 1 ? CGFloat(d) : 0
+                }()
+                let isWilting = wiltPhase > 0.02
+                let wiltStrength: CGFloat = isWilting ? sin(wiltPhase * .pi) : 0
+
+                ZStack {
                     Canvas { ctx, size in
-                        SproutSceneRenderer.drawBackdrop(ctx, size: size, mode: mode, wave: wave)
-                        let sproutC = CGPoint(x: size.width * 0.50, y: size.height * 0.67)
-                        SproutSceneRenderer.drawLakeIslandSprout(ctx, center: sproutC, scale: min(max(min(size.width, size.height) / 310, 0.8), 1.2), growthStage: 2, wilted: false, wave: wave, bounce: 1)
-                        for i in 0..<3 {
-                            let t = (wave + CGFloat(i) * 0.33).truncatingRemainder(dividingBy: 1)
-                            let dx = CGFloat(i - 1) * 28 * (1 - t)
-                            let dy = -48 * (1 - t) - 10
-                            SproutSceneRenderer.drawWaterDrop(ctx, center: CGPoint(x: sproutC.x + dx, y: sproutC.y + dy), radius: 5.5 * (1 - t * 0.3))
-                        }
-                    }
-                }
-                VStack(spacing: 8) {
-                    VStack(spacing: 6) {
-                        HStack {
-                            Text("起始 \(Int(startCm))cm").font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
-                            Spacer()
-                            Text(currentCm > 0 ? "当前 \(Int(currentCm))cm" : "测距中…").font(EyeStyle.chip).foregroundStyle(EyeStyle.Game.Sprout.leafBright)
-                            Spacer()
-                            Button { mode = isClean ? .scenic : .clean } label: {
-                                Text(isClean ? "切湖景" : "切清爽")
-                                    .font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
-                                    .padding(.horizontal, 8).padding(.vertical, 2)
-                                    .background(EyeStyle.Game.Sprout.cloudWhite.opacity(0.18), in: EyeStyle.chipShape)
+                        let cw = size.width, ch = size.height
+                        SproutSceneRenderer.drawBackdrop(ctx, size: size, mode: mode, wave: wave, zoom: CGFloat(progress) * 0.06)
+                        let sproutC = CGPoint(x: cw * 0.46, y: ch * 0.69)
+                        let sc = min(max(min(cw, ch) / 302, 0.80), 1.22)
+                        let stage = (progress > 0.65 && !isWilting) ? 3 : 2
+                        SproutSceneRenderer.drawLakeIslandSprout(
+                            ctx, center: sproutC, scale: sc, growthStage: stage,
+                            wilted: wiltStrength > 0.45, wave: wave,
+                            bounce: (steadySpeed && !isWilting) ? (1 + 0.04 * sin(wave * 4 * .pi)) : 1,
+                            wiltAmount: wiltStrength,
+                            moistness: isWilting ? 0 : CGFloat(0.25 + progress * 0.5)
+                        )
+                        let mascotX = cw * (0.86 - CGFloat(progress) * 0.16)
+                        let mascotY = ch * 0.685 + sin(wave * 4 * .pi) * 3
+                        SproutSceneRenderer.drawDropletMascot(
+                            ctx, center: CGPoint(x: mascotX, y: mascotY),
+                            radius: min(cw, ch) * 0.074,
+                            cheer: (steadySpeed && !isWilting) ? 0.30 : 0.06,
+                            wave: wave,
+                            surprised: (isWilting || fastSpeed) ? 0.72 : 0,
+                            holdingDrop: !isWilting
+                        )
+                        if isWilting {
+                            SproutSceneRenderer.drawEvaporationVapor(ctx, origin: CGPoint(x: sproutC.x, y: sproutC.y - 34), phase: min(max(wiltPhase, 0.05), 0.92))
+                        } else {
+                            for i in 0..<4 {
+                                let t = (wave + CGFloat(i) * 0.25).truncatingRemainder(dividingBy: 1)
+                                let sx = mascotX - 12, sy = mascotY - 14
+                                let cx = (sx + sproutC.x) * 0.5, cy = min(sy, sproutC.y) - 34
+                                let inv = 1 - t
+                                let dx = inv * inv * sx + 2 * inv * t * cx + t * t * sproutC.x
+                                let dy = inv * inv * sy + 2 * inv * t * cy + t * t * (sproutC.y - 18)
+                                SproutSceneRenderer.drawWaterDrop(ctx, center: CGPoint(x: dx, y: dy), radius: 5.2 * (1 - t * 0.25), alpha: Double(sin(t * .pi)))
                             }
-                            .buttonStyle(.plain)
-                        }
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(EyeStyle.Game.Sprout.cloudWhite.opacity(0.25))
-                                Capsule().fill(EyeStyle.Game.Sprout.leafBright).frame(width: geo.size.width * CGFloat(progress))
+                            if fastSpeed {
+                                let p = (wave * 2).truncatingRemainder(dividingBy: 1)
+                                let rr = 26 + p * 26
+                                ctx.stroke(Path(ellipseIn: CGRect(x: sproutC.x - rr, y: sproutC.y - rr * 0.24, width: rr * 2, height: rr * 0.48)),
+                                           with: .color(EyeStyle.Game.Sprout.daisyCenter.opacity(0.55 * Double(1 - p))), lineWidth: 2)
                             }
                         }
-                        .frame(height: 6)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(EyeStyle.Game.Sprout.arrowDark.opacity(0.52), in: RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous))
 
-                    Text("第二关 | \(Int(startCm))cm 慢慢靠近 · \(runtime.string("pushEye")) 第 \(min(Int(runtime.number("pushDone")) + 1, 3))/3 次")
-                        .font(EyeStyle.subtitle).foregroundStyle(textColor).multilineTextAlignment(.center)
-
-                    Canvas { ctx, sz in
-                        let c = isClean ? EyeStyle.Game.Sprout.arrowDark.opacity(0.45) : EyeStyle.Game.Sprout.cloudWhite.opacity(0.80)
-                        let len: CGFloat = 18
-                        var brackets = Path()
-                        brackets.move(to: CGPoint(x: 0, y: len)); brackets.addLine(to: .zero); brackets.addLine(to: CGPoint(x: len, y: 0))
-                        brackets.move(to: CGPoint(x: sz.width - len, y: 0)); brackets.addLine(to: CGPoint(x: sz.width, y: 0)); brackets.addLine(to: CGPoint(x: sz.width, y: len))
-                        brackets.move(to: CGPoint(x: 0, y: sz.height - len)); brackets.addLine(to: CGPoint(x: 0, y: sz.height)); brackets.addLine(to: CGPoint(x: len, y: sz.height))
-                        brackets.move(to: CGPoint(x: sz.width - len, y: sz.height)); brackets.addLine(to: CGPoint(x: sz.width, y: sz.height)); brackets.addLine(to: CGPoint(x: sz.width, y: sz.height - len))
-                        ctx.stroke(brackets, with: .color(c), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                        if visible && edge > 0 {
-                            Cartoon.tumblingE(ctx, color: isClean ? EyeStyle.Game.Sprout.optotypeInk : EyeStyle.Game.Sprout.cloudWhite,
-                                              center: CGPoint(x: sz.width * 0.5, y: sz.height * 0.5), edge: edge, direction: 0)
+                    if isWilting {
+                        VStack {
+                            Spacer()
+                            let mark = lastBlurCm.map { " · \($0)cm" } ?? ""
+                            Text("小芽缺水萎蔫\(mark)")
+                                .font(EyeStyle.chip)
+                                .foregroundStyle(EyeStyle.Game.Sprout.daisyCenter)
+                                .padding(.horizontal, 12).padding(.vertical, 4)
+                                .background(EyeStyle.Game.Sprout.cardSoilBase.opacity(0.88), in: EyeStyle.chipShape)
+                                .overlay { EyeStyle.chipShape.strokeBorder(EyeStyle.Game.Sprout.blurAmber.opacity(0.72), lineWidth: 1) }
+                                .opacity(Double(wiltStrength))
+                                .padding(.bottom, 132 + wiltStrength * 16)
                         }
+                        .allowsHitTesting(false)
                     }
-                    .frame(width: boxSize, height: boxSize)
 
-                    Text("像给小芽送水一样，慢慢把手机靠近脸")
-                        .font(EyeStyle.caption).foregroundStyle(textColor.opacity(0.94))
+                    VStack(spacing: 8) {
+                        VStack(spacing: 6) {
+                            HStack {
+                                Text("起始 \(Int(startCm))cm").font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
+                                Spacer()
+                                Text(currentCm > 0 ? "当前 \(Int(currentCm))cm" : "测距中…").font(EyeStyle.chip).foregroundStyle(EyeStyle.Game.Sprout.leafHighlight)
+                                Spacer()
+                                Button { mode = isClean ? .scenic : .clean } label: {
+                                    Text(isClean ? "切湖景" : "切清爽")
+                                        .font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
+                                        .padding(.horizontal, 8).padding(.vertical, 2)
+                                        .background(EyeStyle.Game.Sprout.cloudWhite.opacity(0.18), in: EyeStyle.chipShape)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            Canvas { ctx, sz in
+                                let cy = sz.height * 0.5, h: CGFloat = 6
+                                ctx.fill(Capsule().path(in: CGRect(x: 0, y: cy - h * 0.5, width: sz.width, height: h)),
+                                         with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(0.24)))
+                                let fillW = max(h, sz.width * CGFloat(progress))
+                                ctx.fill(Capsule().path(in: CGRect(x: 0, y: cy - h * 0.5, width: fillW, height: h)),
+                                         with: .linearGradient(Gradient(colors: [EyeStyle.Game.Sprout.dropBlue, EyeStyle.Game.Sprout.leafHighlight]),
+                                                               startPoint: CGPoint(x: 0, y: cy), endPoint: CGPoint(x: fillW, y: cy)))
+                                let kx = min(fillW, sz.width - 5)
+                                ctx.fill(Path(ellipseIn: CGRect(x: kx - 5.5, y: cy - 5.5, width: 11, height: 11)), with: .color(EyeStyle.Game.Sprout.cloudWhite))
+                                ctx.fill(Path(ellipseIn: CGRect(x: kx - 3.2, y: cy - 3.2, width: 6.4, height: 6.4)),
+                                         with: .color(fastSpeed ? EyeStyle.Game.Sprout.daisyCenter : EyeStyle.Game.Sprout.badgeStable))
+                            }
+                            .frame(height: 12)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(EyeStyle.Game.Sprout.glassSurface.opacity(0.62), in: RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous)
+                                .strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.22), lineWidth: 0.8)
+                        }
 
-                    Spacer(minLength: 60)
+                        Text("第二关 | \(Int(startCm))cm 慢慢靠近 · \(runtime.string("pushEye")) 第 \(min(Int(runtime.number("pushDone")) + 1, 3))/3 次")
+                            .font(EyeStyle.subtitle).foregroundStyle(textColor).multilineTextAlignment(.center)
+                            .padding(.horizontal, 12).padding(.vertical, 3)
+                            .background((isClean ? Color.clear : EyeStyle.Game.Sprout.glassSurface.opacity(0.44)), in: EyeStyle.chipShape)
 
-                    Text("努力后仍看不清，就停下").font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
-                    Button { runtime.act("blur") } label: {
-                        Text("持续模糊，点这里")
-                            .font(EyeStyle.subtitle)
-                            .foregroundStyle(EyeStyle.Game.Sprout.cardSoilBase)
-                            .frame(maxWidth: .infinity, minHeight: 50)
-                            .background(EyeStyle.Game.Sprout.cardCream, in: EyeStyle.chipShape)
-                    }
-                    .buttonStyle(.plain)
+                        Canvas { ctx, sz in
+                            if !isClean {
+                                let center = CGPoint(x: sz.width * 0.5, y: sz.height * 0.5)
+                                ctx.fill(Path(ellipseIn: CGRect(origin: .zero, size: sz)),
+                                         with: .radialGradient(Gradient(colors: [EyeStyle.Game.Sprout.glassSurface.opacity(0.26), .clear]),
+                                                               center: center, startRadius: 0, endRadius: sz.width * 0.5))
+                            }
+                            let pulse = 0.72 + 0.24 * Double(sin(wave * 2 * .pi))
+                            let c: Color = isClean
+                                ? EyeStyle.Game.Sprout.arrowDark.opacity(0.50)
+                                : fastSpeed
+                                    ? EyeStyle.Game.Sprout.daisyCenter.opacity(pulse)
+                                    : EyeStyle.Game.Sprout.cloudWhite.opacity(pulse)
+                            let len: CGFloat = 18
+                            var brackets = Path()
+                            brackets.move(to: CGPoint(x: 0, y: len)); brackets.addLine(to: .zero); brackets.addLine(to: CGPoint(x: len, y: 0))
+                            brackets.move(to: CGPoint(x: sz.width - len, y: 0)); brackets.addLine(to: CGPoint(x: sz.width, y: 0)); brackets.addLine(to: CGPoint(x: sz.width, y: len))
+                            brackets.move(to: CGPoint(x: 0, y: sz.height - len)); brackets.addLine(to: CGPoint(x: 0, y: sz.height)); brackets.addLine(to: CGPoint(x: len, y: sz.height))
+                            brackets.move(to: CGPoint(x: sz.width - len, y: sz.height)); brackets.addLine(to: CGPoint(x: sz.width, y: sz.height)); brackets.addLine(to: CGPoint(x: sz.width, y: sz.height - len))
+                            ctx.stroke(brackets, with: .color(c), style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                            if visible && edge > 0 {
+                                Cartoon.tumblingE(ctx, color: isClean ? EyeStyle.Game.Sprout.optotypeInk : EyeStyle.Game.Sprout.cloudWhite,
+                                                  center: CGPoint(x: sz.width * 0.5, y: sz.height * 0.5), edge: edge, direction: 0)
+                            }
+                        }
+                        .frame(width: boxSize, height: boxSize)
 
-                    Text(speedText)
-                        .font(EyeStyle.caption)
-                        .foregroundStyle((speed ?? 0) > 3.2 ? EyeStyle.Game.Sprout.daisyCenter : EyeStyle.Game.Sprout.leafBright)
+                        Text("像给小芽送水一样，慢慢把手机靠近脸")
+                            .font(EyeStyle.caption).foregroundStyle(textColor.opacity(0.96))
+                            .padding(.horizontal, 10).padding(.vertical, 2)
+                            .background((isClean ? Color.clear : EyeStyle.Game.Sprout.glassSurface.opacity(0.42)), in: EyeStyle.chipShape)
+
+                        Spacer(minLength: 62)
+
+                        Text("努力后仍看不清，就停下").font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
+                        Button {
+                            lastBlurCm = currentCm > 0 ? Int(currentCm) : nil
+                            wiltStart = Date()
+                            runtime.act("blur")
+                        } label: {
+                            Text("持续模糊，点这里")
+                                .font(EyeStyle.subtitle)
+                                .foregroundStyle(EyeStyle.Game.Sprout.cardSoilBase)
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .background(
+                                    LinearGradient(colors: [EyeStyle.Game.Sprout.cloudWhite, EyeStyle.Game.Sprout.cardCream], startPoint: .top, endPoint: .bottom),
+                                    in: EyeStyle.chipShape
+                                )
+                                .overlay { EyeStyle.chipShape.strokeBorder(EyeStyle.Game.Sprout.skySunWarm, lineWidth: 1.5) }
+                        }
+                        .buttonStyle(PressScale(scale: 0.96))
+
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(fastSpeed ? EyeStyle.Game.Sprout.daisyCenter : EyeStyle.Game.Sprout.leafBright)
+                                .frame(width: 7, height: 7)
+                            Text(speedText)
+                                .font(EyeStyle.caption)
+                                .foregroundStyle(fastSpeed ? EyeStyle.Game.Sprout.daisyCenter : EyeStyle.Game.Sprout.leafBright)
+                        }
                         .padding(.horizontal, 12).padding(.vertical, 4)
-                        .background(EyeStyle.Game.Sprout.cardSoilBase.opacity(0.80), in: EyeStyle.chipShape)
+                        .background(EyeStyle.Game.Sprout.cardSoilBase.opacity(0.84), in: EyeStyle.chipShape)
+                        .overlay { EyeStyle.chipShape.strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.16), lineWidth: 0.8) }
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 12)
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
             }
-            .stageHeight(max(346, edge + 236))
+            .stageHeight(max(356, edge + 244))
             .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusHero, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: EyeStyle.radiusHero, style: .continuous)
-                    .strokeBorder(EyeStyle.glassEdgeTop.opacity(0.45), lineWidth: 1)
+                    .strokeBorder(fastSpeed ? EyeStyle.Game.Sprout.daisyCenter.opacity(0.75) : EyeStyle.glassEdgeTop.opacity(0.45), lineWidth: fastSpeed ? 1.5 : 1)
             }
             .onChange(of: runtime.number("trialId")) { id in runtime.schedulePresented(Int32(id)) }
             .onAppear { runtime.schedulePresented(Int32(runtime.number("trialId"))) }
@@ -1314,100 +1668,306 @@ private struct SproutPushUpStageView: View {
     }
 }
 
-/// 干眼/老视结果页顶部小芽开花/缺水成长卡（高度还原甲方 PPT 图 5）。
+/// 老视移近法起跑准备趣味卡（展示 ≥45cm 起跑距离与小露热身跃动）。
+private struct SproutPushUpReadyCardView: View {
+    let roundText: String
+    let cueText: String
+    let distanceCm: Double
+    let minStartCm: Double
+    let coverReady: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let distanceOk = distanceCm >= minStartCm
+        let ready = coverReady && distanceOk
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
+            let wave: CGFloat = reduceMotion ? 0.3 : CGFloat(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.2) / 3.2)
+            ZStack {
+                Canvas { ctx, sz in
+                    SproutSceneRenderer.drawBackdrop(ctx, size: sz, mode: .scenic, wave: wave)
+                    SproutSceneRenderer.drawPottedSprout(
+                        ctx, center: CGPoint(x: sz.width * 0.24, y: sz.height * 0.90),
+                        scale: min(max(min(sz.width, sz.height) / 215, 0.68), 1.05),
+                        growthStage: 2, wilted: false, wave: wave,
+                        bounce: ready ? (1 + 0.05 * sin(wave * 4 * .pi)) : 1
+                    )
+                    SproutSceneRenderer.drawDropletMascot(
+                        ctx, center: CGPoint(x: sz.width * 0.80, y: sz.height * 0.84 + sin(wave * 2 * .pi) * 4),
+                        radius: min(sz.width, sz.height) * 0.13,
+                        cheer: ready ? 0.40 : 0.08, wave: wave, holdingDrop: true
+                    )
+                }
+                VStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Text(roundText).font(EyeStyle.chip).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
+                        if distanceCm > 0 {
+                            Text("· 当前 \(Int(distanceCm))cm").font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Sprout.skySunWarm)
+                        }
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 4)
+                    .background(ready ? EyeStyle.Game.Sprout.badgeStable : EyeStyle.Game.Sprout.glassSurface.opacity(0.76), in: EyeStyle.chipShape)
+
+                    VStack(spacing: 4) {
+                        Text(cueText).font(EyeStyle.body).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite).multilineTextAlignment(.center)
+                        Text(distanceOk ? "起跑距离已达标（≥ \(Int(minStartCm))cm），可以开始送水啦" : "先把手机拉远到 \(Int(minStartCm))cm 以外解锁起跑")
+                            .font(EyeStyle.caption)
+                            .foregroundStyle(distanceOk ? EyeStyle.Game.Sprout.leafHighlight : EyeStyle.Game.Sprout.daisyCenter)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(EyeStyle.Game.Sprout.glassSurface.opacity(0.78), in: RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous)
+                            .strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.22), lineWidth: 0.8)
+                    }
+
+                    Spacer(minLength: 56)
+                }
+                .padding(14)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusHero, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: EyeStyle.radiusHero, style: .continuous)
+                .strokeBorder(ready ? EyeStyle.Game.Sprout.badgeStable.opacity(0.72) : EyeStyle.Game.Sprout.dropLight.opacity(0.42), lineWidth: ready ? 1.5 : 1)
+        }
+    }
+}
+
+/// 老视近视力单眼遮盖等待时的湖景趣味提示卡。
+private struct SproutCoverWaitCardView: View {
+    let hint: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
+            let wave: CGFloat = reduceMotion ? 0.3 : CGFloat(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.0) / 3.0)
+            ZStack {
+                Canvas { ctx, sz in
+                    SproutSceneRenderer.drawBackdrop(ctx, size: sz, mode: .scenic, wave: wave)
+                    SproutSceneRenderer.drawPottedSprout(
+                        ctx, center: CGPoint(x: sz.width * 0.28, y: sz.height * 0.88),
+                        scale: min(max(min(sz.width, sz.height) / 200, 0.65), 0.95),
+                        growthStage: 1, wilted: false, wave: wave
+                    )
+                    SproutSceneRenderer.drawDropletMascot(
+                        ctx, center: CGPoint(x: sz.width * 0.74, y: sz.height * 0.82 + sin(wave * 2 * .pi) * 3),
+                        radius: min(sz.width, sz.height) * 0.14,
+                        cheer: 0.16, wave: wave
+                    )
+                }
+                VStack(spacing: 8) {
+                    Text(hint)
+                        .font(EyeStyle.subtitle).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite).multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(EyeStyle.Game.Sprout.glassSurface.opacity(0.78), in: RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous))
+                    Spacer(minLength: 64)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 14)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous)
+                .strokeBorder(EyeStyle.Game.Sprout.dropLight.opacity(0.42), lineWidth: 1)
+        }
+    }
+}
+
+/// 干眼/老视结果页顶部小芽开花/缺水动态成长卡（还原设计图 5：入场绽放动画 + 绕花蝴蝶 + 陶土底座叠层卡）。
 struct SproutBloomResultCardView: View {
     let testTitle: String
     let report: ReportModel
+    @State private var appearAt: Date = Date()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let wilted = !report.valid || report.level == "HIGH"
         let bloomed = report.valid && (report.level == "LOW" || report.level == "UNCERTAIN")
         let growthStage = bloomed ? 4 : wilted ? 1 : 3
-        let growthMessage = bloomed
+        let isPresbyopia = testTitle.contains("老视")
+        let growthMessage: String = bloomed
             ? "小芽喝饱水，开出了健康小雏菊！"
             : wilted
-                ? "小芽有点缺水萎蔫，记得多眨眼与及时护眼休息"
-                : "小芽正在积蓄水分，平时注意定时远眺与润眼"
+                ? (isPresbyopia ? "小芽有点缺水，注意适度用眼并及时验光" : "小芽有点缺水萎蔫，记得多眨眼与及时护眼休息")
+                : (isPresbyopia ? "小芽正在积蓄水分，平时注意定时远眺放松调节" : "小芽正在积蓄水分，平时注意定时远眺与润眼")
         let shortName = testTitle.hasSuffix("完成") ? String(testTitle.dropLast(2)) : testTitle
 
-        ZStack {
-            Canvas { ctx, size in
-                SproutSceneRenderer.drawBackdrop(ctx, size: size, mode: .scenic, wave: 0.3)
-            }
-            VStack(spacing: 6) {
-                Text(testTitle).font(EyeStyle.title).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
+            let now = timeline.date
+            let wave: CGFloat = reduceMotion ? 0.25 : CGFloat(now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4.4) / 4.4)
+            let bloomP: CGFloat = reduceMotion ? 1 : min(max(CGFloat(now.timeIntervalSince(appearAt) / 1.1), 0.2), 1)
+            ZStack {
                 Canvas { ctx, size in
-                    SproutSceneRenderer.drawPottedSprout(ctx, center: CGPoint(x: size.width * 0.5, y: size.height * 0.96), scale: 1.12, growthStage: growthStage, wilted: wilted, wave: 0.25, showPot: false, bounce: 1)
+                    SproutSceneRenderer.drawBackdrop(ctx, size: size, mode: .scenic, wave: wave)
                 }
-                .frame(width: 152, height: 104)
-                VStack(spacing: 0) {
-                    VStack(spacing: 4) {
-                        Text("\(report.badge) · \(report.title)")
-                            .font(EyeStyle.subtitle).foregroundStyle(EyeStyle.Game.Sprout.cardSoilBase)
-                            .multilineTextAlignment(.center)
-                        Text(growthMessage)
-                            .font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.Game.Sprout.soilDark)
-                            .multilineTextAlignment(.center)
+                VStack(spacing: 6) {
+                    Text(testTitle)
+                        .font(EyeStyle.title).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
+                        .padding(.horizontal, 16).padding(.vertical, 4)
+                        .background(EyeStyle.Game.Sprout.glassSurface.opacity(0.34), in: EyeStyle.chipShape)
+
+                    Canvas { ctx, size in
+                        let cx = size.width * 0.5, by = size.height * 0.94
+                        if bloomed {
+                            let hr = max(1, 54 * bloomP)
+                            let hc = CGPoint(x: cx, y: by - 56)
+                            ctx.fill(
+                                Path(ellipseIn: CGRect(x: hc.x - hr, y: hc.y - hr, width: hr * 2, height: hr * 2)),
+                                with: .radialGradient(
+                                    Gradient(stops: [
+                                        .init(color: EyeStyle.Game.Sprout.skySunWarm.opacity(0.65 * Double(bloomP)), location: 0),
+                                        .init(color: EyeStyle.Game.Sprout.daisyCenter.opacity(0.22 * Double(bloomP)), location: 0.65),
+                                        .init(color: .clear, location: 1),
+                                    ]),
+                                    center: hc, startRadius: 0, endRadius: hr
+                                )
+                            )
+                        }
+                        SproutSceneRenderer.drawPottedSprout(
+                            ctx, center: CGPoint(x: cx, y: by), scale: 1.14,
+                            growthStage: growthStage, wilted: wilted, wave: wave,
+                            showPot: false, bounce: 0.92 + 0.08 * bloomP,
+                            wiltAmount: wilted ? 0.95 : 0, bloomProgress: bloomP
+                        )
+                        SproutSceneRenderer.drawDropletMascot(
+                            ctx, center: CGPoint(x: size.width * 0.82, y: size.height * 0.74 + sin(wave * 2 * .pi) * 3),
+                            radius: 18, cheer: bloomed ? 0.48 : 0.10, wave: wave, surprised: wilted ? 0.45 : 0
+                        )
+                        if bloomed && bloomP > 0.65 {
+                            let t = wave * 2 * .pi
+                            let bx = cx - 38 + sin(t) * 26
+                            let byf = by - 76 + sin(t * 2) * 10
+                            SproutSceneRenderer.drawMiniButterfly(ctx, center: CGPoint(x: bx, y: byf), radius: 8, flap: sin(wave * 16 * .pi))
+                            SproutSceneRenderer.drawFourPointStar(ctx, center: CGPoint(x: cx + 34, y: by - 82), radius: 5.5 + 2 * sin(wave * 4 * .pi), color: EyeStyle.Game.Sprout.skySunWarm)
+                        } else if wilted {
+                            let vp = (wave * 0.7 + 0.15).truncatingRemainder(dividingBy: 0.9)
+                            SproutSceneRenderer.drawEvaporationVapor(ctx, origin: CGPoint(x: cx, y: by - 46), phase: vp)
+                        }
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 14).padding(.vertical, 12)
-                    .background(EyeStyle.Game.Sprout.cardCream, in: RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous))
-                    .padding(.horizontal, 10).padding(.top, 10)
-                    Text("我完成了\(shortName)，你也来试试？")
-                        .font(EyeStyle.caption)
-                        .foregroundStyle(EyeStyle.Game.Sprout.cloudWhite.opacity(0.92))
-                        .padding(.vertical, 10)
+                    .frame(width: 216, height: 114)
+
+                    VStack(spacing: 0) {
+                        VStack(spacing: 4) {
+                            Text("\(report.badge) · \(report.title)")
+                                .font(EyeStyle.subtitle).foregroundStyle(EyeStyle.Game.Sprout.cardSoilBase)
+                                .multilineTextAlignment(.center)
+                            Text(growthMessage)
+                                .font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.Game.Sprout.soilDark)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 14).padding(.vertical, 12)
+                        .background(EyeStyle.Game.Sprout.cardCream, in: RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous)
+                                .strokeBorder(EyeStyle.Game.Sprout.potHighlight.opacity(0.32), lineWidth: 0.8)
+                        }
+                        .padding(.horizontal, 10).padding(.top, 10)
+                        Text("我完成了\(shortName)，你也来试试？")
+                            .font(EyeStyle.caption)
+                            .foregroundStyle(EyeStyle.Game.Sprout.cloudWhite.opacity(0.94))
+                            .padding(.vertical, 10)
+                    }
+                    .background(
+                        LinearGradient(colors: [EyeStyle.Game.Sprout.soilDark, EyeStyle.Game.Sprout.cardSoilBase], startPoint: .top, endPoint: .bottom),
+                        in: RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous)
+                            .strokeBorder(EyeStyle.Game.Sprout.potHighlight.opacity(0.35), lineWidth: 1)
+                    }
                 }
-                .background(EyeStyle.Game.Sprout.cardSoilBase, in: RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))
+                .padding(.horizontal, 18).padding(.vertical, 16)
             }
-            .padding(.horizontal, 18).padding(.vertical, 16)
         }
+        .onAppear { appearAt = Date() }
         .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusHero, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: EyeStyle.radiusHero, style: .continuous)
-                .strokeBorder(EyeStyle.glassEdgeTop.opacity(0.45), lineWidth: 1)
+                .strokeBorder(EyeStyle.Game.Sprout.skySunWarm.opacity(0.55), lineWidth: 1.2)
         }
     }
 }
 
-/// 小芽浇水挑战共用高保真矢量绘制引擎（含 1.15s 抛物线浇水喷泉 + 水花星光 + 1.0s 水滴蒸发白雾）。
+/// 小芽浇水挑战共用高保真矢量绘制引擎（暖阳丁达尔湖景 + 立体花盆小芽 + 修长 12 瓣雏菊 + 拟人小露 + 抛物线浇水/蒸发白雾）。
 enum SproutSceneRenderer {
+    private static func mixRGB(_ c1: UInt32, _ c2: UInt32, t: CGFloat) -> Color {
+        let k = min(max(Double(t), 0), 1)
+        let r1 = Double((c1 >> 16) & 0xFF) / 255.0, g1 = Double((c1 >> 8) & 0xFF) / 255.0, b1 = Double(c1 & 0xFF) / 255.0
+        let r2 = Double((c2 >> 16) & 0xFF) / 255.0, g2 = Double((c2 >> 8) & 0xFF) / 255.0, b2 = Double(c2 & 0xFF) / 255.0
+        return Color(red: r1 + (r2 - r1) * k, green: g1 + (g2 - g1) * k, blue: b1 + (b2 - b1) * k)
+    }
+
     static func drawWateringStage(
         _ ctx: GraphicsContext, size: CGSize, mode: SproutBackdropMode, wave: CGFloat,
-        growthStage: Int, wilted: Bool, waterPhase wt: CGFloat, evapPhase et: CGFloat
+        growthStage: Int, wilted: Bool, waterPhase wt: CGFloat, evapPhase et: CGFloat,
+        levelUpPhase lt: CGFloat = 1, streak: Int = 0
     ) {
         let cw = size.width, ch = size.height
         let isClean = mode == .clean
         drawBackdrop(ctx, size: size, mode: mode, wave: wave)
-        let plantBounce: CGFloat = (wt >= 0.42 && wt <= 0.95) ? (1 + 0.16 * sin(((wt - 0.42) / 0.53) * .pi)) : 1
+        let plantBounce: CGFloat = (wt >= 0.40 && wt <= 0.96)
+            ? {
+                let u = (wt - 0.40) / 0.56
+                return 1 + 0.18 * sin(u * .pi) + 0.05 * sin(u * 3 * .pi) * (1 - u)
+            }()
+            : 1
         let wiltShake: CGFloat = et < 0.85 ? sin(et * 6 * .pi) * (1 - et) * 7 : 0
-        let sproutCenter = CGPoint(x: cw * (isClean ? 0.50 : 0.44) + wiltShake, y: ch * 0.85)
-        let sproutScale = min(max(min(cw, ch) / 295, 0.85), 1.38)
-        let mascotCenter = CGPoint(x: cw * 0.77, y: ch * 0.82 + sin(wave * 2 * .pi) * 3)
+        let dynamicWilt: CGFloat = {
+            if et < 0.95 { return min(1, sin(et * .pi) * 0.55 + (wilted ? 0.45 : 0)) }
+            return wilted ? 0.85 : 0
+        }()
+        let moistness: CGFloat = (wt >= 0.38 && wt <= 0.98) ? sin(((wt - 0.38) / 0.60) * .pi) : 0.20
+        let sproutCenter = CGPoint(x: cw * (isClean ? 0.50 : 0.42) + wiltShake, y: ch * 0.875)
+        let sproutScale = min(max(min(cw, ch) / 302, 0.82), 1.32)
+        let mascotCenter = CGPoint(x: cw * 0.78, y: ch * 0.835 + sin(wave * 2 * .pi) * 3)
 
         if isClean {
-            drawLakeIslandSprout(ctx, center: sproutCenter, scale: sproutScale, growthStage: growthStage, wilted: wilted, wave: wave, bounce: plantBounce)
+            drawLakeIslandSprout(ctx, center: sproutCenter, scale: sproutScale, growthStage: growthStage, wilted: wilted, wave: wave, bounce: plantBounce, wiltAmount: dynamicWilt, moistness: moistness)
         } else {
-            drawPottedSprout(ctx, center: sproutCenter, scale: sproutScale, growthStage: growthStage, wilted: wilted, wave: wave, bounce: plantBounce)
-            let cheerJump: CGFloat = wt < 0.65 ? sin((wt / 0.65) * .pi) : 0
-            drawDropletMascot(ctx, center: CGPoint(x: mascotCenter.x - cheerJump * 10, y: mascotCenter.y - cheerJump * 16),
-                              radius: min(cw, ch) * 0.092, cheer: cheerJump)
+            drawPottedSprout(ctx, center: sproutCenter, scale: sproutScale, growthStage: growthStage, wilted: wilted, wave: wave, bounce: plantBounce, wiltAmount: dynamicWilt, moistness: moistness)
+            let cheerJump: CGFloat = wt < 0.68 ? sin((wt / 0.68) * .pi) : 0
+            let surpriseAmt: CGFloat = et < 0.85 ? sin((et / 0.85) * .pi) : 0
+            drawDropletMascot(
+                ctx,
+                center: CGPoint(x: mascotCenter.x - cheerJump * 11, y: mascotCenter.y - cheerJump * 18),
+                radius: min(cw, ch) * 0.094,
+                cheer: cheerJump,
+                wave: wave,
+                surprised: surpriseAmt
+            )
         }
 
-        // 1. 答对电影级浇水喷泉 + 水花涟漪 + 金色四角星光
+        // 1. 答对电影级浇水喷泉 + 弧形水帘 + 水花涟漪 + 5 颗金白星光
         if wt < 0.99 {
             let targetSoil = CGPoint(x: sproutCenter.x, y: sproutCenter.y - 24 * sproutScale)
             if isClean {
-                let fallT = min(max(wt / 0.55, 0), 1)
-                if wt < 0.58 {
-                    let dy = sproutCenter.y - 68 + fallT * fallT * 46
-                    drawWaterDrop(ctx, center: CGPoint(x: sproutCenter.x, y: dy), radius: 10 * (1 - fallT * 0.25))
+                let fallT = min(max(wt / 0.52, 0), 1)
+                if wt < 0.55 {
+                    let dy = sproutCenter.y - 72 + fallT * fallT * 50
+                    var tail = Path()
+                    tail.move(to: CGPoint(x: sproutCenter.x, y: dy - 22))
+                    tail.addLine(to: CGPoint(x: sproutCenter.x, y: dy))
+                    ctx.stroke(tail, with: .linearGradient(Gradient(colors: [.clear, EyeStyle.Game.Sprout.dropLight.opacity(0.7)]),
+                                                           startPoint: CGPoint(x: sproutCenter.x, y: dy - 22), endPoint: CGPoint(x: sproutCenter.x, y: dy)),
+                               style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    drawWaterDrop(ctx, center: CGPoint(x: sproutCenter.x, y: dy), radius: 10 * (1 - fallT * 0.22))
                 }
             } else {
                 let startPt = CGPoint(x: mascotCenter.x - 16, y: mascotCenter.y - 24)
-                let ctrlPt = CGPoint(x: (startPt.x + targetSoil.x) * 0.5, y: min(startPt.y, targetSoil.y) - 58)
-                for i in 0..<5 {
-                    let localT = min(max((wt - CGFloat(i) * 0.065) / 0.48, 0), 1)
+                let ctrlPt = CGPoint(x: (startPt.x + targetSoil.x) * 0.5, y: min(startPt.y, targetSoil.y) - 62)
+                if wt >= 0.04 && wt <= 0.58 {
+                    let ra = Double(sin(((wt - 0.04) / 0.54) * .pi)) * 0.45
+                    var arc = Path()
+                    arc.move(to: startPt)
+                    arc.addQuadCurve(to: targetSoil, control: ctrlPt)
+                    ctx.stroke(arc, with: .color(EyeStyle.Game.Sprout.dropLight.opacity(ra)), style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
+                }
+                for i in 0..<6 {
+                    let localT = min(max((wt - CGFloat(i) * 0.055) / 0.46, 0), 1)
                     if localT > 0.01 && localT < 0.99 {
                         let inv = 1 - localT
                         let px = inv * inv * startPt.x + 2 * inv * localT * ctrlPt.x + localT * localT * targetSoil.x
@@ -1419,306 +1979,470 @@ enum SproutSceneRenderer {
                         var trail = Path()
                         trail.move(to: CGPoint(x: ppx, y: ppy))
                         trail.addLine(to: CGPoint(x: px, y: py))
-                        ctx.stroke(trail, with: .color(EyeStyle.Game.Sprout.dropLight.opacity(0.72)), style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
-                        drawWaterDrop(ctx, center: CGPoint(x: px, y: py), radius: 7.5 - CGFloat(i) * 0.55)
+                        ctx.stroke(trail, with: .color(EyeStyle.Game.Sprout.dropLight.opacity(0.78)), style: StrokeStyle(lineWidth: 4.6, lineCap: .round))
+                        drawWaterDrop(ctx, center: CGPoint(x: px, y: py), radius: 7.6 - CGFloat(i) * 0.48)
                     }
                 }
             }
-            if wt >= 0.40 && wt <= 0.98 {
-                let sp = min(max((wt - 0.40) / 0.58, 0), 1)
+            if wt >= 0.38 && wt <= 0.98 {
+                let sp = min(max((wt - 0.38) / 0.60, 0), 1)
                 let alpha = Double(max(0, 1 - sp))
                 for ring in 0..<2 {
-                    let rr = 10 + sp * (36 + CGFloat(ring) * 18)
+                    let rr = 10 + sp * (40 + CGFloat(ring) * 20)
                     ctx.stroke(Path(ellipseIn: CGRect(x: targetSoil.x - rr, y: targetSoil.y + 12 - rr * 0.34, width: rr * 2, height: rr * 0.68)),
-                               with: .color(EyeStyle.Game.Sprout.dropLight.opacity(alpha * (0.85 - Double(ring) * 0.3))), lineWidth: 2.4)
+                               with: .color(EyeStyle.Game.Sprout.dropLight.opacity(alpha * (0.88 - Double(ring) * 0.3))), lineWidth: 2.4)
                 }
-                for k in 0..<8 {
-                    let angle = -CGFloat.pi * (0.12 + CGFloat(k) * 0.11)
-                    let dist = 10 + sp * 42
+                for k in 0..<10 {
+                    let angle = -CGFloat.pi * (0.08 + CGFloat(k) * 0.092)
+                    let dist = 10 + sp * 46
                     let sx = targetSoil.x + cos(angle) * dist
-                    let sy = targetSoil.y + sin(angle) * dist + sp * sp * 18
-                    let sr = 3.4 * (1 - sp * 0.5)
+                    let sy = targetSoil.y + sin(angle) * dist + sp * sp * 20
+                    let sr = 3.4 * (1 - sp * 0.45)
+                    let dropCol = (streak >= 3 && k % 3 == 0) ? EyeStyle.Game.Sprout.comboGold : EyeStyle.Game.Sprout.dropLight
                     ctx.fill(Path(ellipseIn: CGRect(x: sx - sr, y: sy - sr, width: sr * 2, height: sr * 2)),
-                             with: .color(EyeStyle.Game.Sprout.dropLight.opacity(alpha * 0.95)))
+                             with: .color(dropCol.opacity(alpha * 0.95)))
                 }
                 let starA = sin(sp * .pi)
                 let stars: [(CGFloat, CGFloat, Color)] = [
-                    (-34, -34, EyeStyle.Game.Sprout.daisyCenter),
-                    (36, -42, EyeStyle.Game.Sprout.cloudWhite),
-                    (-22, -64, EyeStyle.Game.Sprout.dropLight),
-                    (24, -18, EyeStyle.Game.Sprout.daisyCenter),
+                    (-38, -34, EyeStyle.Game.Sprout.daisyCenter),
+                    (38, -44, EyeStyle.Game.Sprout.cloudWhite),
+                    (-22, -68, EyeStyle.Game.Sprout.dropLight),
+                    (26, -18, EyeStyle.Game.Sprout.daisyCenter),
+                    (0, -78, EyeStyle.Game.Sprout.comboGold),
                 ]
                 for (dx, dy, col) in stars {
-                    drawFourPointStar(ctx, center: CGPoint(x: targetSoil.x + dx, y: targetSoil.y + dy - sp * 12),
-                                      radius: 7.5 * starA, color: col.opacity(Double(starA)))
+                    drawFourPointStar(ctx, center: CGPoint(x: targetSoil.x + dx, y: targetSoil.y + dy - sp * 14),
+                                      radius: 7.8 * starA, color: col.opacity(Double(starA)))
                 }
             }
         } else if isClean {
-            drawWaterDrop(ctx, center: CGPoint(x: sproutCenter.x, y: sproutCenter.y - 54 + sin(wave * 2 * .pi) * 3), radius: 9)
+            let dc = CGPoint(x: sproutCenter.x, y: sproutCenter.y - 56 + sin(wave * 2 * .pi) * 3.5)
+            ctx.fill(Path(ellipseIn: CGRect(x: dc.x - 18, y: dc.y - 18, width: 36, height: 36)),
+                     with: .radialGradient(Gradient(colors: [EyeStyle.Game.Sprout.dropLight.opacity(0.42), .clear]), center: dc, startRadius: 0, endRadius: 18))
+            drawWaterDrop(ctx, center: dc, radius: 9.2)
         }
 
-        // 2. 答错/跳过：水滴蒸发升腾白雾动画
+        // 1b. 成长升阶专属光环与花瓣礼花
+        if lt >= 0.01 && lt <= 0.98 {
+            let la = Double(sin(lt * .pi))
+            let ringR = 18 + lt * 58
+            let rc = CGPoint(x: sproutCenter.x, y: sproutCenter.y - 34)
+            ctx.stroke(Path(ellipseIn: CGRect(x: rc.x - ringR, y: rc.y - ringR, width: ringR * 2, height: ringR * 2)),
+                       with: .color(EyeStyle.Game.Sprout.comboGold.opacity(la * 0.55)), lineWidth: 2.2)
+            for p in 0..<6 {
+                let ang = CGFloat(p) * (.pi / 3) + lt * 1.1
+                let px = rc.x + cos(ang) * ringR * 0.85
+                let py = rc.y + sin(ang) * ringR * 0.65 - lt * 18
+                let col = (p % 2 == 0) ? EyeStyle.Game.Sprout.daisyPetal : EyeStyle.Game.Sprout.leafHighlight
+                ctx.fill(Path(ellipseIn: CGRect(x: px - 3.2, y: py - 3.2, width: 6.4, height: 6.4)), with: .color(col.opacity(la * 0.9)))
+            }
+        }
+
+        // 2. 答错/跳过：自然错落水滴蒸发白雾
         if et < 0.99 {
-            let alpha = Double(max(0, 1 - et))
-            let origin = CGPoint(x: sproutCenter.x, y: sproutCenter.y - 44)
-            if et < 0.45 {
-                let ds = 1 - et / 0.45
-                let r = 8 * ds
-                ctx.fill(Path(ellipseIn: CGRect(x: origin.x - r, y: origin.y - et * 18 - r, width: r * 2, height: r * 2)),
-                         with: .color(EyeStyle.Game.Sprout.dropLight.opacity(Double(ds) * 0.7)))
-            }
-            for i in 0..<4 {
-                let sx = origin.x + (CGFloat(i) - 1.5) * 14
-                let sy = origin.y - et * 32
-                let sway = sin((et * 4 + CGFloat(i) * 0.7) * .pi) * 6
-                var vapor = Path()
-                vapor.move(to: CGPoint(x: sx, y: sy + 12))
-                vapor.addQuadCurve(to: CGPoint(x: sx - sway * 0.8, y: sy - 22), control: CGPoint(x: sx + sway, y: sy - 4))
-                ctx.stroke(vapor, with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(alpha * 0.82)), style: StrokeStyle(lineWidth: 3, lineCap: .round))
-            }
-            for i in 0..<6 {
-                let bx = origin.x + (CGFloat(i) - 2.5) * 12 + sin(et * 8 + CGFloat(i)) * 4
-                let by = origin.y - (10 + et * (38 + CGFloat(i % 3) * 12))
-                let br = 2.8 + et * 3.5
-                ctx.stroke(Path(ellipseIn: CGRect(x: bx - br, y: by - br, width: br * 2, height: br * 2)),
-                           with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(alpha * 0.78)), lineWidth: 1.8)
-            }
+            drawEvaporationVapor(ctx, origin: CGPoint(x: sproutCenter.x, y: sproutCenter.y - 44), phase: et)
         }
     }
 
-    static func drawBackdrop(_ ctx: GraphicsContext, size: CGSize, mode: SproutBackdropMode, wave: CGFloat) {
+    static func drawBackdrop(_ ctx: GraphicsContext, size: CGSize, mode: SproutBackdropMode, wave: CGFloat, zoom: CGFloat = 0) {
         let w = size.width, h = size.height
         if mode == .clean {
             ctx.fill(Path(CGRect(origin: .zero, size: size)),
                      with: .linearGradient(Gradient(stops: [
                         .init(color: EyeStyle.Game.Sprout.skyCleanTop, location: 0),
-                        .init(color: EyeStyle.Game.Sprout.skyCleanMid, location: 0.62),
+                        .init(color: EyeStyle.Game.Sprout.skyCleanMid, location: 0.42),
+                        .init(color: EyeStyle.Game.Sprout.skyCleanGlow, location: 0.66),
                         .init(color: EyeStyle.Game.Sprout.lakeTop, location: 1),
                      ]), startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
-            let horizon = h * 0.68
+            let horizon = h * 0.72
             var hill = Path()
             hill.move(to: CGPoint(x: 0, y: horizon))
-            hill.addQuadCurve(to: CGPoint(x: w * 0.36, y: horizon), control: CGPoint(x: w * 0.18, y: horizon - h * 0.08))
-            hill.addQuadCurve(to: CGPoint(x: w * 0.84, y: horizon - h * 0.09), control: CGPoint(x: w * 0.65, y: horizon - h * 0.04))
-            hill.addLine(to: CGPoint(x: w, y: horizon - h * 0.02))
+            hill.addQuadCurve(to: CGPoint(x: w * 0.34, y: horizon - h * 0.01), control: CGPoint(x: w * 0.16, y: horizon - h * 0.085))
+            hill.addQuadCurve(to: CGPoint(x: w * 0.78, y: horizon - h * 0.095), control: CGPoint(x: w * 0.56, y: horizon - h * 0.035))
+            hill.addQuadCurve(to: CGPoint(x: w, y: horizon - h * 0.02), control: CGPoint(x: w * 0.92, y: horizon - h * 0.06))
             hill.addLine(to: CGPoint(x: w, y: horizon))
             hill.closeSubpath()
-            ctx.fill(hill, with: .color(EyeStyle.Game.Sprout.mountainFar.opacity(0.45)))
+            ctx.fill(hill, with: .linearGradient(Gradient(colors: [EyeStyle.Game.Sprout.mountainFar.opacity(0.42), EyeStyle.Game.Sprout.mountainMist.opacity(0.26)]),
+                                                 startPoint: CGPoint(x: 0, y: horizon - h * 0.10), endPoint: CGPoint(x: 0, y: horizon)))
             ctx.fill(Path(CGRect(x: 0, y: horizon, width: w, height: h - horizon)),
-                     with: .linearGradient(Gradient(colors: [EyeStyle.Game.Sprout.lakeTop.opacity(0.72), EyeStyle.Game.Sprout.lakeDeep.opacity(0.88)]),
-                                           startPoint: CGPoint(x: 0, y: horizon), endPoint: CGPoint(x: 0, y: h)))
-            for i in 0..<3 {
-                let ry = horizon + (h - horizon) * (0.28 + CGFloat(i) * 0.24)
-                let rx = w * (0.5 + sin((wave + CGFloat(i) * 0.3) * 2 * .pi) * 0.03)
+                     with: .linearGradient(Gradient(stops: [
+                        .init(color: EyeStyle.Game.Sprout.mountainMist.opacity(0.62), location: 0),
+                        .init(color: EyeStyle.Game.Sprout.lakeTop.opacity(0.74), location: 0.18),
+                        .init(color: EyeStyle.Game.Sprout.lakeDeep.opacity(0.90), location: 1),
+                     ]), startPoint: CGPoint(x: 0, y: horizon), endPoint: CGPoint(x: 0, y: h)))
+            for i in 0..<4 {
+                let ry = horizon + (h - horizon) * (0.20 + CGFloat(i) * 0.21)
+                let rx = w * (0.5 + sin((wave + CGFloat(i) * 0.27) * 2 * .pi) * 0.032)
                 var line = Path()
-                line.move(to: CGPoint(x: rx - w * (0.26 - CGFloat(i) * 0.05), y: ry))
-                line.addLine(to: CGPoint(x: rx + w * (0.26 - CGFloat(i) * 0.05), y: ry))
-                ctx.stroke(line, with: .color(EyeStyle.Game.Sprout.lakeRipple.opacity(0.48 - Double(i) * 0.1)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                line.move(to: CGPoint(x: rx - w * (0.28 - CGFloat(i) * 0.045), y: ry))
+                line.addLine(to: CGPoint(x: rx + w * (0.28 - CGFloat(i) * 0.045), y: ry))
+                ctx.stroke(line, with: .color(EyeStyle.Game.Sprout.lakeRipple.opacity(0.52 - Double(i) * 0.10)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
             }
             return
         }
 
+        // 暖阳丁达尔湖景草坪
         ctx.fill(Path(CGRect(origin: .zero, size: size)),
                  with: .linearGradient(Gradient(stops: [
                     .init(color: EyeStyle.Game.Sprout.skySceneTop, location: 0),
-                    .init(color: EyeStyle.Game.Sprout.skySceneMid, location: 0.46),
+                    .init(color: EyeStyle.Game.Sprout.skySceneMid, location: 0.34),
+                    .init(color: EyeStyle.Game.Sprout.skyHorizonMist, location: 0.55),
                     .init(color: EyeStyle.Game.Sprout.lakeTop, location: 1),
                  ]), startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
-        let sunC = CGPoint(x: w * 0.12, y: h * 0.08), sunR = min(w, h) * 0.55
+
+        let sunC = CGPoint(x: w * 0.14, y: h * 0.07), sunR = min(w, h) * 0.62
         ctx.fill(Path(ellipseIn: CGRect(x: sunC.x - sunR, y: sunC.y - sunR, width: sunR * 2, height: sunR * 2)),
-                 with: .radialGradient(Gradient(colors: [EyeStyle.Game.Sprout.cloudWhite.opacity(0.45), EyeStyle.Game.Sprout.cloudWhite.opacity(0.12), .clear]),
-                                       center: sunC, startRadius: 0, endRadius: sunR))
-        drawCloud(ctx, center: CGPoint(x: w * 0.14, y: h * 0.26), r: min(w, h) * 0.082)
-        drawCloud(ctx, center: CGPoint(x: w * 0.86, y: h * 0.27), r: min(w, h) * 0.072)
+                 with: .radialGradient(Gradient(stops: [
+                    .init(color: EyeStyle.Game.Sprout.skySunWarm.opacity(0.68), location: 0),
+                    .init(color: EyeStyle.Game.Sprout.cloudWhite.opacity(0.26), location: 0.36),
+                    .init(color: .clear, location: 1),
+                 ]), center: sunC, startRadius: 0, endRadius: sunR))
 
-        let horizon = h * 0.56
+        let beamPulse = 0.08 + 0.04 * Double(sin(wave * 2 * .pi))
+        for b in 0..<3 {
+            let bx = w * (0.12 + CGFloat(b) * 0.14)
+            var ray = Path()
+            ray.move(to: sunC)
+            ray.addLine(to: CGPoint(x: bx + w * 0.16, y: h * 0.68))
+            ray.addLine(to: CGPoint(x: bx + w * 0.28, y: h * 0.68))
+            ray.closeSubpath()
+            ctx.fill(ray, with: .linearGradient(Gradient(colors: [EyeStyle.Game.Sprout.skySunWarm.opacity(beamPulse * 1.4), .clear]),
+                                                startPoint: .zero, endPoint: CGPoint(x: 0, y: h * 0.68)))
+        }
+
+        let drift = sin(wave * 2 * .pi) * w * 0.028
+        drawCloud(ctx, center: CGPoint(x: w * 0.14 + drift, y: h * 0.30), r: min(w, h) * 0.076)
+        drawCloud(ctx, center: CGPoint(x: w * 0.86 - drift * 0.8, y: h * 0.28), r: min(w, h) * 0.070)
+        drawCloud(ctx, center: CGPoint(x: w * 0.64 + drift * 0.5, y: h * 0.35), r: min(w, h) * 0.044)
+
+        let horizon = h * (0.55 + zoom * 0.20)
         var farM = Path()
-        farM.move(to: CGPoint(x: 0, y: horizon)); farM.addLine(to: CGPoint(x: 0, y: horizon - h * 0.11))
-        farM.addQuadCurve(to: CGPoint(x: w * 0.46, y: horizon - h * 0.06), control: CGPoint(x: w * 0.22, y: horizon - h * 0.25))
-        farM.addQuadCurve(to: CGPoint(x: w, y: horizon - h * 0.09), control: CGPoint(x: w * 0.74, y: horizon - h * 0.27))
+        farM.move(to: CGPoint(x: 0, y: horizon)); farM.addLine(to: CGPoint(x: 0, y: horizon - h * 0.12))
+        farM.addQuadCurve(to: CGPoint(x: w * 0.45, y: horizon - h * 0.06), control: CGPoint(x: w * 0.22, y: horizon - h * 0.27))
+        farM.addQuadCurve(to: CGPoint(x: w, y: horizon - h * 0.10), control: CGPoint(x: w * 0.72, y: horizon - h * 0.28))
         farM.addLine(to: CGPoint(x: w, y: horizon)); farM.closeSubpath()
-        ctx.fill(farM, with: .color(EyeStyle.Game.Sprout.mountainFar.opacity(0.82)))
-        var nearM = Path()
-        nearM.move(to: CGPoint(x: 0, y: horizon))
-        nearM.addQuadCurve(to: CGPoint(x: w * 0.36, y: horizon), control: CGPoint(x: w * 0.16, y: horizon - h * 0.15))
-        nearM.addLine(to: CGPoint(x: w * 0.64, y: horizon))
-        nearM.addQuadCurve(to: CGPoint(x: w, y: horizon - h * 0.04), control: CGPoint(x: w * 0.85, y: horizon - h * 0.17))
-        nearM.addLine(to: CGPoint(x: w, y: horizon)); nearM.closeSubpath()
-        ctx.fill(nearM, with: .color(EyeStyle.Game.Sprout.mountainNear.opacity(0.88)))
+        ctx.fill(farM, with: .linearGradient(Gradient(colors: [EyeStyle.Game.Sprout.mountainFar.opacity(0.88), EyeStyle.Game.Sprout.mountainMist.opacity(0.76)]),
+                                             startPoint: CGPoint(x: 0, y: horizon - h * 0.28), endPoint: CGPoint(x: 0, y: horizon)))
 
-        let grassTop = h * 0.71
-        ctx.fill(Path(CGRect(x: 0, y: horizon, width: w, height: grassTop - horizon)),
+        var nearL = Path()
+        nearL.move(to: CGPoint(x: 0, y: horizon))
+        nearL.addQuadCurve(to: CGPoint(x: w * 0.37, y: horizon), control: CGPoint(x: w * 0.16, y: horizon - h * 0.165))
+        nearL.closeSubpath()
+        ctx.fill(nearL, with: .linearGradient(Gradient(colors: [EyeStyle.Game.Sprout.mountainLit.opacity(0.92), EyeStyle.Game.Sprout.mountainNear.opacity(0.92)]),
+                                              startPoint: CGPoint(x: 0, y: horizon), endPoint: CGPoint(x: w * 0.37, y: horizon)))
+
+        var nearR = Path()
+        nearR.move(to: CGPoint(x: w * 0.61, y: horizon))
+        nearR.addQuadCurve(to: CGPoint(x: w, y: horizon - h * 0.05), control: CGPoint(x: w * 0.84, y: horizon - h * 0.185))
+        nearR.addLine(to: CGPoint(x: w, y: horizon)); nearR.closeSubpath()
+        ctx.fill(nearR, with: .linearGradient(Gradient(colors: [EyeStyle.Game.Sprout.mountainLit.opacity(0.86), EyeStyle.Game.Sprout.mountainNear]),
+                                              startPoint: CGPoint(x: w * 0.61, y: horizon), endPoint: CGPoint(x: w, y: horizon)))
+
+        let grassTop = h * (0.705 + zoom * 0.15)
+        ctx.fill(Path(CGRect(x: 0, y: horizon, width: w, height: max(1, grassTop - horizon))),
                  with: .linearGradient(Gradient(colors: [EyeStyle.Game.Sprout.lakeTop, EyeStyle.Game.Sprout.lakeDeep]),
                                        startPoint: CGPoint(x: 0, y: horizon), endPoint: CGPoint(x: 0, y: grassTop)))
-        for r in 0..<3 {
-            let shimmer = sin((wave + CGFloat(r) * 0.28) * 2 * .pi) * w * 0.025
-            let ry = horizon + (grassTop - horizon) * (0.28 + CGFloat(r) * 0.26)
-            let half = w * (0.18 - CGFloat(r) * 0.03)
+        ctx.fill(Path(ellipseIn: CGRect(x: -w * 0.04, y: horizon, width: w * 0.42, height: (grassTop - horizon) * 0.72)),
+                 with: .color(EyeStyle.Game.Sprout.mountainNear.opacity(0.22)))
+        ctx.fill(Path(ellipseIn: CGRect(x: w * 0.60, y: horizon, width: w * 0.44, height: (grassTop - horizon) * 0.76)),
+                 with: .color(EyeStyle.Game.Sprout.mountainNear.opacity(0.22)))
+
+        for r in 0..<5 {
+            let shimmer = sin((wave + CGFloat(r) * 0.22) * 2 * .pi) * w * 0.028
+            let ry = horizon + (grassTop - horizon) * (0.18 + CGFloat(r) * 0.18)
+            let half = w * (0.20 - CGFloat(r) * 0.026)
+            let ga = 0.34 + 0.22 * abs(Double(sin((wave * 2 + CGFloat(r) * 0.35) * .pi)))
             var line = Path()
-            line.move(to: CGPoint(x: w * 0.5 - half + shimmer, y: ry))
-            line.addLine(to: CGPoint(x: w * 0.5 + half + shimmer, y: ry))
-            ctx.stroke(line, with: .color(EyeStyle.Game.Sprout.lakeRipple.opacity(0.50 - Double(r) * 0.12)), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+            line.move(to: CGPoint(x: w * 0.48 - half + shimmer, y: ry))
+            line.addLine(to: CGPoint(x: w * 0.48 + half + shimmer, y: ry))
+            let col = r % 2 == 0 ? EyeStyle.Game.Sprout.lakeSunGlint : EyeStyle.Game.Sprout.lakeRipple
+            ctx.stroke(line, with: .color(col.opacity(ga)), style: StrokeStyle(lineWidth: 2.4 - CGFloat(r) * 0.22, lineCap: .round))
         }
 
         var meadow = Path()
         meadow.move(to: CGPoint(x: 0, y: h)); meadow.addLine(to: CGPoint(x: 0, y: grassTop))
-        meadow.addQuadCurve(to: CGPoint(x: w, y: grassTop), control: CGPoint(x: w * 0.5, y: grassTop - h * 0.07))
+        meadow.addQuadCurve(to: CGPoint(x: w, y: grassTop), control: CGPoint(x: w * 0.50, y: grassTop - h * 0.075))
         meadow.addLine(to: CGPoint(x: w, y: h)); meadow.closeSubpath()
         ctx.fill(meadow, with: .linearGradient(Gradient(stops: [
-            .init(color: EyeStyle.Game.Sprout.leafBright.opacity(0.92), location: 0),
-            .init(color: EyeStyle.Game.Sprout.grassLight, location: 0.35),
+            .init(color: EyeStyle.Game.Sprout.mossHighlight, location: 0),
+            .init(color: EyeStyle.Game.Sprout.grassLight, location: 0.22),
+            .init(color: EyeStyle.Game.Sprout.grassDeep, location: 0.68),
             .init(color: EyeStyle.Game.Sprout.grassDeep, location: 1),
-        ]), startPoint: CGPoint(x: 0, y: grassTop - h * 0.05), endPoint: CGPoint(x: 0, y: h)))
+        ]), startPoint: CGPoint(x: 0, y: grassTop - h * 0.06), endPoint: CGPoint(x: 0, y: h)))
 
-        ctx.fill(Path(ellipseIn: CGRect(x: w * 0.08, y: grassTop + h * 0.02, width: w * 0.12, height: h * 0.045)),
-                 with: .color(EyeStyle.Game.Sprout.mountainFar.opacity(0.72)))
-        for (fx, fy): (CGFloat, CGFloat) in [(0.14, 0.85), (0.24, 0.91), (0.66, 0.90), (0.88, 0.84)] {
+        var rim = Path()
+        rim.move(to: CGPoint(x: 0, y: grassTop))
+        rim.addQuadCurve(to: CGPoint(x: w, y: grassTop), control: CGPoint(x: w * 0.50, y: grassTop - h * 0.075))
+        ctx.stroke(rim, with: .color(EyeStyle.Game.Sprout.leafHighlight.opacity(0.55)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+
+        let rockRect = CGRect(x: w * 0.07, y: grassTop + h * 0.015, width: w * 0.13, height: h * 0.050)
+        ctx.fill(Path(ellipseIn: rockRect.offsetBy(dx: 2, dy: 4)), with: .color(EyeStyle.Game.Sprout.soilDark.opacity(0.28)))
+        ctx.fill(Path(ellipseIn: rockRect), with: .linearGradient(Gradient(colors: [EyeStyle.Game.Sprout.mountainMist, EyeStyle.Game.Sprout.mountainFar]),
+                                                                 startPoint: CGPoint(x: rockRect.midX, y: rockRect.minY),
+                                                                 endPoint: CGPoint(x: rockRect.midX, y: rockRect.maxY)))
+
+        let spots: [(CGFloat, CGFloat, CGFloat)] = [(0.13, 0.85, 1.0), (0.23, 0.91, 0.85), (0.65, 0.90, 0.95), (0.88, 0.84, 1.05), (0.78, 0.93, 0.75)]
+        for (fx, fy, sc) in spots {
             let pt = CGPoint(x: w * fx, y: h * fy)
-            ctx.fill(Path(ellipseIn: CGRect(x: pt.x - 4.2, y: pt.y - 4.2, width: 8.4, height: 8.4)), with: .color(EyeStyle.Game.Sprout.daisyPetal.opacity(0.92)))
-            ctx.fill(Path(ellipseIn: CGRect(x: pt.x - 1.8, y: pt.y - 1.8, width: 3.6, height: 3.6)), with: .color(EyeStyle.Game.Sprout.daisyCenter))
+            for p in 0..<5 {
+                let a = CGFloat(p) * (2 * .pi / 5)
+                let pr = 2.6 * sc
+                ctx.fill(Path(ellipseIn: CGRect(x: pt.x + cos(a) * 3.1 * sc - pr, y: pt.y + sin(a) * 3.1 * sc - pr, width: pr * 2, height: pr * 2)),
+                         with: .color(EyeStyle.Game.Sprout.daisyPetal.opacity(0.92)))
+            }
+            let cr = 2.0 * sc
+            ctx.fill(Path(ellipseIn: CGRect(x: pt.x - cr, y: pt.y - cr, width: cr * 2, height: cr * 2)), with: .color(EyeStyle.Game.Sprout.daisyCenter))
+        }
+
+        for g in 0..<4 {
+            let phase = (wave + CGFloat(g) * 0.25).truncatingRemainder(dividingBy: 1)
+            let gx = w * (0.18 + CGFloat(g) * 0.21) + sin(phase * 2 * .pi) * 10
+            let gy = h * (0.64 - phase * 0.22)
+            let ga = Double(sin(phase * .pi)) * 0.65
+            ctx.fill(Path(ellipseIn: CGRect(x: gx - 2.4, y: gy - 2.4, width: 4.8, height: 4.8)), with: .color(EyeStyle.Game.Sprout.skySunWarm.opacity(ga)))
         }
     }
 
     private static func drawCloud(_ ctx: GraphicsContext, center: CGPoint, r: CGFloat) {
-        let c = EyeStyle.Game.Sprout.cloudWhite.opacity(0.52)
-        for (dx, dy, scale): (CGFloat, CGFloat, CGFloat) in [(-0.65, 0.12, 0.72), (0, 0, 1.0), (0.70, 0.14, 0.68)] {
+        let shadowC = EyeStyle.Game.Sprout.cloudShadow.opacity(0.36)
+        for (dx, dy, scale): (CGFloat, CGFloat, CGFloat) in [(-0.64, 0.20, 0.74), (0, 0.14, 0.96), (0.68, 0.22, 0.70)] {
             let rr = r * scale
-            ctx.fill(Path(ellipseIn: CGRect(x: center.x + dx * r - rr, y: center.y + dy * r - rr, width: rr * 2, height: rr * 2)), with: .color(c))
+            ctx.fill(Path(ellipseIn: CGRect(x: center.x + dx * r - rr, y: center.y + dy * r - rr, width: rr * 2, height: rr * 2)), with: .color(shadowC))
         }
+        let whiteC = EyeStyle.Game.Sprout.cloudWhite.opacity(0.58)
+        for (dx, dy, scale): (CGFloat, CGFloat, CGFloat) in [(-0.66, 0.08, 0.72), (-0.05, -0.04, 1.0), (0.68, 0.10, 0.68)] {
+            let rr = r * scale
+            ctx.fill(Path(ellipseIn: CGRect(x: center.x + dx * r - rr, y: center.y + dy * r - rr, width: rr * 2, height: rr * 2)), with: .color(whiteC))
+        }
+        let hr = r * 0.56
+        ctx.fill(Path(ellipseIn: CGRect(x: center.x - r * 0.18 - hr, y: center.y - r * 0.24 - hr, width: hr * 2, height: hr * 2)),
+                 with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(0.36)))
     }
 
-    static func drawLakeIslandSprout(_ ctx: GraphicsContext, center: CGPoint, scale s: CGFloat, growthStage: Int, wilted: Bool, wave: CGFloat, bounce: CGFloat) {
+    static func drawLakeIslandSprout(
+        _ ctx: GraphicsContext, center: CGPoint, scale s: CGFloat, growthStage: Int, wilted: Bool, wave: CGFloat,
+        bounce: CGFloat = 1, wiltAmount: CGFloat? = nil, moistness: CGFloat = 0, bloomProgress: CGFloat = 1
+    ) {
+        let wAmt = wiltAmount ?? (wilted ? 1 : 0)
         for i in 0..<2 {
-            let rw = (46 + CGFloat(i) * 22 + sin(wave * 2 * .pi) * 3) * s
-            let rh = (12 + CGFloat(i) * 5) * s
+            let rw = (48 + CGFloat(i) * 24 + sin(wave * 2 * .pi) * 3.5) * s
+            let rh = (12.5 + CGFloat(i) * 5.5) * s
             ctx.stroke(Path(ellipseIn: CGRect(x: center.x - rw * 0.5, y: center.y - rh * 0.5 + 4 * s, width: rw, height: rh)),
-                       with: .color(EyeStyle.Game.Sprout.lakeRipple.opacity(0.55 - Double(i) * 0.2)), lineWidth: 2)
+                       with: .color(EyeStyle.Game.Sprout.lakeRipple.opacity(0.60 - Double(i) * 0.22)), lineWidth: 2)
         }
-        ctx.fill(Path(ellipseIn: CGRect(x: center.x - 22 * s, y: center.y - 6 * s, width: 44 * s, height: 14 * s)), with: .color(EyeStyle.Game.Sprout.soilDark))
-        drawPlant(ctx, base: CGPoint(x: center.x, y: center.y - 2 * s), s: s * bounce, growthStage: growthStage, wilted: wilted, wave: wave)
+        let soilCol = mixRGB(0x4E3222, 0x321D12, t: moistness)
+        ctx.fill(Path(ellipseIn: CGRect(x: center.x - 24 * s, y: center.y - 6.5 * s, width: 48 * s, height: 15 * s)), with: .color(soilCol))
+        ctx.fill(Path(ellipseIn: CGRect(x: center.x - 16 * s, y: center.y - 5.5 * s, width: 32 * s, height: 7 * s)),
+                 with: .color(EyeStyle.Game.Sprout.mossHighlight.opacity(0.35 * Double(1 - wAmt * 0.6))))
+        drawPlant(ctx, base: CGPoint(x: center.x, y: center.y - 2 * s), s: s * bounce, growthStage: growthStage, wilted: wilted, wave: wave, wiltAmount: wAmt, bloomProgress: bloomProgress)
     }
 
-    static func drawPottedSprout(_ ctx: GraphicsContext, center: CGPoint, scale s: CGFloat, growthStage: Int, wilted: Bool, wave: CGFloat, showPot: Bool = true, bounce: CGFloat) {
+    static func drawPottedSprout(
+        _ ctx: GraphicsContext, center: CGPoint, scale s: CGFloat, growthStage: Int, wilted: Bool, wave: CGFloat,
+        showPot: Bool = true, bounce: CGFloat = 1, wiltAmount: CGFloat? = nil, moistness: CGFloat = 0, bloomProgress: CGFloat = 1
+    ) {
+        let wAmt = wiltAmount ?? (wilted ? 1 : 0)
+        let soilCol = mixRGB(0x4E3222, 0x321D12, t: moistness)
         if showPot {
-            ctx.fill(Path(ellipseIn: CGRect(x: center.x - 26 * s, y: center.y - 5 * s, width: 52 * s, height: 11 * s)),
-                     with: .color(EyeStyle.Game.Sprout.soilDark.opacity(0.30)))
-            let potW = 48 * s, potH = 36 * s, potTop = center.y - potH
+            ctx.fill(Path(ellipseIn: CGRect(x: center.x - 28 * s, y: center.y - 5 * s, width: 56 * s, height: 12 * s)),
+                     with: .color(EyeStyle.Game.Sprout.soilDark.opacity(0.32)))
+            let potW = 50 * s, potH = 38 * s, potTop = center.y - potH
             var body = Path()
             body.move(to: CGPoint(x: center.x - potW * 0.44, y: potTop + 6 * s))
             body.addLine(to: CGPoint(x: center.x + potW * 0.44, y: potTop + 6 * s))
             body.addLine(to: CGPoint(x: center.x + potW * 0.33, y: center.y))
             body.addLine(to: CGPoint(x: center.x - potW * 0.33, y: center.y))
             body.closeSubpath()
-            ctx.fill(body, with: .linearGradient(Gradient(colors: [EyeStyle.Game.Sprout.potRim, EyeStyle.Game.Sprout.potBody, EyeStyle.Game.Sprout.soilDark]),
-                                                 startPoint: CGPoint(x: center.x - potW * 0.44, y: potTop), endPoint: CGPoint(x: center.x + potW * 0.44, y: potTop)))
-            ctx.fill(RoundedRectangle(cornerRadius: 4.5 * s).path(in: CGRect(x: center.x - potW * 0.52, y: potTop, width: potW * 1.04, height: 10.5 * s)),
-                     with: .linearGradient(Gradient(colors: [EyeStyle.Game.Sprout.potRim, EyeStyle.Game.Sprout.potBody, EyeStyle.Game.Sprout.soilDark]),
-                                           startPoint: CGPoint(x: center.x - potW * 0.52, y: potTop), endPoint: CGPoint(x: center.x + potW * 0.52, y: potTop)))
-            ctx.fill(Path(ellipseIn: CGRect(x: center.x - potW * 0.42, y: potTop - 3 * s, width: potW * 0.84, height: 8.5 * s)),
-                     with: .color(EyeStyle.Game.Sprout.soilDark))
-            drawPlant(ctx, base: CGPoint(x: center.x, y: potTop), s: s * bounce, growthStage: growthStage, wilted: wilted, wave: wave)
+            ctx.fill(body, with: .linearGradient(Gradient(stops: [
+                .init(color: EyeStyle.Game.Sprout.potHighlight, location: 0),
+                .init(color: EyeStyle.Game.Sprout.potRim, location: 0.28),
+                .init(color: EyeStyle.Game.Sprout.potBody, location: 0.65),
+                .init(color: EyeStyle.Game.Sprout.soilDark, location: 1),
+            ]), startPoint: CGPoint(x: center.x - potW * 0.44, y: potTop), endPoint: CGPoint(x: center.x + potW * 0.44, y: potTop)))
+
+            var underRim = Path()
+            underRim.move(to: CGPoint(x: center.x - potW * 0.43, y: potTop + 11.5 * s))
+            underRim.addLine(to: CGPoint(x: center.x + potW * 0.43, y: potTop + 11.5 * s))
+            ctx.stroke(underRim, with: .color(EyeStyle.Game.Sprout.soilDark.opacity(0.36)), lineWidth: 2.6 * s)
+
+            ctx.fill(RoundedRectangle(cornerRadius: 4.8 * s).path(in: CGRect(x: center.x - potW * 0.53, y: potTop, width: potW * 1.06, height: 11 * s)),
+                     with: .linearGradient(Gradient(stops: [
+                        .init(color: EyeStyle.Game.Sprout.potHighlight, location: 0),
+                        .init(color: EyeStyle.Game.Sprout.potRim, location: 0.35),
+                        .init(color: EyeStyle.Game.Sprout.potBody, location: 0.70),
+                        .init(color: EyeStyle.Game.Sprout.soilDark, location: 1),
+                     ]), startPoint: CGPoint(x: center.x - potW * 0.53, y: potTop), endPoint: CGPoint(x: center.x + potW * 0.53, y: potTop)))
+
+            var hl = Path()
+            hl.move(to: CGPoint(x: center.x - potW * 0.32, y: potTop + 14 * s))
+            hl.addLine(to: CGPoint(x: center.x - potW * 0.26, y: center.y - 5 * s))
+            ctx.stroke(hl, with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(0.36)), style: StrokeStyle(lineWidth: 2.4 * s, lineCap: .round))
+
+            ctx.fill(Path(ellipseIn: CGRect(x: center.x - potW * 0.43, y: potTop - 3.2 * s, width: potW * 0.86, height: 9 * s)), with: .color(soilCol))
+            if moistness > 0.25 {
+                ctx.fill(Path(ellipseIn: CGRect(x: center.x - potW * 0.30, y: potTop - 1.5 * s, width: potW * 0.60, height: 5 * s)),
+                         with: .color(EyeStyle.Game.Sprout.dropLight.opacity(Double(moistness) * 0.32)))
+            }
+            drawPlant(ctx, base: CGPoint(x: center.x, y: potTop), s: s * bounce, growthStage: growthStage, wilted: wilted, wave: wave, wiltAmount: wAmt, bloomProgress: bloomProgress)
         } else {
-            ctx.fill(Path(ellipseIn: CGRect(x: center.x - 26 * s, y: center.y - 8 * s, width: 52 * s, height: 14 * s)),
-                     with: .color(EyeStyle.Game.Sprout.soilDark))
-            drawPlant(ctx, base: CGPoint(x: center.x, y: center.y - 4 * s), s: s * bounce, growthStage: growthStage, wilted: wilted, wave: wave)
+            ctx.fill(Path(ellipseIn: CGRect(x: center.x - 28 * s, y: center.y - 8 * s, width: 56 * s, height: 15 * s)), with: .color(soilCol))
+            drawPlant(ctx, base: CGPoint(x: center.x, y: center.y - 4 * s), s: s * bounce, growthStage: growthStage, wilted: wilted, wave: wave, wiltAmount: wAmt, bloomProgress: bloomProgress)
         }
     }
 
-    private static func drawPlant(_ ctx: GraphicsContext, base: CGPoint, s: CGFloat, growthStage: Int, wilted: Bool, wave: CGFloat) {
-        let sway = sin(wave * 2 * .pi) * 2.6 * s
-        let stemH = (24 + CGFloat(growthStage) * 7.8) * s
-        let bend = wilted ? 11 * s : sway
-        let top = CGPoint(x: base.x + bend, y: base.y - stemH * (wilted ? 0.78 : 1.0))
-        let leafPrimary = wilted ? EyeStyle.Game.Sprout.leafWilt : EyeStyle.Game.Sprout.leafBright
-        let leafSecondary = wilted ? EyeStyle.Game.Sprout.leafWilt.opacity(0.82) : EyeStyle.Game.Sprout.leafMid
+    static func drawPlant(
+        _ ctx: GraphicsContext, base: CGPoint, s: CGFloat, growthStage: Int, wilted: Bool, wave: CGFloat,
+        wiltAmount: CGFloat? = nil, bloomProgress: CGFloat = 1
+    ) {
+        let wAmt = min(max(wiltAmount ?? (wilted ? 1 : 0), 0), 1)
+        let sway = sin(wave * 2 * .pi) * (2.6 * (1 - wAmt * 0.5)) * s
+        let stemH = (24 + CGFloat(growthStage) * 7.8) * s * (1 - 0.22 * wAmt)
+        let bend = sway + 12.5 * wAmt * s
+        let top = CGPoint(x: base.x + bend, y: base.y - stemH)
+        let leafLight = mixRGB(0xC5F37A, 0xC8B65C, t: wAmt)
+        let leafPrimary = mixRGB(0x96DC54, 0xC8B65C, t: wAmt)
+        let leafSecondary = mixRGB(0x56AF3C, 0x9B833B, t: wAmt)
 
         var stem = Path()
         stem.move(to: base)
-        stem.addQuadCurve(to: top, control: CGPoint(x: base.x + bend * 0.35, y: base.y - stemH * 0.5))
-        ctx.stroke(stem, with: .color(leafSecondary), style: StrokeStyle(lineWidth: 4.4 * s, lineCap: .round))
+        stem.addQuadCurve(to: top, control: CGPoint(x: base.x + bend * 0.32, y: base.y - stemH * 0.52))
+        ctx.stroke(stem, with: .color(leafSecondary), style: StrokeStyle(lineWidth: 4.6 * s, lineCap: .round))
+        ctx.stroke(stem, with: .color(leafLight.opacity(0.50)), style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round))
 
-        let leafLen = (17 + CGFloat(growthStage) * 2.4) * s
-        let droop = wilted ? 9 * s : -8.5 * s
-        drawLeaf(ctx, anchor: CGPoint(x: top.x, y: top.y + 4 * s), dx: -leafLen, dy: droop, width: 9.5 * s, fill: leafPrimary, vein: leafSecondary)
-        drawLeaf(ctx, anchor: CGPoint(x: top.x, y: top.y + 4 * s), dx: leafLen, dy: droop, width: 9.5 * s, fill: leafSecondary, vein: leafPrimary)
+        let leafLen = (17.5 + CGFloat(growthStage) * 2.4) * s
+        let droop = (-9.0 + 19.5 * wAmt) * s
+        drawLeaf(ctx, anchor: CGPoint(x: top.x, y: top.y + 4 * s), dx: -leafLen, dy: droop, width: 10.2 * s, topColor: leafLight, midColor: leafPrimary, vein: leafSecondary, showDew: wAmt < 0.25)
+        drawLeaf(ctx, anchor: CGPoint(x: top.x, y: top.y + 4 * s), dx: leafLen, dy: droop, width: 10.2 * s, topColor: leafPrimary, midColor: leafSecondary, vein: leafLight, showDew: false)
 
         if growthStage >= 2 {
             let mid = CGPoint(x: base.x + bend * 0.45, y: base.y - stemH * 0.46)
-            drawLeaf(ctx, anchor: mid, dx: -leafLen * 0.85, dy: droop * 0.6, width: 7.8 * s, fill: leafSecondary, vein: leafPrimary)
-            drawLeaf(ctx, anchor: mid, dx: leafLen * 0.85, dy: droop * 0.6, width: 7.8 * s, fill: leafPrimary, vein: leafSecondary)
+            drawLeaf(ctx, anchor: mid, dx: -leafLen * 0.86, dy: droop * 0.65, width: 8.2 * s, topColor: leafPrimary, midColor: leafSecondary, vein: leafLight, showDew: false)
+            drawLeaf(ctx, anchor: mid, dx: leafLen * 0.86, dy: droop * 0.65, width: 8.2 * s, topColor: leafLight, midColor: leafPrimary, vein: leafSecondary, showDew: wAmt < 0.25)
         }
-        if growthStage == 3 && !wilted {
-            let r1 = 7 * s, r2 = 3.8 * s
-            ctx.fill(Path(ellipseIn: CGRect(x: top.x - r1, y: top.y - 4 * s - r1, width: r1 * 2, height: r1 * 2)), with: .color(EyeStyle.Game.Sprout.daisyCenter))
-            ctx.fill(Path(ellipseIn: CGRect(x: top.x - r2, y: top.y - 7.5 * s - r2, width: r2 * 2, height: r2 * 2)), with: .color(EyeStyle.Game.Sprout.daisyPetal))
-        } else if growthStage >= 4 && !wilted {
-            let fc = CGPoint(x: top.x, y: top.y - 9 * s)
-            let pd = 12.5 * s, pr = 5.8 * s
+        if growthStage == 3 && wAmt < 0.4 {
+            let budC = CGPoint(x: top.x, y: top.y - 5.5 * s)
+            let r0 = 6.2 * s, r1 = 6.6 * s * bloomProgress, r2 = 4.2 * s * bloomProgress
+            ctx.fill(Path(ellipseIn: CGRect(x: budC.x - r0, y: budC.y + 2.5 * s - r0, width: r0 * 2, height: r0 * 2)), with: .color(EyeStyle.Game.Sprout.leafMid))
+            ctx.fill(Path(ellipseIn: CGRect(x: budC.x - r1, y: budC.y - r1, width: r1 * 2, height: r1 * 2)), with: .color(EyeStyle.Game.Sprout.daisyCenter))
+            ctx.fill(Path(ellipseIn: CGRect(x: budC.x - r2, y: budC.y - 3.6 * s - r2, width: r2 * 2, height: r2 * 2)), with: .color(EyeStyle.Game.Sprout.daisyPetal))
+        } else if growthStage >= 4 && wAmt < 0.4 {
+            let bp = min(max(bloomProgress, 0.25), 1)
+            let fc = CGPoint(x: top.x, y: top.y - 11 * s)
+            let petalW = 6.2 * s * bp, petalH = 14.2 * s * bp, petalDist = 11.5 * s * bp
             for i in 0..<12 {
-                let a = CGFloat(i) * (2 * .pi / 12)
-                let px = fc.x + cos(a) * pd, py = fc.y + sin(a) * pd
-                ctx.fill(Path(ellipseIn: CGRect(x: px - pr, y: py - pr, width: pr * 2, height: pr * 2)), with: .color(EyeStyle.Game.Sprout.daisyPetal))
+                let deg = Double(i) * 30.0 + Double(1 - bp) * 24.0
+                Cartoon.rotated(ctx, deg, around: fc) { layer in
+                    let sr = CGRect(x: fc.x - petalW * 0.52, y: fc.y - petalDist - petalH * 0.46 + 1.2 * s, width: petalW * 1.04, height: petalH)
+                    layer.fill(Path(ellipseIn: sr), with: .color(EyeStyle.Game.Sprout.skyHorizonMist.opacity(0.68)))
+                    let pr = CGRect(x: fc.x - petalW * 0.5, y: fc.y - petalDist - petalH * 0.5, width: petalW, height: petalH)
+                    layer.fill(Path(ellipseIn: pr), with: .linearGradient(Gradient(colors: [EyeStyle.Game.Sprout.daisyPetal, EyeStyle.Game.Sprout.cardCream]),
+                                                                          startPoint: CGPoint(x: fc.x, y: pr.minY), endPoint: CGPoint(x: fc.x, y: fc.y)))
+                }
             }
-            let cr = 8.8 * s
-            ctx.fill(Path(ellipseIn: CGRect(x: fc.x - cr, y: fc.y - cr, width: cr * 2, height: cr * 2)), with: .color(EyeStyle.Game.Sprout.daisyCenter))
-            let hr = 2.8 * s
-            ctx.fill(Path(ellipseIn: CGRect(x: fc.x - 2.6 * s - hr, y: fc.y - 2.6 * s - hr, width: hr * 2, height: hr * 2)), with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(0.55)))
+            let cr = 8.4 * s * bp
+            ctx.fill(Path(ellipseIn: CGRect(x: fc.x - cr, y: fc.y - cr, width: cr * 2, height: cr * 2)),
+                     with: .radialGradient(Gradient(stops: [
+                        .init(color: EyeStyle.Game.Sprout.skySunWarm, location: 0),
+                        .init(color: EyeStyle.Game.Sprout.daisyCenter, location: 0.48),
+                        .init(color: EyeStyle.Game.Sprout.comboGold, location: 1),
+                     ]), center: CGPoint(x: fc.x - 2 * s, y: fc.y - 2 * s), startRadius: 0, endRadius: 9.2 * s * bp))
+            let hr = 2.6 * s * bp
+            ctx.fill(Path(ellipseIn: CGRect(x: fc.x - 2.4 * s - hr, y: fc.y - 2.6 * s - hr, width: hr * 2, height: hr * 2)),
+                     with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(0.70)))
         }
     }
 
-    private static func drawLeaf(_ ctx: GraphicsContext, anchor: CGPoint, dx: CGFloat, dy: CGFloat, width: CGFloat, fill: Color, vein: Color) {
+    private static func drawLeaf(_ ctx: GraphicsContext, anchor: CGPoint, dx: CGFloat, dy: CGFloat, width: CGFloat, topColor: Color, midColor: Color, vein: Color, showDew: Bool) {
         let tip = CGPoint(x: anchor.x + dx, y: anchor.y + dy)
         var p = Path()
         p.move(to: anchor)
         p.addQuadCurve(to: tip, control: CGPoint(x: anchor.x + dx * 0.5, y: anchor.y + dy - width))
-        p.addQuadCurve(to: anchor, control: CGPoint(x: anchor.x + dx * 0.5, y: anchor.y + width * 0.62))
+        p.addQuadCurve(to: anchor, control: CGPoint(x: anchor.x + dx * 0.5, y: anchor.y + width * 0.64))
         p.closeSubpath()
-        ctx.fill(p, with: .color(fill))
+        ctx.fill(p, with: .linearGradient(Gradient(colors: [midColor, topColor]), startPoint: anchor, endPoint: tip))
         var v = Path()
-        v.move(to: anchor); v.addLine(to: CGPoint(x: anchor.x + dx * 0.72, y: anchor.y + dy * 0.72))
-        ctx.stroke(v, with: .color(vein.opacity(0.45)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-    }
-
-    static func drawDropletMascot(_ ctx: GraphicsContext, center: CGPoint, radius: CGFloat, cheer: CGFloat) {
-        ctx.fill(Path(ellipseIn: CGRect(x: center.x - radius * 0.72, y: center.y + radius * 0.92, width: radius * 1.44, height: radius * 0.32)),
-                 with: .color(EyeStyle.Game.Sprout.soilDark.opacity(0.25 * Double(1 - cheer * 0.4))))
-        Cartoon.rotated(ctx, Double(-cheer * 16), around: center) { layer in
-            let handR = radius * 0.20
-            layer.fill(Path(ellipseIn: CGRect(x: center.x - radius * 0.84 - handR, y: center.y + radius * 0.34 - cheer * radius * 0.35 - handR, width: handR * 2, height: handR * 2)),
-                       with: .color(EyeStyle.Game.Sprout.dropDeep))
-            layer.fill(Path(ellipseIn: CGRect(x: center.x + radius * 0.84 - handR, y: center.y + radius * 0.34 - cheer * radius * 0.15 - handR, width: handR * 2, height: handR * 2)),
-                       with: .color(EyeStyle.Game.Sprout.dropDeep))
-            layer.fill(Path(ellipseIn: CGRect(x: center.x - radius * 0.46, y: center.y + radius * 0.80, width: radius * 0.34, height: radius * 0.24)),
-                       with: .color(EyeStyle.Game.Sprout.dropDeep))
-            layer.fill(Path(ellipseIn: CGRect(x: center.x + radius * 0.12, y: center.y + radius * 0.80, width: radius * 0.34, height: radius * 0.24)),
-                       with: .color(EyeStyle.Game.Sprout.dropDeep))
-            drawWaterDrop(layer, center: center, radius: radius)
-            layer.fill(Path(ellipseIn: CGRect(x: center.x - radius * 0.58, y: center.y - radius * 0.06, width: radius * 1.16, height: radius * 0.80)),
-                       with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(0.95)))
-            let br = radius * 0.12
-            layer.fill(Path(ellipseIn: CGRect(x: center.x - radius * 0.34 - br, y: center.y + radius * 0.38 - br, width: br * 2, height: br * 2)),
-                       with: .color(EyeStyle.Game.Theater.dryCoral.opacity(0.38)))
-            layer.fill(Path(ellipseIn: CGRect(x: center.x + radius * 0.34 - br, y: center.y + radius * 0.38 - br, width: br * 2, height: br * 2)),
-                       with: .color(EyeStyle.Game.Theater.dryCoral.opacity(0.38)))
-            let er = radius * 0.11
-            layer.fill(Path(ellipseIn: CGRect(x: center.x - radius * 0.22 - er, y: center.y + radius * 0.25 - er, width: er * 2, height: er * 2)),
-                       with: .color(EyeStyle.Game.Sprout.arrowDark))
-            layer.fill(Path(ellipseIn: CGRect(x: center.x + radius * 0.22 - er, y: center.y + radius * 0.25 - er, width: er * 2, height: er * 2)),
-                       with: .color(EyeStyle.Game.Sprout.arrowDark))
-            let spR = radius * 0.04
-            layer.fill(Path(ellipseIn: CGRect(x: center.x - radius * 0.25 - spR, y: center.y + radius * 0.22 - spR, width: spR * 2, height: spR * 2)),
-                       with: .color(EyeStyle.Game.Sprout.cloudWhite))
-            layer.fill(Path(ellipseIn: CGRect(x: center.x + radius * 0.19 - spR, y: center.y + radius * 0.22 - spR, width: spR * 2, height: spR * 2)),
-                       with: .color(EyeStyle.Game.Sprout.cloudWhite))
-            var smile = Path()
-            smile.move(to: CGPoint(x: center.x - radius * 0.16, y: center.y + radius * 0.42))
-            smile.addQuadCurve(to: CGPoint(x: center.x + radius * 0.16, y: center.y + radius * 0.42),
-                               control: CGPoint(x: center.x, y: center.y + radius * (0.58 + cheer * 0.10)))
-            layer.stroke(smile, with: .color(EyeStyle.Game.Sprout.arrowDark), style: StrokeStyle(lineWidth: radius * 0.085, lineCap: .round))
+        v.move(to: anchor); v.addLine(to: CGPoint(x: anchor.x + dx * 0.76, y: anchor.y + dy * 0.76))
+        ctx.stroke(v, with: .color(vein.opacity(0.46)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+        if showDew {
+            let dew = CGPoint(x: anchor.x + dx * 0.58, y: anchor.y + dy * 0.52 - width * 0.16)
+            let r = min(max(width * 0.20, 1.8), 3.6)
+            ctx.fill(Path(ellipseIn: CGRect(x: dew.x - r, y: dew.y - r, width: r * 2, height: r * 2)), with: .color(EyeStyle.Game.Sprout.dropLight.opacity(0.92)))
+            let sr = min(max(width * 0.08, 0.8), 1.6)
+            ctx.fill(Path(ellipseIn: CGRect(x: dew.x - 0.8 - sr, y: dew.y - 0.8 - sr, width: sr * 2, height: sr * 2)), with: .color(EyeStyle.Game.Sprout.cloudWhite))
         }
     }
 
-    static func drawWaterDrop(_ ctx: GraphicsContext, center: CGPoint, radius: CGFloat) {
+    static func drawDropletMascot(
+        _ ctx: GraphicsContext, center: CGPoint, radius: CGFloat,
+        cheer: CGFloat = 0, wave: CGFloat = 0, surprised: CGFloat = 0, holdingDrop: Bool = false
+    ) {
+        ctx.fill(Path(ellipseIn: CGRect(x: center.x - radius * 0.74, y: center.y + radius * 0.92, width: radius * 1.48, height: radius * 0.34)),
+                 with: .color(EyeStyle.Game.Sprout.soilDark.opacity(0.25 * Double(1 - cheer * 0.38))))
+        Cartoon.rotated(ctx, Double(-cheer * 16 + surprised * 6), around: center) { layer in
+            let waveHand = sin(wave * 4 * .pi) * radius * 0.08
+            let handR = radius * 0.20
+            let leftHand = CGPoint(x: center.x - radius * 0.86, y: center.y + radius * 0.32 - cheer * radius * 0.40 + waveHand)
+            let rightHand = CGPoint(x: center.x + radius * 0.86, y: center.y + radius * 0.32 - cheer * radius * 0.20 - waveHand)
+            layer.fill(Path(ellipseIn: CGRect(x: leftHand.x - handR, y: leftHand.y - handR, width: handR * 2, height: handR * 2)), with: .color(EyeStyle.Game.Sprout.dropDeep))
+            layer.fill(Path(ellipseIn: CGRect(x: rightHand.x - handR, y: rightHand.y - handR, width: handR * 2, height: handR * 2)), with: .color(EyeStyle.Game.Sprout.dropDeep))
+            layer.fill(Path(ellipseIn: CGRect(x: center.x - radius * 0.46, y: center.y + radius * 0.80, width: radius * 0.34, height: radius * 0.24)), with: .color(EyeStyle.Game.Sprout.dropDeep))
+            layer.fill(Path(ellipseIn: CGRect(x: center.x + radius * 0.12, y: center.y + radius * 0.80, width: radius * 0.34, height: radius * 0.24)), with: .color(EyeStyle.Game.Sprout.dropDeep))
+
+            drawWaterDrop(layer, center: center, radius: radius)
+            layer.fill(Path(ellipseIn: CGRect(x: center.x - radius * 0.58, y: center.y - radius * 0.06, width: radius * 1.16, height: radius * 0.82)),
+                       with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(0.96)))
+            let br = radius * 0.13
+            layer.fill(Path(ellipseIn: CGRect(x: center.x - radius * 0.36 - br, y: center.y + radius * 0.38 - br, width: br * 2, height: br * 2)),
+                       with: .color(EyeStyle.Game.Theater.dryCoral.opacity(0.42)))
+            layer.fill(Path(ellipseIn: CGRect(x: center.x + radius * 0.36 - br, y: center.y + radius * 0.38 - br, width: br * 2, height: br * 2)),
+                       with: .color(EyeStyle.Game.Theater.dryCoral.opacity(0.42)))
+
+            let isBlinking = cheer <= 0.15 && surprised <= 0.15 && (wave >= 0.84 && wave <= 0.90)
+            if cheer > 0.25 {
+                for sx: CGFloat in [-0.22, 0.22] {
+                    var arc = Path()
+                    arc.move(to: CGPoint(x: center.x + radius * (sx - 0.11), y: center.y + radius * 0.28))
+                    arc.addQuadCurve(to: CGPoint(x: center.x + radius * (sx + 0.11), y: center.y + radius * 0.28),
+                                     control: CGPoint(x: center.x + radius * sx, y: center.y + radius * 0.13))
+                    layer.stroke(arc, with: .color(EyeStyle.Game.Sprout.arrowDark), style: StrokeStyle(lineWidth: radius * 0.085, lineCap: .round))
+                }
+            } else if isBlinking {
+                for sx: CGFloat in [-0.22, 0.22] {
+                    var blink = Path()
+                    blink.move(to: CGPoint(x: center.x + radius * (sx - 0.10), y: center.y + radius * 0.26))
+                    blink.addLine(to: CGPoint(x: center.x + radius * (sx + 0.10), y: center.y + radius * 0.26))
+                    layer.stroke(blink, with: .color(EyeStyle.Game.Sprout.arrowDark), style: StrokeStyle(lineWidth: radius * 0.08, lineCap: .round))
+                }
+            } else {
+                let er = radius * 0.11 * (surprised > 0.25 ? 1.16 : 1)
+                layer.fill(Path(ellipseIn: CGRect(x: center.x - radius * 0.22 - er, y: center.y + radius * 0.25 - er, width: er * 2, height: er * 2)), with: .color(EyeStyle.Game.Sprout.arrowDark))
+                layer.fill(Path(ellipseIn: CGRect(x: center.x + radius * 0.22 - er, y: center.y + radius * 0.25 - er, width: er * 2, height: er * 2)), with: .color(EyeStyle.Game.Sprout.arrowDark))
+                let spR = radius * 0.042
+                layer.fill(Path(ellipseIn: CGRect(x: center.x - radius * 0.25 - spR, y: center.y + radius * 0.21 - spR, width: spR * 2, height: spR * 2)), with: .color(EyeStyle.Game.Sprout.cloudWhite))
+                layer.fill(Path(ellipseIn: CGRect(x: center.x + radius * 0.19 - spR, y: center.y + radius * 0.21 - spR, width: spR * 2, height: spR * 2)), with: .color(EyeStyle.Game.Sprout.cloudWhite))
+            }
+
+            if surprised > 0.25 {
+                let mr = radius * 0.095
+                layer.stroke(Path(ellipseIn: CGRect(x: center.x - mr, y: center.y + radius * 0.49 - mr, width: mr * 2, height: mr * 2)),
+                             with: .color(EyeStyle.Game.Sprout.arrowDark), lineWidth: radius * 0.07)
+                drawWaterDrop(layer, center: CGPoint(x: center.x + radius * 0.62, y: center.y - radius * 0.34), radius: radius * 0.22)
+            } else {
+                var smile = Path()
+                smile.move(to: CGPoint(x: center.x - radius * 0.16, y: center.y + radius * 0.42))
+                smile.addQuadCurve(to: CGPoint(x: center.x + radius * 0.16, y: center.y + radius * 0.42),
+                                   control: CGPoint(x: center.x, y: center.y + radius * (0.58 + cheer * 0.12)))
+                layer.stroke(smile, with: .color(EyeStyle.Game.Sprout.arrowDark), style: StrokeStyle(lineWidth: radius * 0.085, lineCap: .round))
+            }
+
+            if holdingDrop {
+                drawWaterDrop(layer, center: CGPoint(x: leftHand.x - radius * 0.12, y: leftHand.y - radius * 0.28), radius: radius * 0.36)
+            }
+        }
+    }
+
+    static func drawWaterDrop(_ ctx: GraphicsContext, center: CGPoint, radius: CGFloat, alpha: Double = 1) {
+        guard alpha > 0.01 && radius > 0.4 else { return }
         var drop = Path()
         drop.move(to: CGPoint(x: center.x, y: center.y - radius * 1.25))
         drop.addCurve(to: CGPoint(x: center.x + radius * 0.90, y: center.y + radius * 0.56),
@@ -1731,12 +2455,67 @@ enum SproutSceneRenderer {
                       control1: CGPoint(x: center.x - radius * 0.96, y: center.y + radius * 0.18),
                       control2: CGPoint(x: center.x - radius * 0.48, y: center.y - radius * 0.42))
         drop.closeSubpath()
-        ctx.fill(drop, with: .linearGradient(Gradient(colors: [EyeStyle.Game.Sprout.dropLight, EyeStyle.Game.Sprout.dropBlue, EyeStyle.Game.Sprout.dropDeep]),
-                                             startPoint: CGPoint(x: center.x, y: center.y - radius * 1.2),
-                                             endPoint: CGPoint(x: center.x, y: center.y + radius)))
+        ctx.fill(drop, with: .linearGradient(Gradient(colors: [
+            EyeStyle.Game.Sprout.dropLight.opacity(alpha),
+            EyeStyle.Game.Sprout.dropBlue.opacity(alpha),
+            EyeStyle.Game.Sprout.dropDeep.opacity(alpha),
+        ]), startPoint: CGPoint(x: center.x, y: center.y - radius * 1.2), endPoint: CGPoint(x: center.x, y: center.y + radius)))
         let hr = radius * 0.19
-        ctx.fill(Path(ellipseIn: CGRect(x: center.x - radius * 0.28 - hr, y: center.y + radius * 0.22 - hr, width: hr * 2, height: hr * 2)),
-                 with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(0.85)))
+        ctx.fill(Path(ellipseIn: CGRect(x: center.x - radius * 0.28 - hr, y: center.y + radius * 0.18 - hr, width: hr * 2, height: hr * 2)),
+                 with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(0.86 * alpha)))
+        ctx.fill(Path(ellipseIn: CGRect(x: center.x - radius * 0.34, y: center.y + radius * 0.62, width: radius * 0.68, height: radius * 0.20)),
+                 with: .color(EyeStyle.Game.Sprout.dropLight.opacity(0.42 * alpha)))
+    }
+
+    static func drawEvaporationVapor(_ ctx: GraphicsContext, origin: CGPoint, phase: CGFloat) {
+        let alpha = Double(max(0, 1 - phase))
+        if phase < 0.45 {
+            let ds = 1 - phase / 0.45
+            let r = 7.5 * ds
+            ctx.fill(Path(ellipseIn: CGRect(x: origin.x - r, y: origin.y - phase * 14 - r, width: r * 2, height: r * 2)),
+                     with: .color(EyeStyle.Game.Sprout.dropLight.opacity(Double(ds) * 0.68)))
+        }
+        let strands: [(CGFloat, CGFloat, CGFloat)] = [(-16, 0.0, 18), (0, 0.14, 24), (16, 0.07, 16)]
+        for (idx, (dx, lag, len)) in strands.enumerated() {
+            let local = min(max((phase - lag) / (1 - lag), 0), 1)
+            if local > 0.02 {
+                let sa = Double(sin(local * .pi)) * alpha * 0.72
+                let sx = origin.x + dx
+                let by = origin.y + 8 - local * 28
+                let sway = sin((local * 3.2 + CGFloat(idx) * 1.1) * .pi) * 7
+                var v = Path()
+                v.move(to: CGPoint(x: sx, y: by))
+                v.addCurve(to: CGPoint(x: sx + sway * 0.4, y: by - len),
+                           control1: CGPoint(x: sx + sway, y: by - len * 0.35),
+                           control2: CGPoint(x: sx - sway, y: by - len * 0.72))
+                ctx.stroke(v, with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(sa)),
+                           style: StrokeStyle(lineWidth: 2.6 * (1 - local * 0.45), lineCap: .round))
+            }
+        }
+        let bubbles: [(CGFloat, CGFloat, CGFloat)] = [(-20, 8, 2.2), (-7, 22, 3.0), (9, 14, 2.4), (21, 26, 2.8), (2, 32, 2.0)]
+        for (i, (dx, dy, r0)) in bubbles.enumerated() {
+            let bx = origin.x + dx + sin(phase * 6 + CGFloat(i) * 1.4) * 5
+            let by = origin.y - (dy + phase * 26)
+            let br = r0 + phase * 1.8
+            ctx.stroke(Path(ellipseIn: CGRect(x: bx - br, y: by - br, width: br * 2, height: br * 2)),
+                       with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(alpha * 0.62)), lineWidth: 1.3)
+        }
+    }
+
+    static func drawMiniButterfly(_ ctx: GraphicsContext, center: CGPoint, radius: CGFloat, flap: CGFloat) {
+        let wingW = radius * (0.65 + 0.35 * abs(flap))
+        ctx.fill(Path(ellipseIn: CGRect(x: center.x - wingW - radius * 0.1, y: center.y - radius * 0.75, width: wingW, height: radius * 0.90)),
+                 with: .color(EyeStyle.Game.Sprout.butterflyWing))
+        ctx.fill(Path(ellipseIn: CGRect(x: center.x + radius * 0.1, y: center.y - radius * 0.75, width: wingW, height: radius * 0.90)),
+                 with: .color(EyeStyle.Game.Sprout.butterflyWing))
+        ctx.fill(Path(ellipseIn: CGRect(x: center.x - wingW * 0.75 - radius * 0.08, y: center.y + radius * 0.05, width: wingW * 0.75, height: radius * 0.62)),
+                 with: .color(EyeStyle.Game.Sprout.butterflyAccent.opacity(0.85)))
+        ctx.fill(Path(ellipseIn: CGRect(x: center.x + radius * 0.08, y: center.y + radius * 0.05, width: wingW * 0.75, height: radius * 0.62)),
+                 with: .color(EyeStyle.Game.Sprout.butterflyAccent.opacity(0.85)))
+        var body = Path()
+        body.move(to: CGPoint(x: center.x, y: center.y - radius * 0.45))
+        body.addLine(to: CGPoint(x: center.x, y: center.y + radius * 0.45))
+        ctx.stroke(body, with: .color(EyeStyle.Game.Sprout.cardSoilBase), style: StrokeStyle(lineWidth: 2, lineCap: .round))
     }
 
     static func drawFourPointStar(_ ctx: GraphicsContext, center: CGPoint, radius: CGFloat, color: Color) {
