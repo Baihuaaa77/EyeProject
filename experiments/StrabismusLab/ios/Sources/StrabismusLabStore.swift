@@ -154,8 +154,8 @@ final class StrabismusLabStore: ObservableObject {
         let ver = UIDevice.current.systemVersion
         self.hardwareModelId = model
         self.platformDescription = "iOS \(ver)"
-        self.config = copyConfig(self.config, lightOffsetXMm: Self.defaultLightOffsetXMm(for: model))
         self.engine = StrabismusLabEngine(platformName: self.platformDescription, deviceModel: model)
+        self.config = copyConfig(self.config, lightOffsetXMm: Self.defaultLightOffsetXMm(for: model))
         let shortVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.5"
         let buildNum = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
         self.engine.configureAuditContext(
