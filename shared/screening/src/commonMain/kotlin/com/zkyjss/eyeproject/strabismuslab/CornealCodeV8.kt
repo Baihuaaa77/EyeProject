@@ -1,5 +1,6 @@
 package com.zkyjss.eyeproject.strabismuslab
 
+import com.zkyjss.eyeproject.core.model.NormalizedEyePatch
 import com.zkyjss.eyeproject.core.model.Point2f
 import com.zkyjss.eyeproject.core.model.ReflexCandidate
 import kotlinx.serialization.Serializable
@@ -254,9 +255,14 @@ data class CornealCodeV8Result(
     val emissionAudit: LabEmissionAudit? = null,
     val opticalBudget: OpticalBudgetEstimate? = null,
     val frames: List<LabGlintFrameEstimate> = emptyList(),
+    /** v1.0 OFF 均值左右水平虹膜缘梯度圆心精修相对偏移（以虹膜半径 R 为单位，默认 null 表示未精修）。 */
+    val irisRefineRelX: Double? = null,
+    val irisRefineRelY: Double? = null,
+    val irisRefineScore: Double? = null,
+    val analysisMethod: String = "v8-candidate",
 )
 
-/** 单帧送入 v0.8 追踪器的候选快照（来自原像素 ScreenGlintDetection）。 */
+/** 单帧送入光码追踪器的观测快照（来自原像素 ScreenGlintDetection 与可选 64×64 归一化眼区）。 */
 data class GlintObservationFrame(
     val frameIndex: Int,
     val hostTimeSec: Double,
@@ -267,6 +273,8 @@ data class GlintObservationFrame(
     val exposureSec: Double,
     val visible: Boolean,
     val candidates: List<ReflexCandidate>,
+    val normalizedPatch: NormalizedEyePatch? = null,
+    val eyeOpen: Boolean = true,
 )
 
 /** 发射时间线：只在整个曝光与延迟容差窗口同状态时判定稳定亮/灭，不把边界帧当作灭灯阴性。 */
@@ -555,8 +563,8 @@ object CornealCodeV8Analyzer {
         anchorPrior: Point2f? = null,
     ): Point2f? {
         val trainEnd = min(8.0, durationSec * 0.5).coerceAtLeast(2.0)
-        // 曼彻斯特/稀疏短脉冲半码元仅 87–125ms，训练期逐帧采样以保留足够亮暗样本；m-序列隔帧采样保持轻量。
-        val stride = if (scheme == LabCodingScheme.MANCHESTER || scheme == LabCodingScheme.SPARSE_PULSE) 1 else 2
+        // 曼彻斯特/稀疏短脉冲或 8s 短时长采集（每码元仅 3–4 帧）均逐帧采样以保留足够亮暗样本；16s 长 m-序列可隔帧采样。
+        val stride = if (scheme == LabCodingScheme.MANCHESTER || scheme == LabCodingScheme.SPARSE_PULSE || durationSec <= 10.5) 1 else 2
         val seedRows = sorted.filterIndexed { idx, row ->
             idx % stride == 0 && row.visible && row.irisRadiusPx >= 6.0 &&
                 (row.hostTimeSec - startSec) in 0.25..trainEnd

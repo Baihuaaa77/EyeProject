@@ -9,19 +9,34 @@ import kotlin.math.roundToInt
 
 @Serializable
 enum class LabStage(val title: String, val subtitle: String) {
-    IDLE("就绪", "调整距离与光照，确认双眼追踪稳定"),
-    NEAR_FIXATION("看近光码映光", "距离 33 cm，注视顶部编码白点"),
-    FAR_FIXATION("看远光码映光", "手机保持 33 cm，越过屏幕注视 6 m 远目标"),
-    COVER_TEST("动态交替遮盖", "白点常亮防盲区，按节拍遮盖并记录显斜/隐斜再注视"),
-    PURSUIT("平滑追踪", "头部不动，双眼平滑跟随目标轨迹"),
-    COMPLETED("采集完成", "已完成 v0.9 3D 球面光学反演与遮盖动力学分析");
+    IDLE("就绪", "调整至 25 cm，确认双眼追踪稳定"),
+    NEAR_FIXATION("看近光码映光", "距离 25 cm，注视顶部编码白点"),
+    FAR_FIXATION("看远光码映光", "手机保持 25 cm，越过屏幕注视 6 m 远目标"),
+    COVER_TEST("动态遮盖", "距离 25 cm，白点常亮，4 步遮盖与放开"),
+    PURSUIT("平滑追踪", "距离 25 cm，头部不动，双眼平滑跟随目标"),
+    COMPLETED("采集完成", "已完成 v1.0 PTMF 光码解调、虹膜缘精修与 3D 球面光学反演");
 
     val usesOpticalStimulus: Boolean
         get() = this == NEAR_FIXATION || this == FAR_FIXATION || this == COVER_TEST
 
-    /** 遮盖阶段强制白点常亮，避免 250ms 暗码元吞掉 150–400ms 的去遮盖再注视扫视。 */
+    /** 遮盖阶段强制白点常亮，避免暗码元吞掉 150–400ms 的去遮盖再注视扫视。 */
     val forcesSteadyStimulus: Boolean
         get() = this == COVER_TEST
+}
+
+/** 预设流程档位：兼顾 18 秒极速筛查与 36 秒完整四阶段科研采集。 */
+@Serializable
+enum class LabProtocolPreset(
+    val label: String,
+    val approxSeconds: Int,
+    val includeNear: Boolean,
+    val includeFar: Boolean,
+    val includeCover: Boolean,
+    val includePursuit: Boolean,
+) {
+    FAST_SCREEN("快速筛查", 18, true, false, true, false),
+    CLINICAL_CORE("远近+遮盖", 26, true, true, true, false),
+    FULL_LAB("完整四阶段", 35, true, true, true, true);
 }
 
 @Serializable
@@ -54,19 +69,26 @@ data class LabProtocolConfig(
     val codingScheme: LabCodingScheme = LabCodingScheme.M_SEQUENCE,
     /** 默认放宽至 0.80f 虹膜半径，覆盖大角度斜视映光。 */
     val searchRadiusFraction: Float = 0.80f,
-    val chipDurationMs: Long = 250L,
+    /** 默认 125ms × 64 码元 = 8s 完整 6 位 m-序列（EXP-003 25cm 实测验证）。 */
+    val chipDurationMs: Long = 125L,
     /** 与双端 140pt/dp 绘制上限严格对齐的真实白点物理直径（mm，约 22.0mm）。 */
     val stimulusDiameterMm: Double = 22.0,
-    val nearDurationSec: Int = 16,
-    val farDurationSec: Int = 12,
-    val pursuitDurationSec: Int = 18,
+    val nearDurationSec: Int = 8,
+    val farDurationSec: Int = 8,
+    val pursuitDurationSec: Int = 9,
     val includeNear: Boolean = true,
-    val includeFar: Boolean = true,
+    val includeFar: Boolean = false,
     val includeCover: Boolean = true,
-    val includePursuit: Boolean = true,
+    val includePursuit: Boolean = false,
     /** 屏幕白点中心相对前摄镜头中心的物理偏移（mm），用于 3D 球面光学离轴补偿。 */
     val lightOffsetXMm: Double = 0.0,
     val lightOffsetYMm: Double = 22.0,
+    /** 全流程统一光学工作距离（cm，EXP-003 消融确定 25 cm 为消费级前摄最优平衡点）。 */
+    val targetDistanceCm: Float = 25f,
+    /** 目标距离绿色容差（±cm）。 */
+    val distanceToleranceCm: Float = 3.0f,
+    /** 距离与头姿到位稳住后自动开始本阶段（看远越屏仍需确认），避免戳屏引起手机抖动。 */
+    val autoStartWhenReady: Boolean = true,
 ) {
     val activeStages: List<LabStage>
         get() = buildList {
@@ -75,6 +97,27 @@ data class LabProtocolConfig(
             if (includeCover) add(LabStage.COVER_TEST)
             if (includePursuit) add(LabStage.PURSUIT)
         }
+
+    val estimatedDurationSec: Int
+        get() = (if (includeNear) nearDurationSec else 0) +
+            (if (includeFar) farDurationSec else 0) +
+            (if (includeCover) 10 else 0) +
+            (if (includePursuit) pursuitDurationSec else 0)
+
+    val matchedPreset: LabProtocolPreset?
+        get() = LabProtocolPreset.entries.firstOrNull {
+            it.includeNear == includeNear &&
+                it.includeFar == includeFar &&
+                it.includeCover == includeCover &&
+                it.includePursuit == includePursuit
+        }
+
+    fun withPreset(preset: LabProtocolPreset): LabProtocolConfig = copy(
+        includeNear = preset.includeNear,
+        includeFar = preset.includeFar,
+        includeCover = preset.includeCover,
+        includePursuit = preset.includePursuit,
+    )
 }
 
 @Serializable
@@ -318,7 +361,7 @@ data class LabSessionReport(
     val sessionId: String,
     val createdAtMs: Long,
     val schemaVersion: Int = 2,
-    val algorithmVersion: String = "strabismus-lab-v0.9.5-reproducible",
+    val algorithmVersion: String = "strabismus-lab-v1.0-ptmf-limb",
     val sessionStatus: LabSessionStatus = LabSessionStatus.COMPLETED,
     val terminationReason: String? = null,
     val platform: String = "Android",

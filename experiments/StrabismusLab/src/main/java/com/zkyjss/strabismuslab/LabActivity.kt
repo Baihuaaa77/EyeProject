@@ -79,6 +79,7 @@ import com.zkyjss.eyeproject.core.camera.CameraController
 import com.zkyjss.eyeproject.strabismuslab.LabCodingScheme
 import com.zkyjss.eyeproject.strabismuslab.LabLiveState
 import com.zkyjss.eyeproject.strabismuslab.LabProtocolConfig
+import com.zkyjss.eyeproject.strabismuslab.LabProtocolPreset
 import com.zkyjss.eyeproject.strabismuslab.LabRiskGrade
 import com.zkyjss.eyeproject.strabismuslab.LabSessionReport
 import com.zkyjss.eyeproject.strabismuslab.LabStage
@@ -322,7 +323,7 @@ private fun ConsoleScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("StrabismusLab", style = LabType.title)
-                    Text("3D CODED CORNEAL LAB · v0.9.5", style = LabType.microMono, color = LabColors.accent)
+                    Text("PTMF 3D CORNEAL LAB · v1.0", style = LabType.microMono, color = LabColors.accent)
                 }
                 OutlinedButton(
                     onClick = onOpenHistory,
@@ -408,7 +409,9 @@ private fun ConsoleScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             HudBadge(
-                                text = if (live.distanceCm > 0f) String.format("%.1f cm", live.distanceCm) else "-- cm",
+                                text = if (live.distanceCm > 0f) {
+                                    String.format("%.1f / %d cm", live.distanceCm, cfg.targetDistanceCm.toInt())
+                                } else "-- / ${cfg.targetDistanceCm.toInt()} cm",
                                 color = if (live.distanceOk) LabColors.verified else LabColors.caution,
                             )
                             HudBadge(
@@ -518,12 +521,33 @@ private fun ConsoleScreen(
                 }
 
                 HorizontalDivider(color = LabColors.hairline)
-                Text("采集阶段开关", style = LabType.caption)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("测试流程", style = LabType.caption)
+                    Text("目标 ${cfg.targetDistanceCm.toInt()} cm · 约 ${cfg.estimatedDurationSec}s", style = LabType.microMono, color = LabColors.accent)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LabProtocolPreset.entries.forEach { preset ->
+                        SelectPill("${preset.label} ~${preset.approxSeconds}s", cfg.matchedPreset == preset) {
+                            onUpdateConfig { it.withPreset(preset) }
+                        }
+                    }
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SelectPill("看近 ${cfg.nearDurationSec}s", cfg.includeNear) { onUpdateConfig { it.copy(includeNear = !it.includeNear) } }
                     SelectPill("看远 ${cfg.farDurationSec}s", cfg.includeFar) { onUpdateConfig { it.copy(includeFar = !it.includeFar) } }
-                    SelectPill("交替遮盖", cfg.includeCover) { onUpdateConfig { it.copy(includeCover = !it.includeCover) } }
-                    SelectPill("平滑追踪 ${cfg.pursuitDurationSec}s", cfg.includePursuit) { onUpdateConfig { it.copy(includePursuit = !it.includePursuit) } }
+                    SelectPill("遮盖 4步", cfg.includeCover) { onUpdateConfig { it.copy(includeCover = !it.includeCover) } }
+                    SelectPill("追踪 ${cfg.pursuitDurationSec}s", cfg.includePursuit) { onUpdateConfig { it.copy(includePursuit = !it.includePursuit) } }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("工作距离", style = LabType.caption)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(25f, 33f).forEach { dist ->
+                            SelectPill("${dist.toInt()} cm", kotlin.math.abs(cfg.targetDistanceCm - dist) < 0.5f) {
+                                onUpdateConfig { it.copy(targetDistanceCm = dist) }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -560,7 +584,7 @@ private fun ConsoleScreen(
             ) {
                 LabVectorIcon(LabGlyph.PLAY, tint = LabColors.onAccent, size = 18.dp)
                 Spacer(Modifier.width(8.dp))
-                Text("开始斜视光码采集（${cfg.activeStages.size} 阶段）", style = LabType.section, color = LabColors.onAccent)
+                Text("开始采集（${cfg.activeStages.size} 阶段 · 约 ${cfg.estimatedDurationSec}s）", style = LabType.section, color = LabColors.onAccent)
             }
         }
     }
@@ -584,13 +608,20 @@ private fun CaptureStageScreen(
     var renderedIntensity by remember { mutableFloatStateOf(1f) }
     val density = LocalDensity.current
 
-    // 阶段准备页语音播报
+    // 阶段准备页与稳态自动开测语音播报
     LaunchedEffect(live.stage, live.stageWaitingConfirm) {
         if (live.stageWaitingConfirm && live.stageBriefingBody.isNotBlank()) {
             feedback.play(LabAndroidFeedback.Cue.PHASE)
-            feedback.speak("第 ${live.stageIndex} 阶段，${live.stage.title}。${live.stageBriefingBody}")
-        } else if (!live.stageWaitingConfirm && live.stage == LabStage.COVER_TEST && live.coverInstruction.isNotBlank()) {
-            feedback.speak("开始动态遮盖。${live.coverInstruction}")
+            feedback.speak(live.stageBriefingBody)
+        } else if (!live.stageWaitingConfirm && live.stage != LabStage.IDLE && live.stage != LabStage.COMPLETED) {
+            feedback.play(LabAndroidFeedback.Cue.START)
+            when (live.stage) {
+                LabStage.NEAR_FIXATION -> feedback.speak("开始看近，盯住白点")
+                LabStage.FAR_FIXATION -> feedback.speak("开始看远，盯住远处目标")
+                LabStage.COVER_TEST -> feedback.speak(live.coverInstruction.ifBlank { "开始动态遮盖" })
+                LabStage.PURSUIT -> feedback.speak("跟随橙点，头别动")
+                else -> Unit
+            }
         }
     }
     // 倒计时 3-2-1 节拍音
@@ -679,14 +710,20 @@ private fun CaptureStageScreen(
         ) {
             if (analyzing) {
                 CircularProgressIndicator(color = LabColors.accent)
-                Text("正在执行 v0.9.5 3D 光学反演与遮盖拐点回溯…", style = LabType.body, color = LabColors.inkSecondary)
+                Text("正在执行 v1.0 PTMF 光码解调、虹膜缘精修与 3D 光学反演…", style = LabType.body, color = LabColors.inkSecondary)
             } else if (live.stageWaitingConfirm) {
+                val targetDistInt = live.targetDistanceCm.toInt()
+                val holdProg = live.readyHoldProgress.coerceIn(0f, 1f)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(LabShapes.card)
                         .background(LabColors.surface)
-                        .border(1.dp, LabColors.hairlineStrong, LabShapes.card)
+                        .border(
+                            width = if (holdProg > 0.01f) 1.5.dp else 1.dp,
+                            color = if (holdProg > 0.01f) LabColors.verified else LabColors.hairlineStrong,
+                            shape = LabShapes.card,
+                        )
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -707,30 +744,73 @@ private fun CaptureStageScreen(
                             onClick = { feedback.speak(live.stageBriefingBody) },
                             shape = LabShapes.pill,
                             border = androidx.compose.foundation.BorderStroke(1.dp, LabColors.hairlineStrong),
-                        ) { Text("重播语音", style = LabType.caption, color = LabColors.inkSecondary) }
+                        ) { Text("重播", style = LabType.caption, color = LabColors.inkSecondary) }
                     }
                     Text(live.stageBriefingTitle.ifBlank { live.stage.title }, style = LabType.title)
                     Text(live.stageBriefingBody.ifBlank { live.prompt }, style = LabType.body, color = LabColors.inkSecondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = if (live.faceDetected) "双眼已就绪" else "未检测到双眼",
+                            text = if (live.faceDetected) "双眼就绪" else "未检测到双眼",
                             style = LabType.microMono,
                             color = if (live.faceDetected) LabColors.verified else LabColors.caution,
                         )
                         Text(
-                            text = if (live.distanceCm > 0f) String.format("%.1f cm", live.distanceCm) else "测距中…",
+                            text = if (live.distanceCm > 0f) {
+                                String.format("%.1f / %d cm", live.distanceCm, targetDistInt)
+                            } else "目标 $targetDistInt cm",
                             style = LabType.microMono,
                             color = if (live.distanceOk) LabColors.verified else LabColors.caution,
                         )
                     }
+                    if (live.autoStartArmed) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = if (holdProg > 0.01f) "距离到位，保持稳定即将自动开始…" else "稳住 $targetDistInt cm 自动开始（无需触屏）",
+                                    style = LabType.caption,
+                                    color = if (holdProg > 0.01f) LabColors.verified else LabColors.inkSecondary,
+                                )
+                                Text(
+                                    text = "${(holdProg * 100).toInt()}%",
+                                    style = LabType.microMono,
+                                    color = if (holdProg > 0.01f) LabColors.verified else LabColors.inkTertiary,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .background(LabColors.surfaceElevated, LabShapes.pill),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(holdProg)
+                                        .height(6.dp)
+                                        .background(LabColors.verified, LabShapes.pill),
+                                )
+                            }
+                        }
+                    }
                     Button(
                         onClick = onConfirmStage,
                         shape = LabShapes.control,
-                        colors = ButtonDefaults.buttonColors(containerColor = LabColors.accent, contentColor = LabColors.onAccent),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (live.autoStartArmed) LabColors.surfaceElevated else LabColors.accent,
+                            contentColor = if (live.autoStartArmed) LabColors.inkPrimary else LabColors.onAccent,
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp),
-                    ) { Text("我已准备好，开始本阶段", style = LabType.section, color = LabColors.onAccent) }
+                            .height(48.dp),
+                    ) {
+                        Text(
+                            text = if (live.autoStartArmed) "立即开始（手动跳过等待）" else "已找到远目标，开始采集",
+                            style = LabType.section,
+                            color = if (live.autoStartArmed) LabColors.inkPrimary else LabColors.onAccent,
+                        )
+                    }
                 }
             } else if (live.stage == LabStage.COVER_TEST) {
                 Text(live.coverInstruction, style = LabType.title, color = if (live.coverHolding) LabColors.verified else LabColors.inkPrimary)

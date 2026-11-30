@@ -56,31 +56,35 @@ final class StrabismusLabStore: ObservableObject {
         clinicalNote: "",
         codingScheme: .mSequence,
         searchRadiusFraction: 0.80,
-        chipDurationMs: 250,
+        chipDurationMs: 125,
         stimulusDiameterMm: 22.0,
-        nearDurationSec: 16,
-        farDurationSec: 12,
-        pursuitDurationSec: 18,
+        nearDurationSec: 8,
+        farDurationSec: 8,
+        pursuitDurationSec: 9,
         includeNear: true,
-        includeFar: true,
+        includeFar: false,
         includeCover: true,
-        includePursuit: true,
+        includePursuit: false,
         lightOffsetXMm: 0.0,
-        lightOffsetYMm: 22.0
+        lightOffsetYMm: 22.0,
+        targetDistanceCm: 25.0,
+        distanceToleranceCm: 3.0,
+        autoStartWhenReady: true
     )
     @Published var live: LabLiveState = LabLiveState(
-        stage: .idle, stageIndex: 0, totalStages: 4, remainingSec: 0, stageProgress: 0,
+        stage: .idle, stageIndex: 0, totalStages: 2, remainingSec: 0, stageProgress: 0,
         stageWaitingConfirm: false, farWaitingConfirm: false,
         stageBriefingTitle: "", stageBriefingBody: "",
-        prompt: "保持正面平视，距离约 33 cm", warning: nil,
+        prompt: "保持正面平视，距离约 25 cm", warning: nil,
         faceDetected: false, distanceCm: 0, distanceOk: false, fps: 0,
         yawDeg: nil, pitchDeg: nil, rollDeg: nil, sourceWidth: 0, sourceHeight: 0,
         leftIrisCenter: nil, rightIrisCenter: nil, leftIrisDiameterPx: 0, rightIrisDiameterPx: 0,
         leftVisibilityContrast: nil, rightVisibilityContrast: nil,
         leftCandidates: [], rightCandidates: [],
         stimulusIntensity: 1, stimulusCode: 1, pursuitTargetX: 0.5, pursuitTargetY: 0.5,
-        coverStepIndex: 0, coverStepTotal: 7, coverInstruction: "", coverHolding: false,
-        capturedFrames: 0, validFrames: 0, searchRadiusFraction: 0.80
+        coverStepIndex: 0, coverStepTotal: 4, coverInstruction: "", coverHolding: false,
+        capturedFrames: 0, validFrames: 0, searchRadiusFraction: 0.80,
+        targetDistanceCm: 25.0, readyHoldProgress: 0, autoStartArmed: false
     )
     @Published var showPreviewOverlay = true
     @Published var recordVideo = true
@@ -98,7 +102,7 @@ final class StrabismusLabStore: ObservableObject {
 
     // MARK: - 快捷数据集采集状态（仅受试者 ID / 25cm·33cm / 裸眼·戴镜）
     @Published var datasetSubjectId: String = "SUBJ-001"
-    @Published var datasetTargetDistance: DatasetTargetDistance = .cm33
+    @Published var datasetTargetDistance: DatasetTargetDistance = .cm25
     @Published var datasetGlasses: DatasetGlassesOption = .bare
     @Published var datasetPhase: DatasetCapturePhase = .arming
     @Published var datasetLiveDistanceCm: Float? = nil
@@ -124,7 +128,7 @@ final class StrabismusLabStore: ObservableObject {
     private var activeSessionDir: URL?
 
     // 快捷数据集内部运行时上下文
-    private var datasetSupervisor = DatasetDistanceSupervisor(targetCm: 33.0, toleranceCm: 2.0)
+    private var datasetSupervisor = DatasetDistanceSupervisor(targetCm: 25.0, toleranceCm: 2.0)
     private var datasetActiveSampleId: String = ""
     private var datasetActiveSampleDir: URL?
     private var datasetDistanceSamples: [Double] = []
@@ -227,25 +231,30 @@ final class StrabismusLabStore: ObservableObject {
         engine.confirmStageReady(nowMs: now)
         let nextLive = engine.live.value as! LabLiveState
         live = nextLive
+        handleStageStarted(nextLive)
+    }
+
+    /// 统一处理阶段真正开跑（手动确认或 25cm 稳态自动触发）时的锁曝光与精简语音播报。
+    private func handleStageStarted(_ state: LabLiveState) {
         feedback.play(.start)
         lastWaitingConfirm = false
         lastRemainingSec = -1
         lastCoverHolding = false
         lastCoverStepIndex = -1
-        switch nextLive.stage {
+        switch state.stage {
         case .nearFixation:
             camera.setExposureLocked(true)
-            feedback.speak("开始看近采集，请注视顶部白点中央，保持不动。")
+            feedback.speak("开始看近，盯住白点", interrupt: true)
         case .farFixation:
             camera.setExposureLocked(true)
-            feedback.speak("开始看远采集，请持续注视六米外远处目标。")
+            feedback.speak("开始看远，盯住远处目标", interrupt: true)
         case .coverTest:
             camera.setExposureLocked(true)
-            feedback.speak("开始动态遮盖。\(nextLive.coverInstruction)")
-            lastCoverStepIndex = nextLive.coverStepIndex
+            feedback.speak(state.coverInstruction.isEmpty ? "开始动态遮盖" : state.coverInstruction, interrupt: true)
+            lastCoverStepIndex = state.coverStepIndex
         case .pursuit:
             camera.setExposureLocked(false)
-            feedback.speak("开始平滑追踪，头部不动，双眼跟随橙色圆点。")
+            feedback.speak("跟随橙点，头别动", interrupt: true)
         default:
             camera.setExposureLocked(false)
         }
@@ -523,7 +532,10 @@ final class StrabismusLabStore: ObservableObject {
             includeCover: false,
             includePursuit: false,
             lightOffsetXMm: config.lightOffsetXMm,
-            lightOffsetYMm: config.lightOffsetYMm
+            lightOffsetYMm: config.lightOffsetYMm,
+            targetDistanceCm: datasetTargetDistance.cm,
+            distanceToleranceCm: Self.datasetDistanceToleranceCm,
+            autoStartWhenReady: false
         )
 
         datasetActiveSampleId = sampleId
@@ -933,11 +945,16 @@ final class StrabismusLabStore: ObservableObject {
             lastCoverHolding = false
             lastCoverStepIndex = -1
             if state.stageWaitingConfirm {
-                // 切入新阶段准备页时先解锁 AE/AWB，让测光适应新姿态，点击开始后再锁定
+                // 切入新阶段准备页时先解锁 AE/AWB，让测光适应新姿态，稳态自动开始或点击开始后再锁定
                 camera.setExposureLocked(false)
                 feedback.play(.phase)
-                feedback.speak("第 \(state.stageIndex) 阶段，\(state.stage.title)。\(state.stageBriefingBody)")
+                feedback.speak(state.stageBriefingBody.isEmpty ? state.stage.title : state.stageBriefingBody, interrupt: true)
             }
+            return
+        }
+        // 1b) 25cm 稳态自动从准备态进入采集态：同步锁曝光与播报开跑提示
+        if lastWaitingConfirm && !state.stageWaitingConfirm {
+            handleStageStarted(state)
             return
         }
         guard !state.stageWaitingConfirm else { return }
@@ -948,7 +965,7 @@ final class StrabismusLabStore: ObservableObject {
             feedback.play(.count)
         }
 
-        // 3) 动态交替遮盖动作识别确认与下一步指令播报
+        // 3) 动态遮盖动作识别确认与下一步指令播报
         if state.stage == .coverTest {
             if state.coverStepIndex != lastCoverStepIndex && !state.coverInstruction.isEmpty {
                 lastCoverStepIndex = state.coverStepIndex
@@ -958,7 +975,7 @@ final class StrabismusLabStore: ObservableObject {
             } else if state.coverHolding && !lastCoverHolding {
                 lastCoverHolding = true
                 feedback.play(.confirm)
-                feedback.speak("已识别，请保持", interrupt: true)
+                feedback.speak("保持", interrupt: true)
             } else if !state.coverHolding && lastCoverHolding {
                 lastCoverHolding = false
             }
@@ -969,7 +986,7 @@ final class StrabismusLabStore: ObservableObject {
             lastWarningSpokenMs = nowMs
             feedback.play(.warning)
             if warn.contains("距离") {
-                let target: Float = state.stage == .pursuit ? 25 : 33
+                let target: Float = state.targetDistanceCm
                 let cue = state.distanceCm < target ? "距离偏近，请稍拿远一点" : "距离偏远，请稍拿近一点"
                 feedback.speak(cue, interrupt: false)
             } else if warn.contains("头姿") {

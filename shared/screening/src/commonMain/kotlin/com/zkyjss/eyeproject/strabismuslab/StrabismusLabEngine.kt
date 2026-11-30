@@ -24,15 +24,15 @@ import kotlin.math.sqrt
 data class LabLiveState(
     val stage: LabStage = LabStage.IDLE,
     val stageIndex: Int = 0,
-    val totalStages: Int = 4,
+    val totalStages: Int = 2,
     val remainingSec: Int = 0,
     val stageProgress: Float = 0f,
-    /** 进入任意测试阶段前先展示准备引导页，点击确认后再开始采集（避免还没准备好就开跑）。 */
+    /** 进入阶段前的极简就绪态：25cm 到位稳住即自动启动（看远阶段需确认找好远目标）。 */
     val stageWaitingConfirm: Boolean = false,
     val farWaitingConfirm: Boolean = false,
     val stageBriefingTitle: String = "",
     val stageBriefingBody: String = "",
-    val prompt: String = "保持正面平视，距离约 33 cm",
+    val prompt: String = "保持正面平视，距离约 25 cm",
     val warning: String? = null,
     val faceDetected: Boolean = false,
     val distanceCm: Float = 0f,
@@ -56,12 +56,15 @@ data class LabLiveState(
     val pursuitTargetX: Float = 0.5f,
     val pursuitTargetY: Float = 0.5f,
     val coverStepIndex: Int = 0,
-    val coverStepTotal: Int = 7,
+    val coverStepTotal: Int = 4,
     val coverInstruction: String = "",
     val coverHolding: Boolean = false,
     val capturedFrames: Int = 0,
     val validFrames: Int = 0,
     val searchRadiusFraction: Float = 0.80f,
+    val targetDistanceCm: Float = 25f,
+    val readyHoldProgress: Float = 0f,
+    val autoStartArmed: Boolean = false,
 )
 
 /**
@@ -89,6 +92,7 @@ class StrabismusLabEngine(
     private var sessionStartMs = 0L
     private var stageStartMs = 0L
     private var stageWaiting = false
+    private var readyHoldStartMs: Long? = null
     private var frameCounter = 0
     private var validFrameCounter = 0
     private var nasalSign = 1f
@@ -130,15 +134,12 @@ class StrabismusLabEngine(
         val holdMs: Long,
     )
 
-    /** 完整临床遮盖序列：单眼 Cover-Uncover（区分显斜/隐斜）+ 快速交替遮盖（打破融合测总偏斜与 IXT 恢复）。 */
+    /** 紧凑双侧遮盖-去遮盖序列（4 步，总保持 5.8s ≈ 实操 9–10s）：完整覆盖左右眼显斜（对侧眼）+ 隐斜/IXT（同侧眼）。 */
     private val coverSteps = listOf(
-        CoverActionSpec("请遮住右眼", VisionEye.RIGHT, null, 2_000L),
-        CoverActionSpec("请移开遮盖（双眼注视）", null, VisionEye.RIGHT, 1_800L),
-        CoverActionSpec("请遮住左眼", VisionEye.LEFT, null, 2_000L),
-        CoverActionSpec("请移开遮盖（双眼注视）", null, VisionEye.LEFT, 1_800L),
-        CoverActionSpec("交替遮盖：请遮住右眼", VisionEye.RIGHT, null, 1_500L),
-        CoverActionSpec("立即换遮左眼", VisionEye.LEFT, VisionEye.RIGHT, 1_500L),
-        CoverActionSpec("完全移开遮盖（完成）", null, VisionEye.LEFT, 1_500L),
+        CoverActionSpec("请遮住右眼", VisionEye.RIGHT, null, 1_500L),
+        CoverActionSpec("移开遮盖，双眼注视", null, VisionEye.RIGHT, 1_400L),
+        CoverActionSpec("请遮住左眼", VisionEye.LEFT, null, 1_500L),
+        CoverActionSpec("移开遮盖，完成", null, VisionEye.LEFT, 1_400L),
     )
 
     private data class RecordedCoverMark(
@@ -183,9 +184,12 @@ class StrabismusLabEngine(
     fun updatePreviewConfig(newConfig: LabProtocolConfig) {
         if (_live.value.stage != LabStage.IDLE) return
         config = newConfig
+        val targetDist = newConfig.targetDistanceCm.coerceIn(18f, 45f)
         _live.value = _live.value.copy(
             searchRadiusFraction = newConfig.searchRadiusFraction,
             totalStages = max(1, newConfig.activeStages.size),
+            targetDistanceCm = targetDist,
+            prompt = "保持正面平视，距离约 ${targetDist.toInt()} cm",
         )
     }
 
@@ -222,25 +226,29 @@ class StrabismusLabEngine(
         return sessionId
     }
 
-    /** 通用阶段确认入口：受试者阅读完当前环节说明并摆好距离后点击确认，正式开始本阶段采集。 */
+    /** 通用阶段确认入口：受试者阅读完当前环节说明并摆好距离后点击确认，或 25cm 稳态达标自动触发。 */
     fun confirmStageReady(nowMs: Long) {
         val stage = _live.value.stage
         if (!stageWaiting || stage == LabStage.IDLE || stage == LabStage.COMPLETED) return
         stageWaiting = false
+        readyHoldStartMs = null
         stageStartMs = nowMs
         stageStartTimesSec[stage] = nowMs / 1000.0
         coverActionWaitStartMs = nowMs
         if (stage == LabStage.COVER_TEST) coverDetector.clear()
+        val distInt = config.targetDistanceCm.coerceIn(18f, 45f).toInt()
         val runningPrompt = when (stage) {
-            LabStage.NEAR_FIXATION -> "注视顶部编码白点中心，保持头与手机约 33 cm"
-            LabStage.FAR_FIXATION -> "越过手机注视 6 m 远目标，保持稳定"
+            LabStage.NEAR_FIXATION -> "注视顶部白点中央 · 保持 $distInt cm"
+            LabStage.FAR_FIXATION -> "越屏注视 6 m 远目标 · 手机稳在 $distInt cm"
             LabStage.COVER_TEST -> coverSteps.first().label
-            LabStage.PURSUIT -> "头部不动，双眼平滑跟随移动圆点"
+            LabStage.PURSUIT -> "头部不动，双眼平滑跟随橙点"
             else -> ""
         }
         _live.value = _live.value.copy(
             stageWaitingConfirm = false,
             farWaitingConfirm = false,
+            readyHoldProgress = 0f,
+            autoStartArmed = false,
             prompt = runningPrompt,
         )
     }
@@ -319,8 +327,17 @@ class StrabismusLabEngine(
     fun resetToIdle() {
         currentStageIdx = -1
         stageWaiting = false
+        readyHoldStartMs = null
         coverHolding = false
-        _live.value = LabLiveState(searchRadiusFraction = config.searchRadiusFraction)
+        stageLeftObs.clear()
+        stageRightObs.clear()
+        val targetDist = config.targetDistanceCm.coerceIn(18f, 45f)
+        _live.value = LabLiveState(
+            totalStages = max(1, config.activeStages.size),
+            prompt = "保持正面平视，距离约 ${targetDist.toInt()} cm",
+            searchRadiusFraction = config.searchRadiusFraction,
+            targetDistanceCm = targetDist,
+        )
     }
 
     private fun activeCodingScheme(stage: LabStage): LabCodingScheme =
@@ -422,8 +439,9 @@ class StrabismusLabEngine(
         } else 0f
         if (face != null && rawDist > 0f) distanceTracker.add(nowMs, rawDist)
         val distCm = if (face != null) distanceTracker.estimate(nowMs)?.distanceCm ?: rawDist else 0f
-        val targetDist = if (stage == LabStage.PURSUIT) 25f else 33f
-        val distOk = distCm in (targetDist - 6f)..(targetDist + 6f)
+        val targetDist = config.targetDistanceCm.coerceIn(18f, 45f)
+        val distTol = config.distanceToleranceCm.coerceIn(1.5f, 8f)
+        val distOk = distCm in (targetDist - distTol)..(targetDist + distTol)
 
         val leftCands = leftOpt?.reflexCandidates.orEmpty().map {
             LabCandidateSummary(it.point.x, it.point.y, it.contrast, it.snr, it.diameterPx, it.quality, it.brightness, it.shapeScore)
@@ -437,6 +455,7 @@ class StrabismusLabEngine(
                 faceDetected = leftEye != null && rightEye != null,
                 distanceCm = distCm,
                 distanceOk = distOk,
+                targetDistanceCm = targetDist,
                 fps = frame.fps,
                 yawDeg = pose?.yawDeg,
                 pitchDeg = pose?.pitchDeg,
@@ -457,10 +476,30 @@ class StrabismusLabEngine(
         }
 
         if (stageWaiting) {
+            val pitchLimitWait = if (stage == LabStage.FAR_FIXATION) 30f else 22f
+            val waitPoseOk = pose == null || (abs(pose.yawDeg) <= 20f && abs(pose.pitchDeg) <= pitchLimitWait && abs(pose.rollDeg) <= 18f)
+            val canAutoStart = config.autoStartWhenReady && stage != LabStage.FAR_FIXATION
+            val readyNow = leftEye != null && rightEye != null && distOk && waitPoseOk
+            val holdTargetMs = if (currentStageIdx <= 0) 800L else 1_200L
+            var holdProgress = 0f
+            if (canAutoStart && readyNow) {
+                val startHold = readyHoldStartMs ?: nowMs.also { readyHoldStartMs = it }
+                val heldMs = max(0L, nowMs - startHold)
+                holdProgress = (heldMs.toFloat() / holdTargetMs).coerceIn(0f, 1f)
+                if (heldMs >= holdTargetMs) {
+                    confirmStageReady(nowMs)
+                    return null
+                }
+            } else {
+                readyHoldStartMs = null
+            }
             _live.value = _live.value.copy(
                 faceDetected = leftEye != null && rightEye != null,
                 distanceCm = distCm,
                 distanceOk = distOk,
+                targetDistanceCm = targetDist,
+                readyHoldProgress = holdProgress,
+                autoStartArmed = canAutoStart,
                 fps = frame.fps,
                 yawDeg = pose?.yawDeg,
                 pitchDeg = pose?.pitchDeg,
@@ -500,10 +539,12 @@ class StrabismusLabEngine(
 
         val pitchLimit = if (stage == LabStage.FAR_FIXATION) 30f else 25f
         val poseOk = pose == null || (abs(pose.yawDeg) <= 25f && abs(pose.pitchDeg) <= pitchLimit && abs(pose.rollDeg) <= 20f)
+        val hardMinDist = (targetDist - 8f).coerceAtLeast(15f)
+        val hardMaxDist = (targetDist + 15f).coerceAtMost(55f)
         val rejection = when {
             face == null -> "未检测到人脸"
             stage != LabStage.COVER_TEST && (leftEye == null || rightEye == null) -> "双眼关键点不完整"
-            distCm !in 18f..60f -> "距离越界（${fmt1(distCm.toDouble())} cm）"
+            distCm !in hardMinDist..hardMaxDist -> "距离越界（${fmt1(distCm.toDouble())} cm，目标 ${targetDist.toInt()} cm）"
             !poseOk -> "头姿偏转过大"
             else -> null
         }
@@ -517,35 +558,42 @@ class StrabismusLabEngine(
             nasalSign = if (rightCenter.x > leftCenter.x) 1f else -1f
         }
 
-        // 记录光学观测帧供结束时跑 CornealCodeV8 双向解调
+        // 记录光学观测帧供结束时跑光码解调（编码阶段同步保留 64×64 归一化眼区小块供 PTMF 与 OFF 虹膜缘精修）
         if (stage.usesOpticalStimulus) {
             val hostSec = nowMs / 1000.0
+            val keepPatch = activeCodingScheme(stage).usesTemporalCode
             if (leftEye != null && leftCenter != null && leftOpt != null) {
-                val visible = leftOpt.irisDiameterPx >= 12f && (leftOpt.irisVisibilityContrast ?: 0f) >= 8f && (leftEar ?: 1f) >= 0.14f
+                val eyeOpen = leftEar == null || leftEar >= 0.14f
+                val visible = leftOpt.irisDiameterPx >= 12f && (leftOpt.irisVisibilityContrast ?: 0f) >= 8f && eyeOpen
                 stageLeftObs.getOrPut(stage) { mutableListOf() } += GlintObservationFrame(
                     frameIndex = frameCounter,
                     hostTimeSec = hostSec,
                     irisCenterX = leftCenter.x.toDouble(),
                     irisCenterY = leftCenter.y.toDouble(),
                     irisRadiusPx = leftOpt.irisDiameterPx * 0.5,
-                    distanceCm = distCm.toDouble().takeIf { it > 10.0 } ?: 33.0,
+                    distanceCm = distCm.toDouble().takeIf { it > 10.0 } ?: targetDist.toDouble(),
                     exposureSec = effectiveExposureSec,
                     visible = visible,
                     candidates = leftOpt.reflexCandidates,
+                    normalizedPatch = if (keepPatch) leftOpt.normalizedPatch else null,
+                    eyeOpen = eyeOpen,
                 )
             }
             if (rightEye != null && rightCenter != null && rightOpt != null) {
-                val visible = rightOpt.irisDiameterPx >= 12f && (rightOpt.irisVisibilityContrast ?: 0f) >= 8f && (rightEar ?: 1f) >= 0.14f
+                val eyeOpen = rightEar == null || rightEar >= 0.14f
+                val visible = rightOpt.irisDiameterPx >= 12f && (rightOpt.irisVisibilityContrast ?: 0f) >= 8f && eyeOpen
                 stageRightObs.getOrPut(stage) { mutableListOf() } += GlintObservationFrame(
                     frameIndex = frameCounter,
                     hostTimeSec = hostSec,
                     irisCenterX = rightCenter.x.toDouble(),
                     irisCenterY = rightCenter.y.toDouble(),
                     irisRadiusPx = rightOpt.irisDiameterPx * 0.5,
-                    distanceCm = distCm.toDouble().takeIf { it > 10.0 } ?: 33.0,
+                    distanceCm = distCm.toDouble().takeIf { it > 10.0 } ?: targetDist.toDouble(),
                     exposureSec = effectiveExposureSec,
                     visible = visible,
                     candidates = rightOpt.reflexCandidates,
+                    normalizedPatch = if (keepPatch) rightOpt.normalizedPatch else null,
+                    eyeOpen = eyeOpen,
                 )
             }
         }
@@ -740,31 +788,36 @@ class StrabismusLabEngine(
         stageStartMs = nowMs
         stageStartTimesSec[stage] = nowMs / 1000.0
         stageWaiting = stage != LabStage.IDLE && stage != LabStage.COMPLETED
+        readyHoldStartMs = null
         coverIndex = 0
         coverHolding = false
         coverActionWaitStartMs = nowMs
         if (stage == LabStage.COVER_TEST) coverDetector.clear()
 
+        val targetDist = config.targetDistanceCm.coerceIn(18f, 45f)
+        val distInt = targetDist.toInt()
+        val canAuto = config.autoStartWhenReady && stage != LabStage.FAR_FIXATION
+
         val (briefTitle, briefBody, prompt) = when (stage) {
             LabStage.NEAR_FIXATION -> Triple(
-                "准备：看近光码映光（${config.nearDurationSec} 秒）",
-                "将手机举在眼前约 33 厘米处，头部摆正。点击开始后，双眼自然注视屏幕顶部闪烁的白点中央，尽量保持头部和手机稳定。",
-                "调整至约 33 cm，准备好后点击开始看近",
+                "看近光码 · ${config.nearDurationSec} 秒",
+                "保持约 $distInt 厘米，盯住顶部闪烁白点，稳住即自动开始。",
+                "调整至 $distInt cm，稳住即自动开始",
             )
             LabStage.FAR_FIXATION -> Triple(
-                "准备：看远越屏光码（${config.farDurationSec} 秒）",
-                "手机保持在眼前约 33 厘米、略低于视线。点击开始后，越过手机顶部注视 6 米外远处固定目标，不要看屏幕上的白点。",
-                "越过手机找好 6 m 远目标，准备好后点击开始",
+                "看远越屏 · ${config.farDurationSec} 秒",
+                "手机保持 $distInt 厘米略低于视线，越过屏幕盯住 6 米外固定目标后点击开始。",
+                "手机稳在 $distInt cm，找好 6 m 目标后点击开始",
             )
             LabStage.COVER_TEST -> Triple(
-                "准备：动态交替遮盖（共 ${coverSteps.size} 步）",
-                "保持约 33 厘米注视顶部常亮白点，按语音提示用手掌完全遮住指定眼睛并保持，听到提示音后再快速移开或换遮另一眼。",
-                "准备好单手遮眼，点击开始动态遮盖",
+                "动态遮盖 · ${coverSteps.size} 步",
+                "保持 $distInt 厘米看顶部常亮白点，按提示遮右眼、放开、遮左眼、放开。",
+                "保持 $distInt cm，稳住即自动进入遮盖",
             )
             LabStage.PURSUIT -> Triple(
-                "准备：双眼平滑追踪（${config.pursuitDurationSec} 秒）",
-                "手机距离约 25 厘米，头部保持完全不动，仅用双眼平滑跟随屏幕上移动的橙色圆点（依次水平、垂直与斜向运动）。",
-                "调整至约 25 cm，头部固定，准备好后点击开始",
+                "平滑追踪 · ${config.pursuitDurationSec} 秒",
+                "保持 $distInt 厘米且头部不动，双眼平滑跟随橙色圆点。",
+                "保持 $distInt cm 且头部不动，稳住即开始",
             )
             else -> Triple("", "", "")
         }
@@ -785,6 +838,9 @@ class StrabismusLabEngine(
             coverInstruction = if (stage == LabStage.COVER_TEST) coverSteps.first().label else "",
             coverHolding = false,
             searchRadiusFraction = config.searchRadiusFraction,
+            targetDistanceCm = targetDist,
+            readyHoldProgress = 0f,
+            autoStartArmed = canAuto && stageWaiting,
         )
     }
 
@@ -861,7 +917,11 @@ class StrabismusLabEngine(
             return Point2f(rx.toFloat(), ry.toFloat())
         }
 
-        /** 同阶段双眼共享硬件延迟先验：单眼被强环境反光拉偏延迟时，以高置信眼（或前阶段）硬件延迟重跑校正。 */
+        /**
+         * 同阶段双眼光码解调：
+         * - 编码阶段且具备 64×64 归一化眼区小块时，优先运行 v1.0 像素级 PTMF + 双目共享延迟 + OFF 水平虹膜缘精修；
+         * - 常亮/全黑对照或无眼区小块的历史回放则无缝走原 v0.8 候选追踪链路，保持完全向后兼容。
+         */
         fun analyzeStagePair(
             stage: LabStage,
             priorLagSec: Double?,
@@ -871,6 +931,35 @@ class StrabismusLabEngine(
             val lObs = stageLeftObs[stage].orEmpty()
             val rObs = stageRightObs[stage].orEmpty()
             if (lObs.isEmpty() && rObs.isEmpty()) return null to null
+
+            val scheme = activeCodingScheme(stage)
+            if (CornealCodePtmfAnalyzer.canAnalyzePair(lObs, rObs, scheme)) {
+                val firstTime = min(
+                    lObs.firstOrNull()?.hostTimeSec ?: Double.POSITIVE_INFINITY,
+                    rObs.firstOrNull()?.hostTimeSec ?: Double.POSITIVE_INFINITY,
+                )
+                val lastTime = max(
+                    lObs.lastOrNull()?.hostTimeSec ?: 0.0,
+                    rObs.lastOrNull()?.hostTimeSec ?: 0.0,
+                )
+                val startSec = stageStartTimesSec[stage] ?: firstTime
+                val durSec = stageDurationsSec[stage] ?: max(2.0, lastTime - startSec)
+                val events = stageDisplayEvents[stage].orEmpty()
+                return CornealCodePtmfAnalyzer.analyzePair(
+                    leftFrames = lObs,
+                    rightFrames = rObs,
+                    displayEvents = events,
+                    startHostTimeSec = startSec,
+                    durationSec = durSec,
+                    chipSec = chipSec,
+                    scheme = scheme,
+                    stimulusDiameterMm = effectiveStimulusMm,
+                    searchRadiusFraction = config.searchRadiusFraction,
+                    fps = fpsInt,
+                    lagPriorSec = priorLagSec,
+                )
+            }
+
             var lRes = analyzeEye(stage, "LEFT", lObs, priorLagSec, leftAnchorPrior)
             var rRes = analyzeEye(stage, "RIGHT", rObs, priorLagSec, rightAnchorPrior)
             val stageLag = highConfLag(lRes) ?: highConfLag(rRes) ?: priorLagSec
@@ -909,21 +998,36 @@ class StrabismusLabEngine(
             listOfNotNull(nearR, farR, coverR).forEach { r -> r.frames.forEach { put(it.frameIndex, it) } }
         }
 
+        val irisRefineByStage = mapOf(
+            LabStage.NEAR_FIXATION to ((nearL?.irisRefineRelX ?: 0.0) to (nearL?.irisRefineRelY ?: 0.0) to ((nearR?.irisRefineRelX ?: 0.0) to (nearR?.irisRefineRelY ?: 0.0))),
+            LabStage.FAR_FIXATION to ((farL?.irisRefineRelX ?: 0.0) to (farL?.irisRefineRelY ?: 0.0) to ((farR?.irisRefineRelX ?: 0.0) to (farR?.irisRefineRelY ?: 0.0))),
+        )
+
         val intrinsics = lastIntrinsics?.takeIf { it.isValid }
         val kPrismPerRadius = StrabismusProtocol.PRISM_PER_IRIS_UNIT * 0.5
         val enrichedFrames = frameLogs.map { f ->
             val le = leftEstimateByFrame[f.index]
             val re = rightEstimateByFrame[f.index]
-            val lRelX = le?.takeIf { it.source.measured }?.irisRelX?.toFloat()
-            val lRelY = le?.takeIf { it.source.measured }?.irisRelY?.toFloat()
-            val rRelX = re?.takeIf { it.source.measured }?.irisRelX?.toFloat()
-            val rRelY = re?.takeIf { it.source.measured }?.irisRelY?.toFloat()
+            val stageRefine = irisRefineByStage[f.stage]
+            val lShiftX = stageRefine?.first?.first ?: 0.0
+            val lShiftY = stageRefine?.first?.second ?: 0.0
+            val rShiftX = stageRefine?.second?.first ?: 0.0
+            val rShiftY = stageRefine?.second?.second ?: 0.0
+
+            val lRelXRaw = le?.takeIf { it.source.measured }?.irisRelX
+            val lRelYRaw = le?.takeIf { it.source.measured }?.irisRelY
+            val rRelXRaw = re?.takeIf { it.source.measured }?.irisRelX
+            val rRelYRaw = re?.takeIf { it.source.measured }?.irisRelY
+            val lRelX = lRelXRaw?.let { (it - lShiftX).toFloat() }
+            val lRelY = lRelYRaw?.let { (it - lShiftY).toFloat() }
+            val rRelX = rRelXRaw?.let { (it - rShiftX).toFloat() }
+            val rRelY = rRelYRaw?.let { (it - rShiftY).toFloat() }
             val lGx = le?.measurementX ?: le?.imageX
             val lGy = le?.measurementY ?: le?.imageY
             val rGx = re?.measurementX ?: re?.imageX
             val rGy = re?.measurementY ?: re?.imageY
 
-            // 1) 旧版线性 175.5 估算（保留作论文消融对照）
+            // 1) 旧版线性 175.5 估算（已叠加 OFF 水平虹膜缘精修圆心，保留作论文消融对照）
             val hdeLinear = if (f.valid && lRelX != null && rRelX != null) {
                 val leftNasal = lRelX * nasalSign
                 val rightNasal = rRelX * (-nasalSign)
@@ -933,7 +1037,7 @@ class StrabismusLabEngine(
                 (lRelY - rRelY) * kPrismPerRadius
             } else null
 
-            // 2) v0.9 球面角膜镜 3D 光学反演 + 虹膜连线 Roll 旋正
+            // 2) v1.0 球面角膜镜 3D 光学反演 + OFF 水平虹膜缘精修圆心 + 虹膜连线 Roll 旋正
             val optics3d = if (
                 f.valid && intrinsics != null &&
                 le?.source?.measured == true && re?.source?.measured == true &&
@@ -941,14 +1045,16 @@ class StrabismusLabEngine(
                 f.leftIrisX != null && f.leftIrisY != null && f.leftIrisDiameterPx != null &&
                 f.rightIrisX != null && f.rightIrisY != null && f.rightIrisDiameterPx != null
             ) {
+                val lRad = f.leftIrisDiameterPx.toDouble() * 0.5
+                val rRad = f.rightIrisDiameterPx.toDouble() * 0.5
                 CornealOptics3D.solveBinocular(
-                    leftIrisX = f.leftIrisX.toDouble(),
-                    leftIrisY = f.leftIrisY.toDouble(),
+                    leftIrisX = f.leftIrisX.toDouble() + lShiftX * lRad,
+                    leftIrisY = f.leftIrisY.toDouble() + lShiftY * lRad,
                     leftGlintX = lGx,
                     leftGlintY = lGy,
                     leftIrisDiameterPx = f.leftIrisDiameterPx.toDouble(),
-                    rightIrisX = f.rightIrisX.toDouble(),
-                    rightIrisY = f.rightIrisY.toDouble(),
+                    rightIrisX = f.rightIrisX.toDouble() + rShiftX * rRad,
+                    rightIrisY = f.rightIrisY.toDouble() + rShiftY * rRad,
                     rightGlintX = rGx,
                     rightGlintY = rGy,
                     rightIrisDiameterPx = f.rightIrisDiameterPx.toDouble(),
@@ -992,9 +1098,14 @@ class StrabismusLabEngine(
                 it.leftGlintSource == LabGlintSource.OBSERVED && it.rightGlintSource == LabGlintSource.OBSERVED
             }
             val codeAnyVerified = (lCode?.codeVerified == true) || (rCode?.codeVerified == true)
-            // 可信度门控：当某阶段双眼均未通过光码验证且几乎没有高置信 OBSERVED 帧（全是低置信 WEAK 噪点）时，
-            // 拒绝输出荒谬的极值偏斜（如 223Δ），显式返回空值提示复测或核查视频。
-            if (!codeAnyVerified && observedBinocular.size < 6) {
+            val codeBothVerified = (lCode?.codeVerified == true) && (rCode?.codeVerified == true)
+            val usedPtmf = (lCode?.analysisMethod == "v1.0-ptmf-limb") || (rCode?.analysisMethod == "v1.0-ptmf-limb")
+            // 可信度门控：
+            // 1) PTMF 光码模式下严格要求双眼均通过 63 错位码零分布检验，单眼失锁/浓雾遮挡时显式拒判，彻底消除未验证假阳性；
+            // 2) 旧版候选模式保留原有至少单眼过码或 >=6 帧高置信 OBSERVED 门控。
+            if ((usedPtmf && activeCodingScheme(stage).usesTemporalCode && !codeBothVerified) ||
+                (!usedPtmf && !codeAnyVerified && observedBinocular.size < 6)
+            ) {
                 return LabAlignmentMetrics(
                     stage = stage,
                     stableOnOnly = false,
@@ -1005,10 +1116,14 @@ class StrabismusLabEngine(
                 )
             }
             // 锚点空间一致性过滤：若已有光码锚点，剔除偏离锚点 > 0.20R 的短时跳点帧（防止偶发环境反光拖偏中位数与 SD）
-            val lRefX = lCode?.referenceRelX
-            val lRefY = lCode?.referenceRelY
-            val rRefX = rCode?.referenceRelX
-            val rRefY = rCode?.referenceRelY
+            val lShiftX = lCode?.irisRefineRelX ?: 0.0
+            val lShiftY = lCode?.irisRefineRelY ?: 0.0
+            val rShiftX = rCode?.irisRefineRelX ?: 0.0
+            val rShiftY = rCode?.irisRefineRelY ?: 0.0
+            val lRefX = lCode?.referenceRelX?.let { it - lShiftX }
+            val lRefY = lCode?.referenceRelY?.let { it - lShiftY }
+            val rRefX = rCode?.referenceRelX?.let { it - rShiftX }
+            val rRefY = rCode?.referenceRelY?.let { it - rShiftY }
             fun withinAnchor(f: LabFrameLog): Boolean {
                 val lOk = if (lRefX != null && lRefY != null && f.leftRelX != null && f.leftRelY != null) {
                     hypot(f.leftRelX - lRefX, f.leftRelY - lRefY) <= 0.20
@@ -1059,21 +1174,73 @@ class StrabismusLabEngine(
             val vSd = stdDev(vVals)
             val h3dSd = stdDev(primaryH3d)
             val v3dSd = stdDev(v3dVals)
+
+            // v1.0 PTMF 双眼通过时：主会话眼位直接由「全期稳定 (ON−OFF) 差分 DoG 亚像素映光 + OFF 水平虹膜缘精修圆心 + 中位双目虹膜几何」
+            // 一次性 3D 反演得到（完全抵消静态顶灯/窗面/镜片偏心），同时保留逐帧 SD / 95% CI 诚实量化不确定性。
+            var sessionHde3d = median(primaryH3d)
+            var sessionVde3d = median(v3dVals)
+            var sessionVerg3d = median(verg3dVals)
+            var sessionHdeLin = median(hVals)
+            var sessionVdeLin = median(vVals)
+            if (usedPtmf && codeBothVerified && lCode?.referenceRelX != null && lCode.referenceRelY != null &&
+                rCode?.referenceRelX != null && rCode.referenceRelY != null
+            ) {
+                val adjLRelX = lCode.referenceRelX - lShiftX
+                val adjLRelY = lCode.referenceRelY - lShiftY
+                val adjRRelX = rCode.referenceRelX - rShiftX
+                val adjRRelY = rCode.referenceRelY - rShiftY
+                sessionHdeLin = (adjLRelX * nasalSign - adjRRelX * (-nasalSign)) * kPrismPerRadius
+                sessionVdeLin = (adjLRelY - adjRRelY) * kPrismPerRadius
+                val geomRows = usable.ifEmpty { stageRows }
+                val medLx = median(geomRows.mapNotNull { it.leftIrisX?.toDouble() })
+                val medLy = median(geomRows.mapNotNull { it.leftIrisY?.toDouble() })
+                val medLd = median(geomRows.mapNotNull { it.leftIrisDiameterPx?.toDouble() })
+                val medRx = median(geomRows.mapNotNull { it.rightIrisX?.toDouble() })
+                val medRy = median(geomRows.mapNotNull { it.rightIrisY?.toDouble() })
+                val medRd = median(geomRows.mapNotNull { it.rightIrisDiameterPx?.toDouble() })
+                if (intrinsics != null && medLx != null && medLy != null && medLd != null &&
+                    medRx != null && medRy != null && medRd != null
+                ) {
+                    val lRad = medLd * 0.5
+                    val rRad = medRd * 0.5
+                    val agg3d = CornealOptics3D.solveBinocular(
+                        leftIrisX = medLx + lShiftX * lRad,
+                        leftIrisY = medLy + lShiftY * lRad,
+                        leftGlintX = medLx + lCode.referenceRelX * lRad,
+                        leftGlintY = medLy + lCode.referenceRelY * lRad,
+                        leftIrisDiameterPx = medLd,
+                        rightIrisX = medRx + rShiftX * rRad,
+                        rightIrisY = medRy + rShiftY * rRad,
+                        rightGlintX = medRx + rCode.referenceRelX * rRad,
+                        rightGlintY = medRy + rCode.referenceRelY * rRad,
+                        rightIrisDiameterPx = medRd,
+                        intrinsics = intrinsics,
+                        nasalSign = nasalSign.toDouble(),
+                        farFixation = stage == LabStage.FAR_FIXATION,
+                    )
+                    if (agg3d != null) {
+                        sessionHde3d = agg3d.hdeAsymmetryPrism
+                        sessionVde3d = agg3d.vdePrism
+                        sessionVerg3d = agg3d.hdeVergencePrism
+                    }
+                }
+            }
+
             return LabAlignmentMetrics(
                 stage = stage,
-                hdePrism = median(hVals),
-                vdePrism = median(vVals),
+                hdePrism = sessionHdeLin,
+                vdePrism = sessionVdeLin,
                 hdeSdPrism = hSd,
                 vdeSdPrism = vSd,
                 hdeCi95HalfPrism = hSd?.let { 1.96 * it / sqrt(effN) },
                 vdeCi95HalfPrism = vSd?.let { 1.96 * it / sqrt(effN) },
-                hde3dPrism = median(primaryH3d),
-                vde3dPrism = median(v3dVals),
+                hde3dPrism = sessionHde3d,
+                vde3dPrism = sessionVde3d,
                 hde3dSdPrism = h3dSd,
                 vde3dSdPrism = v3dSd,
                 hde3dCi95HalfPrism = h3dSd?.let { 1.96 * it / sqrt(effN) },
                 vde3dCi95HalfPrism = v3dSd?.let { 1.96 * it / sqrt(effN) },
-                hdeVergence3dPrism = median(verg3dVals),
+                hdeVergence3dPrism = sessionVerg3d,
                 stableOnOnly = stableOnOnly,
                 validBinocularFrames = usable.size,
                 totalStageFrames = stageRows.size,
@@ -1627,10 +1794,11 @@ class StrabismusLabEngine(
     }
 
     private fun pursuitTargetNorm(elapsedSec: Double, totalSec: Double): Triple<Float, Float, Int> {
-        val segDur = max(3.0, totalSec / 3.0)
+        val segDur = max(2.5, totalSec / 3.0)
         val seg = min(2, (elapsedSec / segDur).toInt())
         val local = elapsedSec - seg * segDur
-        val phase = 2.0 * PI * (local / 3.5)
+        val periodSec = min(3.5, segDur)
+        val phase = 2.0 * PI * (local / periodSec)
         return when (seg) {
             0 -> Triple((0.5 + 0.36 * sin(phase)).toFloat(), 0.5f, 0)
             1 -> Triple(0.5f, (0.5 + 0.28 * sin(phase)).toFloat(), 1)

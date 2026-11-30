@@ -1,9 +1,11 @@
 package com.zkyjss.eyeproject.core.camera
 
 import com.zkyjss.eyeproject.core.model.EyeLandmarks
+import com.zkyjss.eyeproject.core.model.NormalizedEyePatch
 import com.zkyjss.eyeproject.core.model.OpticalEyeMeasurement
 import com.zkyjss.eyeproject.core.model.Point2f
 import com.zkyjss.eyeproject.core.model.ReflexCandidate
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -13,19 +15,85 @@ import kotlin.math.roundToInt
  * Hirschberg 法本可用「映光点相对角膜缘中心」，左右眼共同的瞳孔偏心在鼻侧差中相互抵消。
  */
 object EyeOpticalAlgorithm {
+    const val DEFAULT_PATCH_SIZE = 96
+    const val DEFAULT_PATCH_HALF_RADIUS = 1.45f
+
     fun measure(bitmap: GrayImage, eye: EyeLandmarks?): OpticalEyeMeasurement? = measure(bitmap, eye, 0.75f)
 
     /** 旧版光码实验的全虹膜基线；保留供历史回放比较，主 App 使用 measureScreenPoint。 */
     fun measureFullIris(bitmap: GrayImage, eye: EyeLandmarks?): OpticalEyeMeasurement? = measure(bitmap, eye, 1f)
 
-    /** 主 App 的黑屏白点分支：原像素局部峰，默认搜索范围为虹膜半径的 60%；科研模式可放宽至 0.80f。 */
+    /** 主 App 的黑屏白点分支：原像素局部峰，默认搜索范围为虹膜半径的 60%；科研模式可放宽至 0.80f 并可选采样归一化眼区。 */
     fun measureScreenPoint(
         bitmap: GrayImage,
         eye: EyeLandmarks?,
         searchRadiusFraction: Float = ScreenGlintDetection.DEFAULT_SEARCH_RADIUS,
         expectedDiameterPx: Float? = null,
+        captureNormalizedPatch: Boolean = false,
     ): OpticalEyeMeasurement? =
-        measure(bitmap, eye, searchRadiusFraction = searchRadiusFraction, screenPoint = true, expectedDiameterPx = expectedDiameterPx)
+        measure(
+            bitmap = bitmap,
+            eye = eye,
+            searchRadiusFraction = searchRadiusFraction,
+            screenPoint = true,
+            expectedDiameterPx = expectedDiameterPx,
+            captureNormalizedPatch = captureNormalizedPatch,
+        )
+
+    /**
+     * 以虹膜中心为原点，双线性采样覆盖 [-halfRadius*R, +halfRadius*R] 的 size×size 归一化灰度眼区。
+     * 仅约 4 KB/帧，覆盖完整虹膜及左右巩膜弧段，供 PTMF 光码解调与 OFF 水平虹膜缘圆心精修共用。
+     */
+    fun sampleNormalizedPatch(
+        bitmap: GrayImage,
+        irisCenter: Point2f,
+        irisRadiusPx: Float,
+        size: Int = DEFAULT_PATCH_SIZE,
+        halfRadius: Float = DEFAULT_PATCH_HALF_RADIUS,
+    ): NormalizedEyePatch? {
+        if (size < 16 || !irisRadiusPx.isFinite() || irisRadiusPx < 5f || bitmap.width < 8 || bitmap.height < 8) return null
+        val span = irisRadiusPx * halfRadius
+        val x0 = floor((irisCenter.x - span).toDouble()).toInt().coerceIn(0, bitmap.width - 1)
+        val y0 = floor((irisCenter.y - span).toDouble()).toInt().coerceIn(0, bitmap.height - 1)
+        val x1 = (kotlin.math.ceil((irisCenter.x + span).toDouble()).toInt()).coerceIn(x0, bitmap.width - 1)
+        val y1 = (kotlin.math.ceil((irisCenter.y + span).toDouble()).toInt()).coerceIn(y0, bitmap.height - 1)
+        val rw = x1 - x0 + 1
+        val rh = y1 - y0 + 1
+        if (rw < 4 || rh < 4) return null
+        val region = bitmap.grayRegion(x0, y0, rw, rh)
+        if (region.size < rw * rh) return null
+
+        val out = ByteArray(size * size)
+        val invHalfN = 2.0f / size.toFloat()
+        val maxX = (rw - 1).toFloat()
+        val maxY = (rh - 1).toFloat()
+        for (py in 0 until size) {
+            val ny = (py + 0.5f) * invHalfN - 1.0f // [-1, +1]
+            val srcY = (irisCenter.y + ny * span - y0).coerceIn(0f, maxY)
+            val iy0 = srcY.toInt().coerceIn(0, rh - 1)
+            val iy1 = (iy0 + 1).coerceAtMost(rh - 1)
+            val fy = srcY - iy0
+            val row0 = iy0 * rw
+            val row1 = iy1 * rw
+            val outRow = py * size
+            for (px in 0 until size) {
+                val nx = (px + 0.5f) * invHalfN - 1.0f
+                val srcX = (irisCenter.x + nx * span - x0).coerceIn(0f, maxX)
+                val ix0 = srcX.toInt().coerceIn(0, rw - 1)
+                val ix1 = (ix0 + 1).coerceAtMost(rw - 1)
+                val fx = srcX - ix0
+                val v00 = region[row0 + ix0]
+                val v10 = region[row0 + ix1]
+                val v01 = region[row1 + ix0]
+                val v11 = region[row1 + ix1]
+                val top = v00 + (v10 - v00) * fx
+                val bot = v01 + (v11 - v01) * fx
+                val valInt = (top + (bot - top) * fy).roundToInt().coerceIn(0, 255)
+                out[outRow + px] = valInt.toByte()
+            }
+        }
+        return NormalizedEyePatch(size = size, halfRadius = halfRadius, pixels = out)
+    }
 
     private fun measure(
         bitmap: GrayImage,
@@ -33,6 +101,7 @@ object EyeOpticalAlgorithm {
         searchRadiusFraction: Float = 0.75f,
         screenPoint: Boolean = false,
         expectedDiameterPx: Float? = null,
+        captureNormalizedPatch: Boolean = false,
     ): OpticalEyeMeasurement? {
         eye ?: return null
         val iris = eye.irisPoints.firstOrNull() ?: return null
@@ -88,9 +157,20 @@ object EyeOpticalAlgorithm {
                 it.copy(point = Point2f(it.point.x + x0, it.point.y + y0))
             }
             val best = candidates.firstOrNull()?.takeIf { it.quality >= 0.32f }
-            return OpticalEyeMeasurement(pupil ?: iris, best?.point, diameter, pupilContrast, best?.contrast ?: 0f,
-                if (best == null) "未识别到可靠角膜反光点" else null, referenceFromIris = pupil == null,
-                irisVisibilityContrast = visibility, reflexCandidates = candidates, reflexConfidence = best?.quality)
+            val patch = if (captureNormalizedPatch) sampleNormalizedPatch(bitmap, iris, radius) else null
+            return OpticalEyeMeasurement(
+                pupilCenter = pupil ?: iris,
+                cornealReflex = best?.point,
+                irisDiameterPx = diameter,
+                pupilContrast = pupilContrast,
+                reflexContrast = best?.contrast ?: 0f,
+                rejectionReason = if (best == null) "未识别到可靠角膜反光点" else null,
+                referenceFromIris = pupil == null,
+                irisVisibilityContrast = visibility,
+                reflexCandidates = candidates,
+                reflexConfidence = best?.quality,
+                normalizedPatch = patch,
+            )
         }
 
         // 仅接受虹膜内部很小的高亮连通域，避免把眼白、镜片反射或整屏亮斑当作角膜反光点。

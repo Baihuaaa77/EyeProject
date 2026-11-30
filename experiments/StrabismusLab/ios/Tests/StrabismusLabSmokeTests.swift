@@ -12,20 +12,25 @@ final class StrabismusLabSmokeTests: XCTestCase {
             clinicalNote: "",
             codingScheme: .mSequence,
             searchRadiusFraction: 0.80,
-            chipDurationMs: 250,
-            stimulusDiameterMm: 34.0,
-            nearDurationSec: 16,
-            farDurationSec: 12,
-            pursuitDurationSec: 18,
+            chipDurationMs: 125,
+            stimulusDiameterMm: 22.0,
+            nearDurationSec: 8,
+            farDurationSec: 8,
+            pursuitDurationSec: 9,
             includeNear: true,
-            includeFar: true,
+            includeFar: false,
             includeCover: true,
-            includePursuit: true,
+            includePursuit: false,
             lightOffsetXMm: 0.0,
-            lightOffsetYMm: 22.0
+            lightOffsetYMm: 22.0,
+            targetDistanceCm: 25.0,
+            distanceToleranceCm: 3.0,
+            autoStartWhenReady: true
         )
         XCTAssertEqual(cfg.searchRadiusFraction, 0.80, accuracy: 0.0001)
-        XCTAssertEqual(cfg.activeStages.count, 4)
+        XCTAssertEqual(cfg.targetDistanceCm, 25.0, accuracy: 0.0001)
+        XCTAssertEqual(cfg.activeStages.count, 2)
+        XCTAssertEqual(cfg.withPreset(preset: .fullLab).activeStages.count, 4)
     }
 
     func testDatasetDistanceSupervisorArmingAndAbort() {

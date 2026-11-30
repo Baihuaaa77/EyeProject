@@ -8,6 +8,7 @@ import com.zkyjss.eyeproject.core.model.EyeLandmarks
 import com.zkyjss.eyeproject.core.model.FaceLandmarkFrame
 import com.zkyjss.eyeproject.core.model.FaceMetrics
 import com.zkyjss.eyeproject.core.model.HeadPoseEstimate
+import com.zkyjss.eyeproject.core.model.NormalizedEyePatch
 import com.zkyjss.eyeproject.core.model.OpticalEyeMeasurement
 import com.zkyjss.eyeproject.core.model.Point2f
 import com.zkyjss.eyeproject.core.model.ReflexCandidate
@@ -1158,5 +1159,201 @@ class StrabismusLabAlgorithmTest {
         assertFalse(replayed.near?.leftCode?.codeVerified == true)
         assertEquals(120, replayed.near?.frames?.size)
         assertTrue(replayed.near!!.frames.all { it.leftCandidates.size == 1 && it.exposureSource == "AVCAPTURE_DEVICE" })
+    }
+
+    @Test
+    fun ptmfDetectsWeakCodedGlintUnderStaticGlareAndRefinesDecenteredIris() {
+        val chipSec = 0.125
+        val durationSec = 8.0
+        val startSec = 200.0
+        val trueLagSec = 0.0833
+        val scheme = LabCodingScheme.M_SEQUENCE
+        val n = 64
+        val halfRadius = 1.45f
+        val rPx = (n * 0.5) / halfRadius.toDouble()
+
+        val events = mutableListOf<LabDisplayEvent>()
+        var t = 0.0
+        while (t <= durationSec + 0.05) {
+            events += LabDisplayEvent(
+                hostTimeSec = startSec + t,
+                callbackHostTimeSec = startSec + t,
+                intensity = StimulusCodeV8.intensity(t, chipSec, scheme),
+                code = StimulusCodeV8.codeValue(t, chipSec, scheme),
+                chip = (t / chipSec).toInt(),
+                elapsedSec = t,
+            )
+            t += 1.0 / 60.0
+        }
+
+        // 模拟戴镜场景：MediaPipe 虹膜中心向右拉偏 +0.14R（即真实暗虹膜中心在 -0.14R），
+        // 紧邻真映光 3.5px 处有一颗更亮的静态顶灯反光（+55），上方还有一片大面积同步闪烁的镜片弥散光斑（+18），
+        // 而真实角膜映光很弱（仅 +12 灰度级，低于旧版 signal>=14 硬阈值）且叠加 ±1px 帧间抖动。
+        val trueIrisShiftRelX = -0.14
+        val trueGlintRelX = -0.10
+        val trueGlintRelY = -0.12
+
+        fun renderPatch(lightOn: Boolean, jitterX: Double, jitterY: Double): NormalizedEyePatch {
+            val pixels = ByteArray(n * n)
+            val halfN = n * 0.5
+            val irisCx = halfN + trueIrisShiftRelX * rPx
+            val irisCy = halfN
+            val glintX = halfN + trueGlintRelX * rPx + jitterX
+            val glintY = halfN + trueGlintRelY * rPx + jitterY
+            val staticX = glintX + 4.0
+            val staticY = glintY - 2.0
+            val broadLensX = halfN + 0.15 * rPx
+            val broadLensY = halfN - 0.55 * rPx
+            for (y in 0 until n) {
+                for (x in 0 until n) {
+                    val dIris = kotlin.math.hypot(x - irisCx, y - irisCy)
+                    var v = if (dIris <= rPx) 52.0 else 175.0
+                    // 静态强顶灯亮点
+                    val ds2 = (x - staticX) * (x - staticX) + (y - staticY) * (y - staticY)
+                    v += 55.0 * kotlin.math.exp(-ds2 / (2.0 * 1.1 * 1.1))
+                    if (lightOn) {
+                        // 紧凑弱真角膜映光（仅 +12 灰度级）
+                        val dg2 = (x - glintX) * (x - glintX) + (y - glintY) * (y - glintY)
+                        v += 12.0 * kotlin.math.exp(-dg2 / (2.0 * 1.0 * 1.0))
+                        // 大面积同步闪烁镜片弥散反光（sigma = 7px，应被 DoG 带通抑制）
+                        val dl2 = (x - broadLensX) * (x - broadLensX) + (y - broadLensY) * (y - broadLensY)
+                        v += 18.0 * kotlin.math.exp(-dl2 / (2.0 * 7.0 * 7.0))
+                    }
+                    pixels[y * n + x] = v.toInt().coerceIn(0, 255).toByte()
+                }
+            }
+            return NormalizedEyePatch(size = n, halfRadius = halfRadius, pixels = pixels)
+        }
+
+        val leftObs = mutableListOf<GlintObservationFrame>()
+        val rightObs = mutableListOf<GlintObservationFrame>()
+        for (i in 0 until 240) {
+            val host = startSec + i / 30.0
+            val codeAtCam = StimulusCodeV8.codeValue((host - startSec - trueLagSec).coerceAtLeast(0.0), chipSec, scheme)
+            val on = codeAtCam > 0.0
+            val jx = if (i % 3 == 0) 0.9 else if (i % 3 == 1) -0.9 else 0.0
+            val jy = if (i % 2 == 0) 0.5 else -0.5
+            val patch = renderPatch(lightOn = on, jitterX = jx, jitterY = jy)
+            leftObs += GlintObservationFrame(
+                frameIndex = i + 1,
+                hostTimeSec = host,
+                irisCenterX = 1400.0,
+                irisCenterY = 1600.0,
+                irisRadiusPx = 54.0,
+                distanceCm = 33.0,
+                exposureSec = 0.018,
+                visible = true,
+                candidates = emptyList(),
+                normalizedPatch = patch,
+                eyeOpen = true,
+            )
+            rightObs += GlintObservationFrame(
+                frameIndex = i + 1,
+                hostTimeSec = host,
+                irisCenterX = 880.0,
+                irisCenterY = 1600.0,
+                irisRadiusPx = 54.0,
+                distanceCm = 33.0,
+                exposureSec = 0.018,
+                visible = true,
+                candidates = emptyList(),
+                normalizedPatch = patch,
+                eyeOpen = true,
+            )
+        }
+
+        val (lRes, rRes) = CornealCodePtmfAnalyzer.analyzePair(
+            leftFrames = leftObs,
+            rightFrames = rightObs,
+            displayEvents = events,
+            startHostTimeSec = startSec,
+            durationSec = durationSec,
+            chipSec = chipSec,
+            scheme = scheme,
+            stimulusDiameterMm = 22.0,
+            searchRadiusFraction = 0.80f,
+            fps = 30,
+        )
+        assertNotNull(lRes)
+        assertNotNull(rRes)
+        assertEquals("v1.0-ptmf-limb", lRes.analysisMethod)
+        assertTrue(lRes.codeVerified, "弱真映光应通过 PTMF 63 错码验码: tr=${lRes.trainCorrelation}, ho=${lRes.heldOutCorrelation}, wr=${lRes.maxWrongCodeCorrelation}")
+        assertTrue(rRes.codeVerified)
+        assertTrue((lRes.heldOutCorrelation ?: 0.0) > 0.70, "heldOutR=${lRes.heldOutCorrelation}")
+        assertTrue(abs((lRes.lagMs ?: 0.0) - trueLagSec * 1000.0) <= 25.0, "lagMs=${lRes.lagMs}")
+        assertTrue(abs((lRes.referenceRelX ?: 1.0) - trueGlintRelX) < 0.07, "refX=${lRes.referenceRelX}")
+        assertTrue(abs((lRes.referenceRelY ?: 1.0) - trueGlintRelY) < 0.07, "refY=${lRes.referenceRelY}")
+        assertTrue(abs((lRes.irisRefineRelX ?: 0.0) - trueIrisShiftRelX) < 0.05, "irisShiftX=${lRes.irisRefineRelX}")
+    }
+
+    @Test
+    fun compact25cmProtocolAutoStartsOnSteadyHoldAndKeepsFarManual() {
+        val defaultCfg = LabProtocolConfig()
+        assertEquals(25f, defaultCfg.targetDistanceCm)
+        assertEquals(125L, defaultCfg.chipDurationMs)
+        assertEquals(8, defaultCfg.nearDurationSec)
+        assertEquals(8, defaultCfg.farDurationSec)
+        assertEquals(9, defaultCfg.pursuitDurationSec)
+        assertEquals(LabProtocolPreset.FAST_SCREEN, defaultCfg.matchedPreset)
+        assertEquals(18, defaultCfg.estimatedDurationSec)
+        assertEquals(26, defaultCfg.withPreset(LabProtocolPreset.CLINICAL_CORE).estimatedDurationSec)
+        assertEquals(35, defaultCfg.withPreset(LabProtocolPreset.FULL_LAB).estimatedDurationSec)
+
+        // 验证 25cm 稳态自动开测（看近 0.8s 自动启动）且看远仍保持手动确认、遮盖为紧凑 4 步
+        val engine = StrabismusLabEngine(platformName = "Test", deviceModel = "Sim")
+        val cfg = defaultCfg.withPreset(LabProtocolPreset.CLINICAL_CORE)
+        engine.startSession(cfg, nowMs = 1_000L)
+        assertEquals(LabStage.NEAR_FIXATION, engine.live.value.stage)
+        assertTrue(engine.live.value.stageWaitingConfirm)
+        assertTrue(engine.live.value.autoStartArmed)
+        assertEquals(4, engine.live.value.coverStepTotal)
+
+        // irisDiameter = 11.7mm * f / 250mm -> f=2200 => irisPx ≈ 103px 对应 25.0 cm
+        val lEye = EyeLandmarks(
+            "LEFT",
+            listOf(Point2f(340f, 500f), Point2f(370f, 482f), Point2f(430f, 482f), Point2f(460f, 500f), Point2f(430f, 518f), Point2f(370f, 518f)),
+            listOf(Point2f(400f, 500f)),
+            103f,
+        )
+        val rEye = EyeLandmarks(
+            "RIGHT",
+            listOf(Point2f(640f, 500f), Point2f(670f, 482f), Point2f(730f, 482f), Point2f(760f, 500f), Point2f(730f, 518f), Point2f(670f, 518f)),
+            listOf(Point2f(700f, 500f)),
+            103f,
+        )
+        fun frameAt(tMs: Long) = FaceLandmarkFrame(
+            faces = listOf(
+                FaceMetrics(
+                    faceBox = BoundingBox(200f, 300f, 900f, 900f),
+                    leftEye = lEye,
+                    rightEye = rEye,
+                    leftOptical = OpticalEyeMeasurement(lEye.irisPoints.first(), null, 103f, 30f, 0f, null, irisVisibilityContrast = 60f),
+                    rightOptical = OpticalEyeMeasurement(rEye.irisPoints.first(), null, 103f, 30f, 0f, null, irisVisibilityContrast = 60f),
+                    headPose = HeadPoseEstimate(0f, 0f, 0f),
+                ),
+            ),
+            sourceWidth = 1080,
+            sourceHeight = 1920,
+            timestampMillis = tMs,
+            detectionLatencyMillis = 8L,
+            fps = 30f,
+            analysisElapsedRealtimeMs = tMs,
+        )
+
+        // 连续 30 帧（~1.0s）稳在 25cm，看近阶段应自动退出 waiting 进入采集
+        for (i in 0 until 30) {
+            engine.onFrame(frameAt(1_000L + i * 33L), focalLengthPx = 2200f, nowMs = 1_000L + i * 33L)
+        }
+        assertFalse(engine.live.value.stageWaitingConfirm, "25cm 稳态满 0.8s 应自动开始看近")
+
+        // 切至看远阶段：应保持手动确认（不抢跑）
+        engine.skipCurrentStage(nowMs = 2_500L)
+        assertEquals(LabStage.FAR_FIXATION, engine.live.value.stage)
+        assertTrue(engine.live.value.stageWaitingConfirm)
+        assertFalse(engine.live.value.autoStartArmed, "看远越屏需受试者找到 6m 目标，不应自动抢跑")
+        for (i in 0 until 40) {
+            engine.onFrame(frameAt(2_600L + i * 33L), focalLengthPx = 2200f, nowMs = 2_600L + i * 33L)
+        }
+        assertTrue(engine.live.value.stageWaitingConfirm, "看远阶段未手动确认前不应自动开始")
     }
 }
