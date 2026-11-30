@@ -1459,4 +1459,126 @@ class StrabismusLabAlgorithmTest {
         )
         assertTrue((trueTropiaReport.coverTropiaMedianPrism ?: 0.0) >= 12.0, "tropia=${trueTropiaReport.coverTropiaMedianPrism}")
     }
+
+    @Test
+    fun ptmfResistsUpperEyelidBrightEdgeAndBlinkTransitionSpikesWhileRejectingNullCode() {
+        // 复现真机 SUBJ-001_863865115 看近右眼场景：
+        // 真实角膜映光位于 y = -0.265R（紧贴亮上眼睑边缘下方仅 2.5px），后半段上眼睑略微下探 1.5px 且夹杂半闭眼眨眼过渡帧，
+        // 旧版裸 ±4px localDogMax 会被静态眼睑亮边抢峰导致 heldOutR 崩塌至 ~0；
+        // 修复后的静态亮干扰剔除 + cleanRing + ±3.5 MAD Winsorize 应稳健通过且不误过全暗阴性对照。
+        val chipSec = 0.125
+        val durationSec = 8.0
+        val startSec = 500.0
+        val trueLagSec = 0.100
+        val scheme = LabCodingScheme.M_SEQUENCE
+        val n = 96
+        val halfRadius = 1.45f
+        val rPx = (n * 0.5) / halfRadius.toDouble()
+        val halfN = n * 0.5
+
+        val events = mutableListOf<LabDisplayEvent>()
+        var t = 0.0
+        while (t <= durationSec + 0.05) {
+            events += LabDisplayEvent(
+                hostTimeSec = startSec + t,
+                callbackHostTimeSec = startSec + t,
+                intensity = StimulusCodeV8.intensity(t, chipSec, scheme),
+                code = StimulusCodeV8.codeValue(t, chipSec, scheme),
+                chip = (t / chipSec).toInt(),
+                elapsedSec = t,
+            )
+            t += 1.0 / 60.0
+        }
+
+        val glintRelX = 0.0
+        val glintRelY = -0.265
+
+        fun renderEyePatch(lightOn: Boolean, lidDropPx: Double, halfBlink: Boolean): NormalizedEyePatch {
+            val pixels = ByteArray(n * n)
+            val gx = halfN + glintRelX * rPx
+            val gy = halfN + glintRelY * rPx
+            // 上眼睑亮边在前半段位于映光上方 4.8px（进入 ±4px localMax 窗与 4.3..7.2px 外环），
+            // 后半段下探 1.2px 至映光上方 3.6px（但不物理遮死映光中心本身）
+            val lidEdgeY = gy - 4.8 + lidDropPx
+            for (y in 0 until n) {
+                for (x in 0 until n) {
+                    val dIris = kotlin.math.hypot(x - halfN, y - halfN)
+                    var v = if (dIris <= rPx) 36.0 else 150.0
+                    // 上眼睑亮皮肤及亮缘脊（紧贴真映光上方，ON/OFF 帧均恒亮）
+                    if (halfBlink) {
+                        v = 148.0
+                    } else if (y <= lidEdgeY) {
+                        v = 152.0 + 14.0 * kotlin.math.exp(-((y - lidEdgeY) * (y - lidEdgeY)) / (2.0 * 1.1 * 1.1))
+                    } else if (y <= lidEdgeY + 1.5) {
+                        val alpha = (lidEdgeY + 1.5 - y) / 1.5
+                        v = v * (1.0 - alpha) + 152.0 * alpha
+                    }
+                    if (lightOn && !halfBlink) {
+                        val dg2 = (x - gx) * (x - gx) + (y - gy) * (y - gy)
+                        v += 16.0 * kotlin.math.exp(-dg2 / (2.0 * 1.1 * 1.1))
+                    }
+                    pixels[y * n + x] = v.toInt().coerceIn(0, 255).toByte()
+                }
+            }
+            return NormalizedEyePatch(size = n, halfRadius = halfRadius, pixels = pixels)
+        }
+
+        fun buildSeries(hasRealGlint: Boolean): List<GlintObservationFrame> = (0 until 240).map { i ->
+            val host = startSec + i / 30.0
+            val on = hasRealGlint && StimulusCodeV8.codeValue((host - startSec - trueLagSec).coerceAtLeast(0.0), chipSec, scheme) > 0.0
+            val lidDrop = if (i >= 120) 1.2 else 0.0
+            val halfBlink = (i == 98 || i == 99 || i == 202 || i == 203)
+            GlintObservationFrame(
+                frameIndex = i + 1,
+                hostTimeSec = host,
+                irisCenterX = 920.0,
+                irisCenterY = 2100.0,
+                irisRadiusPx = 59.0,
+                distanceCm = 25.8,
+                exposureSec = 0.016,
+                visible = true,
+                candidates = emptyList(),
+                normalizedPatch = renderEyePatch(lightOn = on, lidDropPx = lidDrop, halfBlink = halfBlink),
+                eyeOpen = true,
+            )
+        }
+
+        val (_, rightReal) = CornealCodePtmfAnalyzer.analyzePair(
+            leftFrames = buildSeries(hasRealGlint = true),
+            rightFrames = buildSeries(hasRealGlint = true),
+            displayEvents = events,
+            startHostTimeSec = startSec,
+            durationSec = durationSec,
+            chipSec = chipSec,
+            scheme = scheme,
+            stimulusDiameterMm = 22.0,
+            searchRadiusFraction = 0.80f,
+            fps = 30,
+        )
+        assertNotNull(rightReal)
+        assertTrue(
+            rightReal.codeVerified,
+            "紧贴上眼睑亮边 + 后半程眼睑下探 + 半闭眼眨眼帧下仍应通过 63 错码检验: tr=${rightReal.trainCorrelation}, ho=${rightReal.heldOutCorrelation}, wr=${rightReal.maxWrongCodeCorrelation}",
+        )
+        assertTrue((rightReal.heldOutCorrelation ?: 0.0) >= 0.70, "heldOut=${rightReal.heldOutCorrelation}")
+        assertTrue(abs((rightReal.referenceRelY ?: 0.0) - glintRelY) < 0.06, "refY=${rightReal.referenceRelY}")
+
+        // 阴性对照：无编码真映光，仅存在静态亮眼睑下探与半闭眼尖峰，绝不能误通过
+        val (_, rightNull) = CornealCodePtmfAnalyzer.analyzePair(
+            leftFrames = buildSeries(hasRealGlint = false),
+            rightFrames = buildSeries(hasRealGlint = false),
+            displayEvents = events,
+            startHostTimeSec = startSec,
+            durationSec = durationSec,
+            chipSec = chipSec,
+            scheme = scheme,
+            stimulusDiameterMm = 22.0,
+            searchRadiusFraction = 0.80f,
+            fps = 30,
+        )
+        assertFalse(
+            rightNull?.codeVerified == true,
+            "无真映光阴性对照绝不能误过光码校验: tr=${rightNull?.trainCorrelation}, ho=${rightNull?.heldOutCorrelation}, wr=${rightNull?.maxWrongCodeCorrelation}",
+        )
+    }
 }
