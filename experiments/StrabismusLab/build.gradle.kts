@@ -16,8 +16,8 @@ android {
     }
     defaultConfig {
         applicationId = "com.zkyjss.strabismuslab"
-        versionCode = 6
-        versionName = "1.0.3-lab"
+        versionCode = 7
+        versionName = "1.0.4-lab"
         ndk.abiFilters += "arm64-v8a"
         buildConfigField("String", "LAB_GIT_COMMIT", "\"$labGitCommit\"")
     }

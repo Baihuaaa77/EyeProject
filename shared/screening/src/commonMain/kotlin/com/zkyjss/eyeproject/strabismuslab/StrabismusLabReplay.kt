@@ -94,7 +94,7 @@ object StrabismusLabReplay {
         val medFps = report.medianFps.takeIf { it.isFinite() && it > 1.0 } ?: 30.0
         val fpsInt = medFps.toInt().coerceIn(15, 60)
         val chipSec = report.config.chipDurationMs / 1000.0
-        val effectiveStimulusMm = min(report.config.stimulusDiameterMm, 140.0 / 6.3)
+        val effectiveStimulusMm = min(report.config.stimulusDiameterMm, 220.0 / 6.05)
         val radiusFraction = options.searchRadiusOverride ?: report.config.searchRadiusFraction
         val scheme = options.codingSchemeOverride
             ?: if (stage.forcesSteadyStimulus) LabCodingScheme.STEADY else report.config.codingScheme

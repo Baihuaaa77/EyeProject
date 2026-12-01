@@ -437,7 +437,7 @@ struct LabCaptureStageView: View {
                                 .font(LabFont.title)
                                 .multilineTextAlignment(.center)
                                 .foregroundColor(store.live.coverHolding ? LabPalette.verified : LabPalette.inkPrimary)
-                            Text("遮盖动作 \(store.live.coverStepIndex)/\(store.live.coverStepTotal) · 白点常亮防盲区")
+                            Text("遮盖动作 \(min(store.live.coverStepTotal, store.live.coverStepIndex + 1))/\(store.live.coverStepTotal) · 白点常亮防盲区")
                                 .font(LabFont.microMono).foregroundColor(LabPalette.inkSecondary)
                             Button("手动确认本步遮盖", action: store.manualAdvanceCover)
                                 .font(LabFont.caption)
@@ -600,7 +600,10 @@ struct LabCaptureStageView: View {
             Button(action: store.confirmStageReady) {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.circle.fill")
-                    Text(store.live.autoStartArmed ? "立即开始（手动跳过等待）" : "已找到远目标，开始采集").font(LabFont.section)
+                    let ctaText = store.live.autoStartArmed
+                        ? "立即开始（手动跳过等待）"
+                        : (store.live.stage == .farFixation ? "已找到远目标，开始本环节" : "准备好了，开始本环节")
+                    Text(ctaText).font(LabFont.section)
                 }
                 .frame(maxWidth: .infinity, minHeight: 48)
                 .background(store.live.autoStartArmed ? LabPalette.surfaceElevated : LabPalette.accent)
@@ -1207,7 +1210,8 @@ func copyConfig(
     lightOffsetYMm: Double? = nil,
     targetDistanceCm: Float? = nil,
     distanceToleranceCm: Float? = nil,
-    autoStartWhenReady: Bool? = nil
+    autoStartWhenReady: Bool? = nil,
+    reactionBufferMs: Int64? = nil
 ) -> LabProtocolConfig {
     LabProtocolConfig(
         subjectId: subjectId ?? base.subjectId,
@@ -1230,6 +1234,7 @@ func copyConfig(
         lightOffsetYMm: lightOffsetYMm ?? base.lightOffsetYMm,
         targetDistanceCm: targetDistanceCm ?? base.targetDistanceCm,
         distanceToleranceCm: distanceToleranceCm ?? base.distanceToleranceCm,
-        autoStartWhenReady: autoStartWhenReady ?? base.autoStartWhenReady
+        autoStartWhenReady: autoStartWhenReady ?? base.autoStartWhenReady,
+        reactionBufferMs: reactionBufferMs ?? base.reactionBufferMs
     )
 }

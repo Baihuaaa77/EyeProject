@@ -630,17 +630,28 @@ private fun CaptureStageScreen(
             feedback.play(LabAndroidFeedback.Cue.COUNT)
         }
     }
-    // 遮盖识别确认与下一步语音
-    LaunchedEffect(live.coverHolding) {
-        if (!live.stageWaitingConfirm && live.stage == LabStage.COVER_TEST && live.coverHolding) {
+    // 遮盖识别确认与下一步语音：执行动作后播报“保持”，保持结束进入下一步时播报下一动作
+    var prevCoverHolding by remember { mutableStateOf(false) }
+    var prevCoverStepIdx by remember { mutableStateOf(-1) }
+    LaunchedEffect(live.stage, live.stageWaitingConfirm, live.coverStepIndex, live.coverHolding) {
+        if (live.stage != LabStage.COVER_TEST || live.stageWaitingConfirm) {
+            prevCoverHolding = false
+            prevCoverStepIdx = -1
+        } else if (live.coverHolding && !prevCoverHolding) {
+            prevCoverHolding = true
+            prevCoverStepIdx = live.coverStepIndex
             feedback.play(LabAndroidFeedback.Cue.CONFIRM)
-            feedback.speak("已识别，请保持")
-        }
-    }
-    LaunchedEffect(live.coverStepIndex) {
-        if (!live.stageWaitingConfirm && live.stage == LabStage.COVER_TEST && live.coverStepIndex > 0 && live.coverInstruction.isNotBlank()) {
-            feedback.play(LabAndroidFeedback.Cue.TICK)
-            feedback.speak(live.coverInstruction)
+            feedback.speak("保持")
+        } else if (!live.coverHolding && live.coverStepIndex != prevCoverStepIdx && live.coverInstruction.isNotBlank()) {
+            val isInitialStep = prevCoverStepIdx == -1 && live.coverStepIndex == 0
+            prevCoverHolding = false
+            prevCoverStepIdx = live.coverStepIndex
+            if (!isInitialStep) {
+                feedback.play(LabAndroidFeedback.Cue.TICK)
+                feedback.speak(live.coverInstruction)
+            }
+        } else if (!live.coverHolding && prevCoverHolding) {
+            prevCoverHolding = false
         }
     }
 
@@ -812,7 +823,11 @@ private fun CaptureStageScreen(
                             .height(48.dp),
                     ) {
                         Text(
-                            text = if (live.autoStartArmed) "立即开始（手动跳过等待）" else "已找到远目标，开始采集",
+                            text = when {
+                                live.autoStartArmed -> "立即开始（手动跳过等待）"
+                                live.stage == LabStage.FAR_FIXATION -> "已找到远目标，开始本环节"
+                                else -> "准备好了，开始本环节"
+                            },
                             style = LabType.section,
                             color = if (live.autoStartArmed) LabColors.inkPrimary else LabColors.onAccent,
                         )
@@ -820,7 +835,7 @@ private fun CaptureStageScreen(
                 }
             } else if (live.stage == LabStage.COVER_TEST) {
                 Text(live.coverInstruction, style = LabType.title, color = if (live.coverHolding) LabColors.verified else LabColors.inkPrimary)
-                Text("遮盖动作 ${live.coverStepIndex}/${live.coverStepTotal} · 白点常亮防盲区", style = LabType.microMono)
+                Text("遮盖动作 ${minOf(live.coverStepTotal, live.coverStepIndex + 1)}/${live.coverStepTotal} · 白点常亮防盲区", style = LabType.microMono)
                 OutlinedButton(
                     onClick = onManualCover,
                     shape = LabShapes.pill,

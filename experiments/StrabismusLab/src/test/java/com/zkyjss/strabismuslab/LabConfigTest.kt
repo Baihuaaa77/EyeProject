@@ -18,6 +18,8 @@ class LabConfigTest {
         assertEquals(32.0, cfg.stimulusDiameterMm, 0.0001)
         assertEquals(2.8, cfg.fixationDotDiameterMm, 0.0001)
         assertEquals(27.0, cfg.lightOffsetYMm, 0.0001)
+        assertEquals(false, cfg.autoStartWhenReady)
+        assertEquals(500L, cfg.reactionBufferMs)
         assertEquals(LabProtocolPreset.FAST_SCREEN, cfg.matchedPreset)
         assertEquals(2, cfg.activeStages.size)
         assertEquals(18, cfg.estimatedDurationSec)

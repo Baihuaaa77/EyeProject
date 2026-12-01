@@ -65,6 +65,7 @@ data class LabLiveState(
     val targetDistanceCm: Float = 25f,
     val readyHoldProgress: Float = 0f,
     val autoStartArmed: Boolean = false,
+    val inReactionBuffer: Boolean = false,
 )
 
 /**
@@ -90,6 +91,8 @@ class StrabismusLabEngine(
     private var currentStageIdx = -1
     private var sessionId = ""
     private var sessionStartMs = 0L
+    private var stageConfirmMs = 0L
+    private var stageBufferMs = 0L
     private var stageStartMs = 0L
     private var stageWaiting = false
     private var readyHoldStartMs: Long? = null
@@ -134,13 +137,17 @@ class StrabismusLabEngine(
         val holdMs: Long,
     )
 
-    /** 紧凑双侧遮盖-去遮盖序列（4 步，总保持 5.8s ≈ 实操 9–10s）：完整覆盖左右眼显斜（对侧眼）+ 隐斜/IXT（同侧眼）。 */
+    /** 紧凑双侧遮盖-去遮盖序列（4 步，总保持 5.8s ≈ 实操 9–10s）：动作 -> 识别后播报“保持” -> 保持结束播报下一步。 */
     private val coverSteps = listOf(
         CoverActionSpec("请遮住右眼", VisionEye.RIGHT, null, 1_500L),
         CoverActionSpec("移开遮盖，双眼注视", null, VisionEye.RIGHT, 1_400L),
         CoverActionSpec("请遮住左眼", VisionEye.LEFT, null, 1_500L),
-        CoverActionSpec("移开遮盖，完成", null, VisionEye.LEFT, 1_400L),
+        CoverActionSpec("移开遮盖，双眼注视", null, VisionEye.LEFT, 1_400L),
     )
+
+    companion object {
+        private const val REACTION_BUFFER_REASON = "反应缓冲期"
+    }
 
     private data class RecordedCoverMark(
         val index: Int,
@@ -226,30 +233,46 @@ class StrabismusLabEngine(
         return sessionId
     }
 
-    /** 通用阶段确认入口：受试者阅读完当前环节说明并摆好距离后点击确认，或 25cm 稳态达标自动触发。 */
+    private fun stageRunningPrompt(stage: LabStage): String {
+        val distInt = config.targetDistanceCm.coerceIn(18f, 45f).toInt()
+        return when (stage) {
+            LabStage.NEAR_FIXATION -> "注视顶部白点中央 · 保持 $distInt cm"
+            LabStage.FAR_FIXATION -> "越屏注视 6 m 远目标 · 手机稳在 $distInt cm"
+            LabStage.COVER_TEST -> coverSteps.getOrNull(coverIndex)?.label ?: "动态遮盖"
+            LabStage.PURSUIT -> "头部不动，双眼平滑跟随橙点"
+            else -> ""
+        }
+    }
+
+    private fun stageNominalDurationSec(stage: LabStage): Int = when (stage) {
+        LabStage.NEAR_FIXATION -> config.nearDurationSec
+        LabStage.FAR_FIXATION -> config.farDurationSec
+        LabStage.PURSUIT -> config.pursuitDurationSec
+        else -> 0
+    }
+
+    /** 通用阶段确认入口：受试者阅读完当前环节说明并摆好距离后点击确认，进入反应缓冲（默认 0.5s）后正式开始计测。 */
     fun confirmStageReady(nowMs: Long) {
         val stage = _live.value.stage
         if (!stageWaiting || stage == LabStage.IDLE || stage == LabStage.COMPLETED) return
         stageWaiting = false
         readyHoldStartMs = null
-        stageStartMs = nowMs
-        stageStartTimesSec[stage] = nowMs / 1000.0
-        coverActionWaitStartMs = nowMs
+        stageBufferMs = config.reactionBufferMs.coerceIn(0L, 2_000L)
+        stageConfirmMs = nowMs
+        stageStartMs = nowMs + stageBufferMs
+        stageStartTimesSec[stage] = stageStartMs / 1000.0
+        coverActionWaitStartMs = stageStartMs
         if (stage == LabStage.COVER_TEST) coverDetector.clear()
-        val distInt = config.targetDistanceCm.coerceIn(18f, 45f).toInt()
-        val runningPrompt = when (stage) {
-            LabStage.NEAR_FIXATION -> "注视顶部白点中央 · 保持 $distInt cm"
-            LabStage.FAR_FIXATION -> "越屏注视 6 m 远目标 · 手机稳在 $distInt cm"
-            LabStage.COVER_TEST -> coverSteps.first().label
-            LabStage.PURSUIT -> "头部不动，双眼平滑跟随橙点"
-            else -> ""
-        }
+        val inBuffer = stageBufferMs > 0L
         _live.value = _live.value.copy(
             stageWaitingConfirm = false,
             farWaitingConfirm = false,
             readyHoldProgress = 0f,
             autoStartArmed = false,
-            prompt = runningPrompt,
+            inReactionBuffer = inBuffer,
+            remainingSec = stageNominalDurationSec(stage),
+            stageProgress = 0f,
+            prompt = if (inBuffer) "进入状态中，请保持注视…" else stageRunningPrompt(stage),
         )
     }
 
@@ -346,7 +369,7 @@ class StrabismusLabEngine(
     /** 显示刷新帧回调（由 Compose / SwiftUI 60Hz 帧时钟触发），写入真实绘制时间戳供 v0.8 解调。 */
     fun recordDisplayTick(hostTimeMs: Long, screenBrightness: Double = 1.0): Pair<Float, Double> {
         val stage = _live.value.stage
-        if (!stage.usesOpticalStimulus || stageWaiting) {
+        if (stageWaiting || hostTimeMs < stageStartMs) {
             return 1f to 1.0
         }
         val elapsedSec = max(0.0, (hostTimeMs - stageStartMs) / 1000.0)
@@ -525,6 +548,81 @@ class StrabismusLabEngine(
             "FPS_APPROX"
         }
         lastExposureSource = frameExposureSource
+
+        // 反应缓冲期（默认前 0.5s）：给受试者收手、锁瞳与进入状态的时间，此段帧保持 1:1 视频同步与硬件丢帧审计，但不参与任何分析计算
+        if (nowMs < stageStartMs) {
+            frameCounter++
+            val leftCenterBuf = leftEye?.irisPoints?.firstOrNull()
+            val rightCenterBuf = rightEye?.irisPoints?.firstOrNull()
+            val leftNormBuf = leftEye?.toNormalized()
+            val rightNormBuf = rightEye?.toNormalized()
+            frameLogs += LabFrameLog(
+                index = frameCounter,
+                timestampMs = nowMs,
+                elapsedSec = max(0.0, (nowMs - sessionStartMs) / 1000.0),
+                stage = stage,
+                valid = false,
+                rejectionReason = REACTION_BUFFER_REASON,
+                distanceCm = distCm,
+                fps = frame.fps,
+                yawDeg = pose?.yawDeg,
+                pitchDeg = pose?.pitchDeg,
+                rollDeg = pose?.rollDeg,
+                stimulusIntensity = if (stage.usesOpticalStimulus) 1.0 else 0.0,
+                stimulusCode = if (stage.usesOpticalStimulus) 1.0 else 0.0,
+                leftIrisX = leftCenterBuf?.x,
+                leftIrisY = leftCenterBuf?.y,
+                leftIrisDiameterPx = leftEye?.irisDiameterPx,
+                leftEar = leftEar,
+                leftVisibilityContrast = leftOpt?.irisVisibilityContrast,
+                rightIrisX = rightCenterBuf?.x,
+                rightIrisY = rightCenterBuf?.y,
+                rightIrisDiameterPx = rightEye?.irisDiameterPx,
+                rightEar = rightEar,
+                rightVisibilityContrast = rightOpt?.irisVisibilityContrast,
+                leftNormX = leftNormBuf?.first,
+                leftNormY = leftNormBuf?.second,
+                rightNormX = rightNormBuf?.first,
+                rightNormY = rightNormBuf?.second,
+                leftCandidateCount = leftCands.size,
+                rightCandidateCount = rightCands.size,
+                leftCandidates = leftCands,
+                rightCandidates = rightCands,
+                sourceTimestampMs = captureMeta?.sourceTimestampMs ?: frame.sourceElapsedRealtimeMs,
+                exposureSec = effectiveExposureSec,
+                exposureSource = frameExposureSource,
+            )
+            _live.value = _live.value.copy(
+                inReactionBuffer = true,
+                remainingSec = stageNominalDurationSec(stage),
+                stageProgress = 0f,
+                prompt = "进入状态中，请保持注视…",
+                warning = null,
+                faceDetected = leftEye != null && rightEye != null,
+                distanceCm = distCm,
+                distanceOk = distOk,
+                fps = frame.fps,
+                yawDeg = pose?.yawDeg,
+                pitchDeg = pose?.pitchDeg,
+                rollDeg = pose?.rollDeg,
+                sourceWidth = frame.sourceWidth,
+                sourceHeight = frame.sourceHeight,
+                leftIrisCenter = leftCenterBuf,
+                rightIrisCenter = rightCenterBuf,
+                leftIrisDiameterPx = leftEye?.irisDiameterPx ?: 0f,
+                rightIrisDiameterPx = rightEye?.irisDiameterPx ?: 0f,
+                leftVisibilityContrast = leftOpt?.irisVisibilityContrast,
+                rightVisibilityContrast = rightOpt?.irisVisibilityContrast,
+                leftCandidates = leftCands,
+                rightCandidates = rightCands,
+                stimulusIntensity = if (stage.usesOpticalStimulus) 1f else 0f,
+                stimulusCode = if (stage.usesOpticalStimulus) 1.0 else 0.0,
+                capturedFrames = frameCounter,
+                validFrames = validFrameCounter,
+            )
+            return null
+        }
+
         exposureSamplesSec += effectiveExposureSec
 
         val elapsedStageSec = max(0.0, (nowMs - stageStartMs) / 1000.0)
@@ -602,13 +700,15 @@ class StrabismusLabEngine(
         var stageFinished = false
         if (stage == LabStage.COVER_TEST) {
             val coverQuality = face != null && poseOk
-            val learn = coverIndex == 0 || coverSteps.getOrNull(coverIndex)?.covered == null
+            // 仅在等待动作且允许学习基线时更新正常基线，绝不在保持遮盖期把单眼遮盖状态学成基线
+            val learn = !coverHolding && (coverIndex == 0 || coverSteps.getOrNull(coverIndex)?.covered == null)
             val obs = coverDetector.observe(nowMs, face, coverQuality, learn, tolerateSingleFlicker = coverHolding)
-            if (coverHolding && coverIndex > 0) {
-                val prevSpec = coverSteps[coverIndex - 1]
+            if (coverHolding && coverIndex < coverSteps.size) {
+                val activeSpec = coverSteps[coverIndex]
                 val elapsedHold = nowMs - coverHoldStartMs
-                if (elapsedHold >= prevSpec.holdMs) {
+                if (elapsedHold >= activeSpec.holdMs) {
                     coverHolding = false
+                    coverIndex++
                     coverActionWaitStartMs = nowMs
                     if (coverIndex >= coverSteps.size) {
                         stageFinished = true
@@ -627,7 +727,7 @@ class StrabismusLabEngine(
                         confirmedAtMs = obs.confirmedAtMs,
                         source = "CAMERA",
                     )
-                    coverIndex++
+                    // 执行动作后先进入「保持」阶段（coverIndex 暂不自增），保持满 holdMs 再切至下一步指令
                     coverHolding = true
                     coverHoldStartMs = exactTime
                 }
@@ -745,12 +845,13 @@ class StrabismusLabEngine(
             }
             val remSec = if (stageTotalSec > 0.0) max(0, (stageTotalSec - elapsedStageSec).toInt() + 1) else 0
             val coverCue = if (stage == LabStage.COVER_TEST) {
-                if (coverHolding && coverIndex > 0) "保持：${coverSteps[coverIndex - 1].label}"
-                else coverSteps.getOrNull(coverIndex)?.label ?: "完成"
+                coverSteps.getOrNull(coverIndex)?.label ?: "完成"
             } else ""
             _live.value = _live.value.copy(
+                inReactionBuffer = false,
                 remainingSec = remSec,
                 stageProgress = progress,
+                prompt = stageRunningPrompt(stage),
                 warning = rejection,
                 faceDetected = leftEye != null && rightEye != null,
                 distanceCm = distCm,
@@ -801,23 +902,23 @@ class StrabismusLabEngine(
         val (briefTitle, briefBody, prompt) = when (stage) {
             LabStage.NEAR_FIXATION -> Triple(
                 "看近光码 · ${config.nearDurationSec} 秒",
-                "保持约 $distInt 厘米，盯住顶部闪烁白点，稳住即自动开始。",
-                "调整至 $distInt cm，稳住即自动开始",
+                if (canAuto) "保持约 $distInt 厘米，盯住顶部闪烁白点，稳住即自动开始。" else "调整至约 $distInt 厘米，准备好盯住顶部白点后点击「开始本环节」。",
+                if (canAuto) "调整至 $distInt cm，稳住即自动开始" else "调整至 $distInt cm，准备好后点击开始",
             )
             LabStage.FAR_FIXATION -> Triple(
                 "看远越屏 · ${config.farDurationSec} 秒",
-                "手机保持 $distInt 厘米略低于视线，越过屏幕盯住 6 米外固定目标后点击开始。",
+                "手机保持 $distInt 厘米略低于视线，越过屏幕盯住 6 米外固定目标后点击「开始本环节」。",
                 "手机稳在 $distInt cm，找好 6 m 目标后点击开始",
             )
             LabStage.COVER_TEST -> Triple(
                 "动态遮盖 · ${coverSteps.size} 步",
-                "保持 $distInt 厘米看顶部常亮白点，按提示遮右眼、放开、遮左眼、放开。",
-                "保持 $distInt cm，稳住即自动进入遮盖",
+                if (canAuto) "保持 $distInt 厘米看顶部常亮白点，按提示遮右眼、放开、遮左眼、放开。" else "保持 $distInt 厘米看顶部白点，准备好按语音依次遮右眼、放开、遮左眼、放开后点击「开始本环节」。",
+                if (canAuto) "保持 $distInt cm，稳住即自动进入遮盖" else "保持 $distInt cm，准备好后点击开始",
             )
             LabStage.PURSUIT -> Triple(
                 "平滑追踪 · ${config.pursuitDurationSec} 秒",
-                "保持 $distInt 厘米且头部不动，双眼平滑跟随橙色圆点。",
-                "保持 $distInt cm 且头部不动，稳住即开始",
+                if (canAuto) "保持 $distInt 厘米且头部不动，双眼平滑跟随橙色圆点。" else "保持 $distInt 厘米且头部不动，准备好双眼跟随橙点后点击「开始本环节」。",
+                if (canAuto) "保持 $distInt cm 且头部不动，稳住即开始" else "保持 $distInt cm 且头部不动，准备好后点击开始",
             )
             else -> Triple("", "", "")
         }
@@ -829,6 +930,7 @@ class StrabismusLabEngine(
             stageProgress = 0f,
             stageWaitingConfirm = stageWaiting,
             farWaitingConfirm = stage == LabStage.FAR_FIXATION && stageWaiting,
+            inReactionBuffer = false,
             stageBriefingTitle = briefTitle,
             stageBriefingBody = briefBody,
             prompt = prompt,
@@ -875,7 +977,7 @@ class StrabismusLabEngine(
         val chipSec = config.chipDurationMs / 1000.0
 
         // 双端屏幕绘制将白点逻辑直径限制在 <=140 pt/dp（约 22.2 mm），光学预算使用有效显示直径避免高估预期斑径 50%
-        val effectiveStimulusMm = min(config.stimulusDiameterMm, 140.0 / 6.3)
+        val effectiveStimulusMm = min(config.stimulusDiameterMm, 220.0 / 6.05)
 
         fun analyzeEye(
             stage: LabStage,
@@ -1386,11 +1488,14 @@ class StrabismusLabEngine(
             (nearHStable && nearH >= StrabismusProtocol.HIGH_H_PRISM) ||
                 (nearH - nearHCi >= StrabismusProtocol.HIGH_H_PRISM)
             )
-        // 无头托前置相机下 MediaPipe 上下眼睑微遮可能引入 ~2–3px 垂直微差，垂直显斜门槛需满足 ≥ 6.0Δ 且统计显著
-        val nearVThreshold = 6.0
+        // 无头托前置相机下垂直方向受上下眼睑遮挡及镜片折射影响（σ_geom VDE ≈ 4.8Δ），
+        // 垂直高风险门槛结合 σ_geom 不确定度底噪设定为 ≥ 8.0Δ 且统计显著，杜绝无头托/戴镜假阳性
+        val nearVThreshold = 8.0
+        val nearVSigmaFloor = (nearMetrics?.sigmaGeomVdePrism ?: 0.0) * 0.75
+        val nearVMargin = max(nearVCi, nearVSigmaFloor)
         val nearVAbnormal = nearReady && (
-            (nearVStable && nearV >= nearVThreshold) ||
-                (nearV - nearVCi >= nearVThreshold)
+            (nearVStable && nearV >= nearVThreshold && nearV - nearVMargin >= 5.0) ||
+                (nearV - nearVMargin >= nearVThreshold)
             )
         val nearAbnormal = nearHAbnormal || nearVAbnormal
         val nearUncertain = nearReady && !nearAbnormal && (nearH >= StrabismusProtocol.HIGH_H_PRISM || nearV >= nearVThreshold)
@@ -1411,15 +1516,17 @@ class StrabismusLabEngine(
         val triggerDesc = when {
             nearHAbnormal && nearVAbnormal -> "看近 3D HDE ${fmt1(nearH)}Δ / VDE ${fmt1(nearV)}Δ"
             nearHAbnormal -> "看近 3D HDE ${fmt1(nearH)}Δ (±${fmt1(nearHCi)})"
-            nearVAbnormal -> "看近 3D VDE ${fmt1(nearV)}Δ (±${fmt1(nearVCi)})"
-            nearUncertain -> "看近 3D VDE ${fmt1(nearV)}Δ ± ${fmt1(nearVCi)}Δ 波动较大"
+            nearVAbnormal -> "看近 3D VDE ${fmt1(nearV)}Δ (±${fmt1(nearVMargin)})"
+            nearUncertain && nearH >= StrabismusProtocol.HIGH_H_PRISM -> "看近 3D HDE ${fmt1(nearH)}Δ ± ${fmt1(nearHCi)}Δ 波动较大"
+            nearUncertain -> "看近 3D VDE ${fmt1(nearV)}Δ ± ${fmt1(nearVMargin)}Δ 波动较大"
             else -> "看近 3D HDE ${fmt1(nearH)}Δ"
         }
 
         val codeScore = listOfNotNull(nearL, nearR, farL, farR).let { list ->
             if (list.isEmpty()) 0.0 else list.count { it.codeVerified }.toDouble() / list.size
         }
-        val validRatio = if (frameCounter > 0) validFrameCounter.toDouble() / frameCounter else 0.0
+        val measuredFrameCount = frameLogs.count { it.rejectionReason != REACTION_BUFFER_REASON }
+        val validRatio = if (measuredFrameCount > 0) validFrameCounter.toDouble() / measuredFrameCount else 0.0
         val confidenceScore = (0.45 * validRatio + 0.40 * codeScore + 0.15 * (if (nearReady) 1.0 else 0.0)).coerceIn(0.0, 1.0)
 
         val notes = buildList {
@@ -1431,13 +1538,21 @@ class StrabismusLabEngine(
                 val qTag = nm.physicalQualityScore?.let { " · 物理质量 ${fmt2(it)}" } ?: ""
                 val h3d = nm.hde3dPrism?.let { "3D HDE ${fmt1(it)}Δ$sigmaTag / VDE ${fmt1(nm.vde3dPrism ?: 0.0)}Δ" }
                 val hLin = nm.hdePrism?.let { "线性 ${fmt1(it)}Δ" }
-                add("看近眼位：${listOfNotNull(h3d, hLin).joinToString("（对照 ") + if (h3d != null && hLin != null) "）" else ""}，有效 ${nm.validBinocularFrames} 帧（$onTag · $ver$qTag）")
+                val detail = listOfNotNull(h3d, hLin).let { items ->
+                    when {
+                        items.isEmpty() -> "有效双目帧不足"
+                        h3d != null && hLin != null -> "$h3d（对照 $hLin）"
+                        else -> items.joinToString(" / ")
+                    }
+                }
+                add("看近眼位：$detail，有效 ${nm.validBinocularFrames} 帧（$onTag · $ver$qTag）")
             }
             farMetrics?.let { fm ->
                 val sigmaTag = fm.sigmaGeomHdePrism?.let { " ±σ ${fmt1(it)}Δ" } ?: ""
                 val h3d = fm.hde3dPrism?.let { "3D HDE ${fmt1(it)}Δ$sigmaTag / VDE ${fmt1(fm.vde3dPrism ?: 0.0)}Δ" }
                 val hLin = fm.hdePrism?.let { "线性 ${fmt1(it)}Δ" }
-                add("看远眼位：${listOfNotNull(h3d, hLin).joinToString(" / ")}，有效 ${fm.validBinocularFrames} 帧")
+                val detail = listOfNotNull(h3d, hLin).joinToString(" / ").ifBlank { "未通过双眼光码验证" }
+                add("看远眼位：$detail，有效 ${fm.validBinocularFrames} 帧")
             }
             if (coverSummary.events.isNotEmpty()) {
                 val tropiaTxt = coverSummary.tropiaMedianPrism?.let { "显斜对侧 ${fmt1(it)}Δ" } ?: "显斜 —"

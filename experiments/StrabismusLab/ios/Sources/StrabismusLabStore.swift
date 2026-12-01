@@ -72,7 +72,8 @@ final class StrabismusLabStore: ObservableObject {
         lightOffsetYMm: 27.0,
         targetDistanceCm: 25.0,
         distanceToleranceCm: 3.0,
-        autoStartWhenReady: true
+        autoStartWhenReady: false,
+        reactionBufferMs: 500
     )
     @Published var live: LabLiveState = LabLiveState(
         stage: .idle, stageIndex: 0, totalStages: 2, remainingSec: 0, stageProgress: 0,
@@ -87,7 +88,8 @@ final class StrabismusLabStore: ObservableObject {
         stimulusIntensity: 1, stimulusCode: 1, pursuitTargetX: 0.5, pursuitTargetY: 0.5,
         coverStepIndex: 0, coverStepTotal: 4, coverInstruction: "", coverHolding: false,
         capturedFrames: 0, validFrames: 0, searchRadiusFraction: 0.80,
-        targetDistanceCm: 25.0, readyHoldProgress: 0, autoStartArmed: false
+        targetDistanceCm: 25.0, readyHoldProgress: 0, autoStartArmed: false,
+        inReactionBuffer: false
     )
     @Published var showPreviewOverlay = true
     @Published var recordVideo = true
@@ -540,7 +542,8 @@ final class StrabismusLabStore: ObservableObject {
             lightOffsetYMm: config.lightOffsetYMm,
             targetDistanceCm: datasetTargetDistance.cm,
             distanceToleranceCm: Self.datasetDistanceToleranceCm,
-            autoStartWhenReady: false
+            autoStartWhenReady: false,
+            reactionBufferMs: 0
         )
 
         datasetActiveSampleId = sampleId
@@ -997,17 +1000,18 @@ final class StrabismusLabStore: ObservableObject {
             feedback.play(.count)
         }
 
-        // 3) 动态遮盖动作识别确认与下一步指令播报
+        // 3) 动态遮盖：报当前动作 -> 识别后播报“保持” -> 保持结束切下一步再播报下一动作
         if state.stage == .coverTest {
-            if state.coverStepIndex != lastCoverStepIndex && !state.coverInstruction.isEmpty {
-                lastCoverStepIndex = state.coverStepIndex
-                lastCoverHolding = state.coverHolding
-                feedback.play(.tick)
-                feedback.speak(state.coverInstruction, interrupt: true)
-            } else if state.coverHolding && !lastCoverHolding {
+            if state.coverHolding && !lastCoverHolding {
                 lastCoverHolding = true
+                lastCoverStepIndex = state.coverStepIndex
                 feedback.play(.confirm)
                 feedback.speak("保持", interrupt: true)
+            } else if !state.coverHolding && state.coverStepIndex != lastCoverStepIndex && !state.coverInstruction.isEmpty {
+                lastCoverHolding = false
+                lastCoverStepIndex = state.coverStepIndex
+                feedback.play(.tick)
+                feedback.speak(state.coverInstruction, interrupt: true)
             } else if !state.coverHolding && lastCoverHolding {
                 lastCoverHolding = false
             }

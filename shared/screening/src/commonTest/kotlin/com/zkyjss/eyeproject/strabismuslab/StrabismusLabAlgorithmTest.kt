@@ -916,6 +916,7 @@ class StrabismusLabAlgorithmTest {
             includePursuit = false,
             lightOffsetXMm = 1.5,
             lightOffsetYMm = 21.0,
+            reactionBufferMs = 0L,
         )
         val engine = StrabismusLabEngine(platformName = "TestOS", deviceModel = "RefPhone-1")
         engine.configureAuditContext(
@@ -1070,6 +1071,7 @@ class StrabismusLabAlgorithmTest {
             includeFar = false,
             includeCover = false,
             includePursuit = false,
+            reactionBufferMs = 0L,
         )
         val engine = StrabismusLabEngine(platformName = "iOS 18.2", deviceModel = "iPhone16,2")
         engine.configureAuditContext(appVersion = "0.9.5 (6)", gitCommit = "ios-bundle", clockDomain = "ProcessInfo.systemUptime")
@@ -1302,13 +1304,16 @@ class StrabismusLabAlgorithmTest {
         assertEquals(26, defaultCfg.withPreset(LabProtocolPreset.CLINICAL_CORE).estimatedDurationSec)
         assertEquals(35, defaultCfg.withPreset(LabProtocolPreset.FULL_LAB).estimatedDurationSec)
 
-        // 验证 25cm 稳态自动开测（看近 0.8s 自动启动）且看远仍保持手动确认、遮盖为紧凑 4 步
+        // 默认关闭自动抢跑（autoStartWhenReady=false），每个环节均需点击确认，且包含 500ms 反应缓冲期
+        assertFalse(defaultCfg.autoStartWhenReady)
+        assertEquals(500L, defaultCfg.reactionBufferMs)
+
         val engine = StrabismusLabEngine(platformName = "Test", deviceModel = "Sim")
         val cfg = defaultCfg.withPreset(LabProtocolPreset.CLINICAL_CORE)
         engine.startSession(cfg, nowMs = 1_000L)
         assertEquals(LabStage.NEAR_FIXATION, engine.live.value.stage)
         assertTrue(engine.live.value.stageWaitingConfirm)
-        assertTrue(engine.live.value.autoStartArmed)
+        assertFalse(engine.live.value.autoStartArmed)
         assertEquals(4, engine.live.value.coverStepTotal)
 
         // irisDiameter = 11.7mm * f / 250mm -> f=2200 => irisPx ≈ 103px 对应 25.0 cm
@@ -1343,21 +1348,144 @@ class StrabismusLabAlgorithmTest {
             analysisElapsedRealtimeMs = tMs,
         )
 
-        // 连续 30 帧（~1.0s）稳在 25cm，看近阶段应自动退出 waiting 进入采集
-        for (i in 0 until 30) {
+        // 默认即使连续 40 帧（~1.3s）稳在 25cm，看近也不应自动抢跑，必须等受试者点击确认
+        for (i in 0 until 40) {
             engine.onFrame(frameAt(1_000L + i * 33L), focalLengthPx = 2200f, nowMs = 1_000L + i * 33L)
         }
-        assertFalse(engine.live.value.stageWaitingConfirm, "25cm 稳态满 0.8s 应自动开始看近")
+        assertTrue(engine.live.value.stageWaitingConfirm, "默认流程下，看近在点击确认前绝不因距离到位而直接开始")
 
-        // 切至看远阶段：应保持手动确认（不抢跑）
-        engine.skipCurrentStage(nowMs = 2_500L)
+        // 点击确认后，进入 500ms 反应缓冲期（不记录到显示事件，也不计入有效分析帧）
+        val confirmMs = 2_400L
+        engine.confirmStageReady(nowMs = confirmMs)
+        assertFalse(engine.live.value.stageWaitingConfirm)
+        assertTrue(engine.live.value.inReactionBuffer)
+        for (i in 0 until 15) {
+            val tMs = confirmMs + i * 33L // +0..462ms，全在 500ms 反应缓冲期内
+            engine.recordDisplayTick(tMs, 1.0)
+            engine.onFrame(frameAt(tMs), focalLengthPx = 2200f, nowMs = tMs)
+            assertTrue(engine.live.value.inReactionBuffer)
+            assertEquals(0, engine.live.value.validFrames)
+        }
+        // 越过 500ms 缓冲后，正式开始计测
+        val activeStartMs = confirmMs + 500L
+        engine.recordDisplayTick(activeStartMs, 1.0)
+        engine.onFrame(frameAt(activeStartMs), focalLengthPx = 2200f, nowMs = activeStartMs)
+        assertFalse(engine.live.value.inReactionBuffer)
+        assertEquals(1, engine.live.value.validFrames)
+
+        // 切至看远与遮盖阶段：均须等待手动确认
+        engine.skipCurrentStage(nowMs = 3_000L)
         assertEquals(LabStage.FAR_FIXATION, engine.live.value.stage)
         assertTrue(engine.live.value.stageWaitingConfirm)
-        assertFalse(engine.live.value.autoStartArmed, "看远越屏需受试者找到 6m 目标，不应自动抢跑")
+        assertFalse(engine.live.value.autoStartArmed)
         for (i in 0 until 40) {
-            engine.onFrame(frameAt(2_600L + i * 33L), focalLengthPx = 2200f, nowMs = 2_600L + i * 33L)
+            engine.onFrame(frameAt(3_100L + i * 33L), focalLengthPx = 2200f, nowMs = 3_100L + i * 33L)
         }
         assertTrue(engine.live.value.stageWaitingConfirm, "看远阶段未手动确认前不应自动开始")
+
+        // 验证显式开启 autoStartWhenReady=true 时仍兼容稳态自动开测（看远除外）
+        val autoEngine = StrabismusLabEngine(platformName = "Test", deviceModel = "Sim")
+        autoEngine.startSession(cfg.copy(autoStartWhenReady = true), nowMs = 1_000L)
+        assertTrue(autoEngine.live.value.autoStartArmed)
+        for (i in 0 until 30) {
+            autoEngine.onFrame(frameAt(1_000L + i * 33L), focalLengthPx = 2200f, nowMs = 1_000L + i * 33L)
+        }
+        assertFalse(autoEngine.live.value.stageWaitingConfirm, "显式开启 autoStartWhenReady=true 时稳态 0.8s 应自动开始")
+
+        val interim = engine.stopAndBuildReport(nowMs = 4_500L)
+        assertTrue(interim.frames.any { it.stage == LabStage.NEAR_FIXATION && it.rejectionReason == "反应缓冲期" && !it.valid })
+        assertTrue(interim.displayEvents.none { it.stage == LabStage.NEAR_FIXATION && it.hostTimeSec < activeStartMs / 1000.0 - 0.001 })
+    }
+
+    @Test
+    fun coverStepIndexStaysDuringHoldThenAdvancesToNextActionAfterHoldExpires() {
+        val engine = StrabismusLabEngine(platformName = "Test", deviceModel = "Sim")
+        val cfg = LabProtocolConfig(
+            includeNear = false,
+            includeFar = false,
+            includeCover = true,
+            includePursuit = false,
+            reactionBufferMs = 0L,
+        )
+        engine.startSession(cfg, nowMs = 10_000L)
+        assertTrue(engine.live.value.stageWaitingConfirm)
+        engine.confirmStageReady(nowMs = 10_000L)
+        assertEquals(0, engine.live.value.coverStepIndex)
+        assertFalse(engine.live.value.coverHolding)
+        assertEquals("请遮住右眼", engine.live.value.coverInstruction)
+
+        fun buildFrame(tMs: Long, rightCovered: Boolean): FaceLandmarkFrame {
+            val lEye = EyeLandmarks(
+                "LEFT",
+                listOf(Point2f(350f, 500f), Point2f(375f, 482f), Point2f(425f, 482f), Point2f(450f, 500f), Point2f(425f, 518f), Point2f(375f, 518f)),
+                listOf(Point2f(400f, 500f)),
+                90f,
+            )
+            val rEye = EyeLandmarks(
+                "RIGHT",
+                listOf(Point2f(650f, 500f), Point2f(675f, 482f), Point2f(725f, 482f), Point2f(750f, 500f), Point2f(725f, 518f), Point2f(675f, 518f)),
+                listOf(Point2f(700f, 500f)),
+                90f,
+            )
+            return FaceLandmarkFrame(
+                faces = listOf(
+                    FaceMetrics(
+                        faceBox = BoundingBox(200f, 300f, 900f, 900f),
+                        leftEye = lEye,
+                        rightEye = rEye,
+                        leftOptical = OpticalEyeMeasurement(lEye.irisPoints.first(), Point2f(400f, 495f), 90f, 30f, 90f, null, irisVisibilityContrast = 60f),
+                        rightOptical = OpticalEyeMeasurement(
+                            rEye.irisPoints.first(),
+                            if (rightCovered) null else Point2f(700f, 495f),
+                            90f,
+                            30f,
+                            if (rightCovered) 0f else 90f,
+                            if (rightCovered) "遮盖" else null,
+                            irisVisibilityContrast = if (rightCovered) 0f else 60f,
+                        ),
+                        headPose = HeadPoseEstimate(0f, 0f, 0f),
+                    ),
+                ),
+                sourceWidth = 1080,
+                sourceHeight = 1920,
+                timestampMillis = tMs,
+                detectionLatencyMillis = 8L,
+                fps = 30f,
+                analysisElapsedRealtimeMs = tMs,
+            )
+        }
+
+        // 先建立双眼正常基线（0..900ms）
+        var tMs = 10_000L
+        for (i in 0 until 28) {
+            tMs = 10_000L + i * 33L
+            engine.onFrame(buildFrame(tMs, rightCovered = false), focalLengthPx = 2200f, nowMs = tMs)
+        }
+        assertEquals(0, engine.live.value.coverStepIndex)
+        assertFalse(engine.live.value.coverHolding)
+
+        // 用户按提示遮住右眼 -> 识别后立即进入 coverHolding=true（播报"保持"），且 coverStepIndex 仍停在 0 不抢先切步
+        var enteredHoldAtMs: Long? = null
+        for (i in 0 until 25) {
+            tMs += 33L
+            engine.onFrame(buildFrame(tMs, rightCovered = true), focalLengthPx = 2200f, nowMs = tMs)
+            if (engine.live.value.coverHolding && enteredHoldAtMs == null) {
+                enteredHoldAtMs = tMs
+                assertEquals(0, engine.live.value.coverStepIndex, "识别遮盖进入保持时 stepIndex 不应提前自增")
+                assertEquals("请遮住右眼", engine.live.value.coverInstruction)
+            }
+        }
+        assertNotNull(enteredHoldAtMs, "应稳定识别右眼遮盖并进入保持态")
+
+        // 持续保持直到 1500ms 结束，此时才切到下一步“移开遮盖，双眼注视”
+        for (i in 0 until 60) {
+            tMs += 33L
+            engine.onFrame(buildFrame(tMs, rightCovered = true), focalLengthPx = 2200f, nowMs = tMs)
+            if (!engine.live.value.coverHolding && engine.live.value.coverStepIndex == 1) break
+        }
+        assertFalse(engine.live.value.coverHolding)
+        assertEquals(1, engine.live.value.coverStepIndex)
+        assertEquals("移开遮盖，双眼注视", engine.live.value.coverInstruction)
     }
 
     @Test
@@ -1686,5 +1814,121 @@ class StrabismusLabAlgorithmTest {
         assertEquals(32.0, defaultCfg.stimulusDiameterMm)
         assertEquals(2.8, defaultCfg.fixationDotDiameterMm)
         assertEquals(27.0, defaultCfg.lightOffsetYMm)
+    }
+
+    @Test
+    fun ptmfTopKTemporalSelectionBeatsStrongerNonCodedArcAndLocksVerticalRefine() {
+        // 复现真机 SUBJ-002 戴镜看远左眼故障场景：
+        // 1) 在 0.80R 内存在更强的非编码慢漂移亮斑（如镜框/上眼睑在前半段偶然 ON 偏多的亮弧，幅值 26）；
+        // 2) 同时在 (-0.05, +0.18) 存在稍弱但严格遵循 m-序列的真实角膜映光（幅值 14）；
+        // 要求 Top-5 前半段时域相关甄别准确选中真映光，且水平虹膜精修严格锁死 dy = 0 不乱推垂直眼位。
+        val n = 96
+        val halfRadius = 1.6f
+        val halfN = n * 0.5
+        val rPx = halfN / halfRadius.toDouble()
+        val startSec = 20.0
+        val durationSec = 8.0
+        val chipSec = 0.125
+        val scheme = LabCodingScheme.M_SEQUENCE
+        val trueLagSec = 5.0 / 60.0
+
+        val events = (0 until 480).map { i ->
+            val elapsed = i / 60.0
+            val code = StimulusCodeV8.codeValue(elapsed, chipSec, scheme)
+            LabDisplayEvent(
+                hostTimeSec = startSec + elapsed,
+                callbackHostTimeSec = startSec + elapsed,
+                intensity = if (code > 0.0) 1.0 else 0.0,
+                code = code,
+                chip = (elapsed / chipSec).toInt(),
+                elapsedSec = elapsed,
+            )
+        }
+
+        val glintRelX = -0.05
+        val glintRelY = +0.18
+        val fakeRelX = -0.34
+        val fakeRelY = -0.15
+
+        fun renderPatch(lightOn: Boolean, fakeDriftAmp: Double): NormalizedEyePatch {
+            val pixels = ByteArray(n * n)
+            val gx = halfN + glintRelX * rPx
+            val gy = halfN + glintRelY * rPx
+            val fx = halfN + fakeRelX * rPx
+            val fy = halfN + fakeRelY * rPx
+            for (y in 0 until n) {
+                for (x in 0 until n) {
+                    val dIris = kotlin.math.hypot(x - halfN, y - halfN)
+                    var v = if (dIris <= rPx) 40.0 else 150.0
+                    // 模拟非编码强漂移亮斑（随缓慢头动起伏，不遵循 8Hz m-序列）
+                    val df2 = (x - fx) * (x - fx) + (y - fy) * (y - fy)
+                    v += fakeDriftAmp * kotlin.math.exp(-df2 / (2.0 * 1.4 * 1.4))
+                    if (lightOn) {
+                        val dg2 = (x - gx) * (x - gx) + (y - gy) * (y - gy)
+                        v += 14.0 * kotlin.math.exp(-dg2 / (2.0 * 1.2 * 1.2))
+                    }
+                    pixels[y * n + x] = v.toInt().coerceIn(0, 255).toByte()
+                }
+            }
+            return NormalizedEyePatch(size = n, halfRadius = halfRadius, pixels = pixels)
+        }
+
+        fun buildSeries(hasRealGlint: Boolean): List<GlintObservationFrame> = (0 until 240).map { i ->
+            val host = startSec + i / 30.0
+            val elapsed = host - startSec
+            val on = hasRealGlint && StimulusCodeV8.codeValue((elapsed - trueLagSec).coerceAtLeast(0.0), chipSec, scheme) > 0.0
+            // 构造强非编码慢漂移（让它在前半段恰好在 1.5..3.5s 明显变亮，拉高其 ON-OFF 均值差但 8Hz 编码相关性低）
+            val fakeAmp = if (elapsed in 1.5..3.5) 28.0 else 4.0
+            GlintObservationFrame(
+                frameIndex = i + 1,
+                hostTimeSec = host,
+                irisCenterX = 920.0,
+                irisCenterY = 2100.0,
+                irisRadiusPx = 60.0,
+                distanceCm = 24.0,
+                exposureSec = 0.020,
+                visible = true,
+                candidates = emptyList(),
+                normalizedPatch = renderPatch(lightOn = on, fakeDriftAmp = fakeAmp),
+                eyeOpen = true,
+            )
+        }
+
+        val (leftReal, _) = CornealCodePtmfAnalyzer.analyzePair(
+            leftFrames = buildSeries(hasRealGlint = true),
+            rightFrames = buildSeries(hasRealGlint = true),
+            displayEvents = events,
+            startHostTimeSec = startSec,
+            durationSec = durationSec,
+            chipSec = chipSec,
+            scheme = scheme,
+            stimulusDiameterMm = 32.0,
+            searchRadiusFraction = 0.80f,
+            fps = 30,
+        )
+        assertNotNull(leftReal)
+        assertTrue(
+            leftReal.codeVerified,
+            "存在更强非编码漂移亮斑时，Top-5 时域筛选应锁定真映光并通过 63 错码留出验证: tr=${leftReal.trainCorrelation}, ho=${leftReal.heldOutCorrelation}, wr=${leftReal.maxWrongCodeCorrelation}",
+        )
+        assertTrue(abs((leftReal.referenceRelX ?: 0.0) - glintRelX) < 0.06, "refX=${leftReal.referenceRelX}")
+        assertTrue(abs((leftReal.referenceRelY ?: 0.0) - glintRelY) < 0.06, "refY=${leftReal.referenceRelY}")
+        assertEquals(0.0, leftReal.irisRefineRelY ?: 0.0, 1e-9, "水平虹膜精修必须严格锁死 dy=0")
+
+        // 阴性对照：仅有强非编码慢漂移亮斑、无真映光时，绝不可误通过
+        val (leftNull, _) = CornealCodePtmfAnalyzer.analyzePair(
+            leftFrames = buildSeries(hasRealGlint = false),
+            rightFrames = buildSeries(hasRealGlint = false),
+            displayEvents = events,
+            startHostTimeSec = startSec,
+            durationSec = durationSec,
+            chipSec = chipSec,
+            scheme = scheme,
+            stimulusDiameterMm = 32.0,
+            searchRadiusFraction = 0.80f,
+            fps = 30,
+        )
+        assertNotNull(leftNull)
+        assertFalse(leftNull.codeVerified, "无真映光阴性对照绝不应误通过: ho=${leftNull.heldOutCorrelation}, wr=${leftNull.maxWrongCodeCorrelation}")
     }
 }

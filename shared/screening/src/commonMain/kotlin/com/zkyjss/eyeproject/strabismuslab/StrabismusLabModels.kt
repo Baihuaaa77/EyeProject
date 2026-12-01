@@ -89,8 +89,10 @@ data class LabProtocolConfig(
     val targetDistanceCm: Float = 25f,
     /** 目标距离绿色容差（±cm）。 */
     val distanceToleranceCm: Float = 3.0f,
-    /** 距离与头姿到位稳住后自动开始本阶段（看远越屏仍需确认），避免戳屏引起手机抖动。 */
-    val autoStartWhenReady: Boolean = true,
+    /** 是否开启稳态自动开始；默认 false，每个新环节进入前需主动点击确认，留给受试者充分反应与准备时间。 */
+    val autoStartWhenReady: Boolean = false,
+    /** 每个环节点击开始后的反应缓冲时长（ms，默认 500 ms），缓冲期内不计入任何光学/轨迹/遮盖分析。 */
+    val reactionBufferMs: Long = 500L,
 ) {
     val activeStages: List<LabStage>
         get() = buildList {
@@ -370,7 +372,7 @@ data class LabSessionReport(
     val sessionId: String,
     val createdAtMs: Long,
     val schemaVersion: Int = 2,
-    val algorithmVersion: String = "strabismus-lab-v1.0.3-ptmf-limb",
+    val algorithmVersion: String = "strabismus-lab-v1.0.4-ptmf-limb",
     val sessionStatus: LabSessionStatus = LabSessionStatus.COMPLETED,
     val terminationReason: String? = null,
     val platform: String = "Android",

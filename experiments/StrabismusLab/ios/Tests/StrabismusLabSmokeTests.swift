@@ -26,13 +26,16 @@ final class StrabismusLabSmokeTests: XCTestCase {
             lightOffsetYMm: 27.0,
             targetDistanceCm: 25.0,
             distanceToleranceCm: 3.0,
-            autoStartWhenReady: true
+            autoStartWhenReady: false,
+            reactionBufferMs: 500
         )
         XCTAssertEqual(cfg.searchRadiusFraction, 0.80, accuracy: 0.0001)
         XCTAssertEqual(cfg.targetDistanceCm, 25.0, accuracy: 0.0001)
         XCTAssertEqual(cfg.stimulusDiameterMm, 32.0, accuracy: 0.0001)
         XCTAssertEqual(cfg.fixationDotDiameterMm, 2.8, accuracy: 0.0001)
         XCTAssertEqual(cfg.lightOffsetYMm, 27.0, accuracy: 0.0001)
+        XCTAssertFalse(cfg.autoStartWhenReady)
+        XCTAssertEqual(cfg.reactionBufferMs, 500)
         XCTAssertEqual(cfg.activeStages.count, 2)
         XCTAssertEqual(cfg.withPreset(preset: .fullLab).activeStages.count, 4)
         XCTAssertEqual(StrabismusLabStore.defaultLightOffsetXMm(for: "iPhone15,2"), 7.3, accuracy: 0.01)
