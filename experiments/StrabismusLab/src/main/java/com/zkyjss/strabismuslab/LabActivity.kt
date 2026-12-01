@@ -675,28 +675,41 @@ private fun CaptureStageScreen(
             .background(LabColors.stimulusBlack)
             .safeDrawingPadding(),
     ) {
-        // 顶部贴近前置摄像头的光学编码白点（纯黑画布，真实 0% 灭灯；中心 2.8 mm 实心黑点锁定注视）
-        if (live.stage.usesOpticalStimulus && !live.stageWaitingConfirm) {
+        // 顶部贴近前置摄像头的光学编码白点（纯黑画布，真实 0% 灭灯；ON/OFF/STEADY 全程保持中心低亮度微固视点与外定位细环；DARK 阴性对照保留绝对纯黑）
+        val isDarkControl = config.codingScheme == LabCodingScheme.DARK && !live.stage.forcesSteadyStimulus
+        if (live.stage.usesOpticalStimulus && !live.stageWaitingConfirm && !isDarkControl) {
             val lum = if (live.stage.forcesSteadyStimulus) 1f else renderedIntensity.coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 6.dp)
-                    .size(dotDiameterDp),
+                    .padding(top = 1.dp)
+                    .size(dotDiameterDp + 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    val dotRadiusPx = with(density) { (dotDiameterDp / 2f).toPx() }
+                    if (live.stage != LabStage.FAR_FIXATION) {
+                        drawCircle(
+                            color = LabColors.accent.copy(alpha = 0.45f),
+                            radius = with(density) { ((dotDiameterDp + 10.dp) / 2f).toPx() },
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = with(density) { 1.5.dp.toPx() }),
+                        )
+                    }
                     if (lum > 0.005f) {
-                        drawCircle(color = Color(lum, lum, lum, 1f))
+                        drawCircle(color = Color(lum, lum, lum, 1f), radius = dotRadiusPx)
                     }
                     if (live.stage != LabStage.FAR_FIXATION && fixDiameterDp.value >= 4f) {
                         val fixRadiusPx = with(density) { (fixDiameterDp / 2f).toPx() }
                         drawCircle(color = LabColors.stimulusBlack, radius = fixRadiusPx)
-                        if (lum > 0.5f) {
-                            drawCircle(color = LabColors.accent.copy(alpha = 0.75f), radius = 3f)
-                        }
-                    } else if (lum > 0.5f && live.stage != LabStage.FAR_FIXATION) {
-                        drawCircle(color = LabColors.accent.copy(alpha = 0.45f), radius = 3f)
+                        drawCircle(
+                            color = LabColors.accent.copy(alpha = 0.65f),
+                            radius = with(density) { 1.25.dp.toPx() },
+                        )
+                    } else if (live.stage != LabStage.FAR_FIXATION) {
+                        drawCircle(
+                            color = LabColors.accent.copy(alpha = 0.55f),
+                            radius = with(density) { 1.25.dp.toPx() },
+                        )
                     }
                 }
             }

@@ -259,6 +259,10 @@ data class CornealCodeV8Result(
     val irisRefineRelX: Double? = null,
     val irisRefineRelY: Double? = null,
     val irisRefineScore: Double? = null,
+    /** 同眼内空间分离（≥0.16R）次强同码竞争峰相对于主峰的留出相关性比值（0..1，>=0.75 触发双生模糊拒判）。 */
+    val competingCodeAmbiguity: Double? = null,
+    /** 问题一光学尺度/竞争门控拒判原因（如 BROAD_GLARE_SPOT / DUAL_CODED_AMBIGUITY），null 表示未触发拒判。 */
+    val opticalGateRejection: String? = null,
     val analysisMethod: String = "v8-candidate",
 )
 

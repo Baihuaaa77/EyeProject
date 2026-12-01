@@ -362,38 +362,42 @@ struct LabCaptureStageView: View {
                     .onAppear { store.onDisplayTick() }
                     .onChange(of: context.date) { _ in store.onDisplayTick() }
 
-                // 顶部贴近前摄的纯白实心编码白点（P0-2：静态 32 mm 固定尺寸 + 中心 2.8 mm 黑点固视，面积占比 <0.8%）
+                // 顶部贴近前摄的纯白实心编码白点（P0-2：静态 32 mm 固定尺寸 + 中心 2.8 mm 黑点固视；全黑阴性对照 DARK 下保持整屏绝对纯黑）
                 if store.live.stage.usesOpticalStimulus && !store.live.stageWaitingConfirm {
-                    let lum = store.live.stage.forcesSteadyStimulus ? 1.0 : Double(min(1, max(0, store.renderedIntensity)))
+                    let isDarkControl = store.config.codingScheme == .dark && !store.live.stage.forcesSteadyStimulus
+                    let lum = isDarkControl ? 0.0 : (store.live.stage.forcesSteadyStimulus ? 1.0 : Double(min(1, max(0, store.renderedIntensity))))
                     let dotPt = CGFloat(min(220, max(28, store.config.stimulusDiameterMm * 6.05)))
                     let fixPt = CGFloat(min(26, max(0, store.config.fixationDotDiameterMm * 6.05)))
-                    VStack {
-                        ZStack {
-                            if store.live.stage != .farFixation {
-                                Circle()
-                                    .stroke(LabPalette.accent.opacity(0.45), lineWidth: 1.5)
-                                    .frame(width: dotPt + 10, height: dotPt + 10)
-                            }
-                            Circle()
-                                .fill(Color(white: lum))
-                                .frame(width: dotPt, height: dotPt)
-                                .transaction { $0.animation = nil }
-                            if store.live.stage != .farFixation && fixPt >= 4 {
-                                Circle()
-                                    .fill(Color.black)
-                                    .frame(width: fixPt, height: fixPt)
-                                if lum > 0.5 {
+                    if !isDarkControl {
+                        VStack {
+                            ZStack {
+                                if store.live.stage != .farFixation {
                                     Circle()
-                                        .fill(LabPalette.accent.opacity(0.75))
+                                        .stroke(LabPalette.accent.opacity(0.45), lineWidth: 1.5)
+                                        .frame(width: dotPt + 10, height: dotPt + 10)
+                                }
+                                Circle()
+                                    .fill(Color(white: lum))
+                                    .frame(width: dotPt, height: dotPt)
+                                    .transaction { $0.animation = nil }
+                                if store.live.stage != .farFixation && fixPt >= 4 {
+                                    Circle()
+                                        .fill(Color.black)
+                                        .frame(width: fixPt, height: fixPt)
+                                    // 恒定低亮度中央微固视点（ON/OFF/STEADY 全程常亮，避免 8Hz 闪烁混淆固视稳定度；DARK 阴性对照保持全黑）
+                                    Circle()
+                                        .fill(LabPalette.accent.opacity(0.65))
+                                        .frame(width: 2.5, height: 2.5)
+                                } else if store.live.stage != .farFixation {
+                                    Circle()
+                                        .fill(LabPalette.accent.opacity(0.55))
                                         .frame(width: 2.5, height: 2.5)
                                 }
-                            } else if lum > 0.5 && store.live.stage != .farFixation {
-                                Circle().fill(LabPalette.accent.opacity(0.45)).frame(width: 2.5, height: 2.5)
                             }
+                            .padding(.top, 4)
+                            .animation(nil, value: lum)
+                            Spacer()
                         }
-                        .padding(.top, 4)
-                        .animation(nil, value: lum)
-                        Spacer()
                     }
                 }
 

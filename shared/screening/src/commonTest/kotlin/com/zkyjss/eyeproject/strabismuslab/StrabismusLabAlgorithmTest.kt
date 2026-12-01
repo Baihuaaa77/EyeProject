@@ -1282,7 +1282,10 @@ class StrabismusLabAlgorithmTest {
         assertNotNull(lRes)
         assertNotNull(rRes)
         assertEquals("v1.0-ptmf-limb", lRes.analysisMethod)
-        assertTrue(lRes.codeVerified, "弱真映光应通过 PTMF 63 错码验码: tr=${lRes.trainCorrelation}, ho=${lRes.heldOutCorrelation}, wr=${lRes.maxWrongCodeCorrelation}")
+        assertTrue(
+            lRes.codeVerified,
+            "弱真映光应通过 PTMF 63 错码验码: tr=${lRes.trainCorrelation}, ho=${lRes.heldOutCorrelation}, wr=${lRes.maxWrongCodeCorrelation}, gate=${lRes.opticalGateRejection}, amb=${lRes.competingCodeAmbiguity}, obs=${lRes.opticalBudget?.observedMedianDiameterPx}, exp=${lRes.opticalBudget?.expectedDiameterPx}",
+        )
         assertTrue(rRes.codeVerified)
         assertTrue((lRes.heldOutCorrelation ?: 0.0) > 0.70, "heldOutR=${lRes.heldOutCorrelation}")
         assertTrue(abs((lRes.lagMs ?: 0.0) - trueLagSec * 1000.0) <= 25.0, "lagMs=${lRes.lagMs}")
@@ -1930,6 +1933,112 @@ class StrabismusLabAlgorithmTest {
         )
         assertNotNull(leftNull)
         assertFalse(leftNull.codeVerified, "无真映光阴性对照绝不应误通过: ho=${leftNull.heldOutCorrelation}, wr=${leftNull.maxWrongCodeCorrelation}")
+
+        // 问题一新增回归 1：仅有宽大弥散的同码镜片虚像（sigma=5.2px，无真角膜小斑）时，实测 FWHM 斑径显著超出近轴预算，应触发 BROAD_GLARE_SPOT 拒判
+        fun buildBroadOrDualSeries(
+            broadOnly: Boolean,
+            dualEqual: Boolean,
+            spuriousSecondary: Boolean = false,
+        ): List<GlintObservationFrame> = (0 until 240).map { i ->
+            val host = startSec + i / 30.0
+            val elapsed = host - startSec
+            val effElapsed = (elapsed - trueLagSec).coerceAtLeast(0.0)
+            val on = StimulusCodeV8.codeValue(effElapsed, chipSec, scheme) > 0.0
+            val wrongOn = StimulusCodeV8.codeValue(effElapsed, chipSec, scheme, shift = 17) > 0.0
+            val pixels = ByteArray(n * n)
+            val gx1 = halfN + (-0.08) * rPx
+            val gy1 = halfN + (-0.22) * rPx
+            val gx2 = halfN + 0.34 * rPx
+            val gy2 = halfN + 0.16 * rPx
+            for (y in 0 until n) {
+                for (x in 0 until n) {
+                    val dIris = kotlin.math.hypot(x - halfN, y - halfN)
+                    var v = if (dIris <= rPx) 38.0 else 148.0
+                    val d1 = (x - gx1) * (x - gx1) + (y - gy1) * (y - gy1)
+                    val d2 = (x - gx2) * (x - gx2) + (y - gy2) * (y - gy2)
+                    if (broadOnly && on) {
+                        v += 28.0 * kotlin.math.exp(-d1 / (2.0 * 5.4 * 5.4))
+                    } else if (dualEqual && on) {
+                        v += 18.0 * kotlin.math.exp(-d1 / (2.0 * 1.25 * 1.25))
+                        v += 16.0 * kotlin.math.exp(-d2 / (2.0 * 1.25 * 1.25))
+                    } else if (spuriousSecondary) {
+                        if (on) {
+                            v += 22.0 * kotlin.math.exp(-d1 / (2.0 * 1.25 * 1.25))
+                        }
+                        val secAmp = (if (on) 8.0 else 0.0) + (if (wrongOn) 13.0 else 0.0)
+                        if (secAmp > 0.0) {
+                            v += secAmp * kotlin.math.exp(-d2 / (2.0 * 1.25 * 1.25))
+                        }
+                    }
+                    pixels[y * n + x] = v.toInt().coerceIn(0, 255).toByte()
+                }
+            }
+            GlintObservationFrame(
+                frameIndex = i + 1,
+                hostTimeSec = host,
+                irisCenterX = 920.0,
+                irisCenterY = 2100.0,
+                irisRadiusPx = 60.0,
+                distanceCm = 25.0,
+                exposureSec = 0.020,
+                visible = true,
+                candidates = emptyList(),
+                normalizedPatch = NormalizedEyePatch(size = n, halfRadius = halfRadius, pixels = pixels),
+                eyeOpen = true,
+            )
+        }
+
+        val (broadRes, _) = CornealCodePtmfAnalyzer.analyzePair(
+            leftFrames = buildBroadOrDualSeries(broadOnly = true, dualEqual = false),
+            rightFrames = buildSeries(hasRealGlint = true),
+            displayEvents = events,
+            startHostTimeSec = startSec,
+            durationSec = durationSec,
+            chipSec = chipSec,
+            scheme = scheme,
+            stimulusDiameterMm = 32.0,
+            searchRadiusFraction = 0.80f,
+            fps = 30,
+        )
+        assertNotNull(broadRes)
+        assertFalse(broadRes.codeVerified, "宽弥散同码镜片斑不应通过光学预算门控: ratio=${broadRes.opticalBudget?.observedToExpectedRatio}")
+        assertEquals("BROAD_GLARE_SPOT", broadRes.opticalGateRejection)
+        assertTrue((broadRes.opticalBudget?.observedToExpectedRatio ?: 0.0) > 2.6)
+
+        // 问题一新增回归 2：同眼内存在两个位置分离（>0.16R）且均严格通过 63 错码验证的同码竞争峰，应触发 DUAL_CODED_AMBIGUITY 拒判
+        val (dualRes, _) = CornealCodePtmfAnalyzer.analyzePair(
+            leftFrames = buildBroadOrDualSeries(broadOnly = false, dualEqual = true),
+            rightFrames = buildSeries(hasRealGlint = true),
+            displayEvents = events,
+            startHostTimeSec = startSec,
+            durationSec = durationSec,
+            chipSec = chipSec,
+            scheme = scheme,
+            stimulusDiameterMm = 32.0,
+            searchRadiusFraction = 0.80f,
+            fps = 30,
+        )
+        assertNotNull(dualRes)
+        assertFalse(dualRes.codeVerified, "同眼双同码竞争峰必须触发模糊拒判: amb=${dualRes.competingCodeAmbiguity}")
+        assertEquals("DUAL_CODED_AMBIGUITY", dualRes.opticalGateRejection)
+        assertTrue((dualRes.competingCodeAmbiguity ?: 0.0) >= 0.75)
+
+        // 问题一新增回归 3：次峰虽与主码有部分正相关、但其自身 63 错位码零分布更强（未通过次峰独立错码检验），不应误触发 DUAL_CODED_AMBIGUITY
+        val (spuriousRes, _) = CornealCodePtmfAnalyzer.analyzePair(
+            leftFrames = buildBroadOrDualSeries(broadOnly = false, dualEqual = false, spuriousSecondary = true),
+            rightFrames = buildSeries(hasRealGlint = true),
+            displayEvents = events,
+            startHostTimeSec = startSec,
+            durationSec = durationSec,
+            chipSec = chipSec,
+            scheme = scheme,
+            stimulusDiameterMm = 32.0,
+            searchRadiusFraction = 0.80f,
+            fps = 30,
+        )
+        assertNotNull(spuriousRes)
+        assertTrue(spuriousRes.codeVerified, "次峰未通过独立63错码检验时不应误杀主映光: rej=${spuriousRes.opticalGateRejection}, amb=${spuriousRes.competingCodeAmbiguity}")
+        assertEquals(null, spuriousRes.opticalGateRejection)
     }
 
     @Test

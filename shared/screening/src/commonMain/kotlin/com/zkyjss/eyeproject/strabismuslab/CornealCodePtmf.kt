@@ -40,6 +40,21 @@ object CornealCodePtmfAnalyzer {
         val dog: FloatArray,
     )
 
+    private data class CandAnchor(
+        val cx: Int,
+        val cy: Int,
+        val snr: Double,
+        val trainR: Double,
+        val peakVal: Float,
+        val rankScore: Double,
+    )
+
+    private class SampleRegions(
+        val probeIdx: IntArray,
+        val coreIdx: IntArray,
+        val ringIdx: IntArray,
+    )
+
     private class TrainAnchor(
         val anchorPx: Double,
         val anchorPy: Double,
@@ -48,6 +63,7 @@ object CornealCodePtmfAnalyzer {
         val diffDog: FloatArray,
         val peakVal: Float,
         val trainR: Double = 0.0,
+        val candidates: List<CandAnchor> = emptyList(),
     )
 
     fun canAnalyzePair(
@@ -218,10 +234,6 @@ object CornealCodePtmfAnalyzer {
             val work = dog.copyOf()
             val nmsR = max(4, (0.16 * rPx).roundToInt())
             val candProbeR = max(2, (0.11 * rPx).roundToInt())
-            val coreR2 = (0.07 * rPx) * (0.07 * rPx)
-            val ringIn2 = (0.13 * rPx) * (0.13 * rPx)
-            val ringOut2 = (0.22 * rPx) * (0.22 * rPx)
-            val ringPad = ceil(0.24 * rPx).toInt()
             val trainOffDog = dogBandpass(offMean, n, sigmaInner, sigmaOuter)
             val yTrain = trainFrames.map { lookupCode(it.obs.hostTimeSec - lagSec, 0) }
 
@@ -232,6 +244,7 @@ object CornealCodePtmfAnalyzer {
             var bestPeakVal = Float.NEGATIVE_INFINITY
             var bestSnr = 0.0
             var bestCandTrainR = 0.0
+            val candidates = ArrayList<CandAnchor>(5)
 
             for (candIdx in 0 until 5) {
                 var cVal = Float.NEGATIVE_INFINITY
@@ -265,64 +278,38 @@ object CornealCodePtmfAnalyzer {
                 val cSnr = max(0.0, (cVal.toDouble() - med) / mad)
                 val cxSafe = cx.coerceIn(1, n - 2)
                 val cySafe = cy.coerceIn(1, n - 2)
-                val aIdx = cySafe * n + cxSafe
-                val offGrayT = offMean[aIdx] + 18.0f
-                val offDogT = max(trainOffDog[aIdx] + 1.5f, 2.0f)
-                val protT = cVal * 0.30f
-
-                val pIdx = ArrayList<Int>()
-                for (yy in max(1, cySafe - candProbeR)..min(n - 2, cySafe + candProbeR)) {
-                    val dy = yy - cySafe
-                    val off = yy * n
-                    for (xx in max(1, cxSafe - candProbeR)..min(n - 2, cxSafe + candProbeR)) {
-                        val dx = xx - cxSafe
-                        val k = off + xx
-                        val isProt = (dx * dx + dy * dy <= 2) || (dog[k] >= protT)
-                        val isSB = (offMean[k] > offGrayT) || (trainOffDog[k] > offDogT)
-                        if (isProt || !isSB) pIdx.add(k)
-                    }
-                }
-                if (pIdx.isEmpty()) pIdx.add(aIdx)
-
-                val cCore = ArrayList<Int>()
-                val cRingAll = ArrayList<Int>()
-                val cRingClean = ArrayList<Int>()
-                for (yy in max(0, cySafe - ringPad)..min(n - 1, cySafe + ringPad)) {
-                    val dy = (yy - cySafe).toDouble()
-                    for (xx in max(0, cxSafe - ringPad)..min(n - 1, cxSafe + ringPad)) {
-                        val dx = (xx - cxSafe).toDouble()
-                        val d2 = dx * dx + dy * dy
-                        val k = yy * n + xx
-                        if (d2 <= coreR2) {
-                            cCore.add(k)
-                        } else if (d2 in ringIn2..ringOut2) {
-                            cRingAll.add(k)
-                            if (offMean[k] <= offGrayT) cRingClean.add(k)
-                        }
-                    }
-                }
-                val cRing = if (cRingClean.size >= 4) cRingClean else cRingAll
+                val reg = buildSampleRegions(
+                    anchorX = cxSafe.toDouble(),
+                    anchorY = cySafe.toDouble(),
+                    peakVal = cVal,
+                    offMean = offMean,
+                    offDog = trainOffDog,
+                    diffDog = dog,
+                    n = n,
+                    rPx = rPx,
+                    probeRadiusPx = candProbeR,
+                )
 
                 val sMax = DoubleArray(trainFrames.size)
                 val sCore = DoubleArray(trainFrames.size)
                 for (i in trainFrames.indices) {
                     val pf = trainFrames[i]
                     var m = Float.NEGATIVE_INFINITY
-                    for (k in pIdx) {
+                    for (k in reg.probeIdx) {
                         val v = pf.dog[k]
                         if (v > m) m = v
                     }
                     sMax[i] = if (m.isFinite()) m.toDouble() else 0.0
-                    if (cCore.isNotEmpty() && cRing.isNotEmpty()) {
+                    if (reg.coreIdx.isNotEmpty() && reg.ringIdx.isNotEmpty()) {
                         var cs = 0.0
-                        for (k in cCore) cs += pf.patch[k]
+                        for (k in reg.coreIdx) cs += pf.patch[k]
                         var rs = 0.0
-                        for (k in cRing) rs += pf.patch[k]
-                        sCore[i] = cs / cCore.size - rs / cRing.size
+                        for (k in reg.ringIdx) rs += pf.patch[k]
+                        sCore[i] = cs / reg.coreIdx.size - rs / reg.ringIdx.size
                     }
                 }
                 val rMax = CornealCodeV8Analyzer.pearson(winsorizeMad(sMax.toList()), yTrain) ?: -1.0
-                val rCore = if (cCore.isNotEmpty() && cRing.isNotEmpty()) {
+                val rCore = if (reg.coreIdx.isNotEmpty() && reg.ringIdx.isNotEmpty()) {
                     CornealCodeV8Analyzer.pearson(winsorizeMad(sCore.toList()), yTrain) ?: -1.0
                 } else rMax
                 // 真实角膜映光必须是"局部孤立锐利光斑(rMax)"与"固定同心核差(rCore)"双通道均呈现高编码相关；
@@ -338,6 +325,7 @@ object CornealCodePtmfAnalyzer {
                 } else {
                     ampRatio * 0.05 + max(0.0, cTrainR) * 0.05
                 }
+                candidates += CandAnchor(cx = cx, cy = cy, snr = cSnr, trainR = cTrainR, peakVal = cVal, rankScore = rankScore)
                 if (rankScore > bestScore) {
                     bestScore = rankScore
                     bestX = cx
@@ -357,6 +345,7 @@ object CornealCodePtmfAnalyzer {
                 diffDog = dog,
                 peakVal = bestPeakVal,
                 trainR = bestCandTrainR,
+                candidates = candidates,
             )
         }
 
@@ -414,76 +403,43 @@ object CornealCodePtmfAnalyzer {
             // 仅基于前半段 OFF 均值（零留出泄漏）识别静态亮干扰像素（上眼睑皮肤亮边/睫毛/静态镜片反光），
             // 防止局部 DoG max() 被上眼睑亮边抢峰，同时将亮肤色像素从同心核外环中剔除
             val trainOffDog = dogBandpass(trainAnchor.offMean, n, sigmaInner, sigmaOuter)
-            val anchorIdx = ay * n + ax
-            val ancOffGray = trainAnchor.offMean[anchorIdx]
-            val ancOffDog = trainOffDog[anchorIdx]
-            val offGrayThresh = ancOffGray + 18.0f
-            val offDogThresh = max(ancOffDog + 1.5f, 2.0f)
-            val protectDiffThresh = trainAnchor.peakVal * 0.30f
-
-            val probeIdx = ArrayList<Int>((x1 - x0 + 1) * (y1 - y0 + 1))
-            for (y in y0..y1) {
-                val dy = y - trainAnchor.anchorPy
-                val off = y * n
-                for (x in x0..x1) {
-                    val dx = x - trainAnchor.anchorPx
-                    val k = off + x
-                    val isProtected = (dx * dx + dy * dy <= 2.25) || (trainAnchor.diffDog[k] >= protectDiffThresh)
-                    val isStaticBright = (trainAnchor.offMean[k] > offGrayThresh) || (trainOffDog[k] > offDogThresh)
-                    if (isProtected || !isStaticBright) {
-                        probeIdx.add(k)
-                    }
-                }
-            }
-            if (probeIdx.isEmpty()) probeIdx.add(anchorIdx)
-
-            // 同心核（core <= 0.07R, ring 0.13R..0.22R）索引预计算；外环优先排除亮眼睑皮肤像素
-            val coreR2 = (0.07 * rPx) * (0.07 * rPx)
-            val ringIn2 = (0.13 * rPx) * (0.13 * rPx)
-            val ringOut2 = (0.22 * rPx) * (0.22 * rPx)
-            val coreIdx = ArrayList<Int>()
-            val ringIdxAll = ArrayList<Int>()
-            val ringIdxClean = ArrayList<Int>()
-            for (y in max(0, ay - ceil(0.24 * rPx).toInt())..min(n - 1, ay + ceil(0.24 * rPx).toInt())) {
-                val dy = y - trainAnchor.anchorPy
-                for (x in max(0, ax - ceil(0.24 * rPx).toInt())..min(n - 1, ax + ceil(0.24 * rPx).toInt())) {
-                    val dx = x - trainAnchor.anchorPx
-                    val d2 = dx * dx + dy * dy
-                    val k = y * n + x
-                    if (d2 <= coreR2) {
-                        coreIdx.add(k)
-                    } else if (d2 in ringIn2..ringOut2) {
-                        ringIdxAll.add(k)
-                        if (trainAnchor.offMean[k] <= offGrayThresh) {
-                            ringIdxClean.add(k)
-                        }
-                    }
-                }
-            }
-            val ringIdx = if (ringIdxClean.size >= 4) ringIdxClean else ringIdxAll
+            val mainReg = buildSampleRegions(
+                anchorX = trainAnchor.anchorPx,
+                anchorY = trainAnchor.anchorPy,
+                peakVal = trainAnchor.peakVal,
+                offMean = trainAnchor.offMean,
+                offDog = trainOffDog,
+                diffDog = trainAnchor.diffDog,
+                n = n,
+                rPx = rPx,
+                probeRadiusPx = probeR,
+            )
 
             val openPrep = prep.filter { it.obs.visible && it.obs.eyeOpen }
             if (openPrep.size < 24) return null
 
-            val sigLocalMax = DoubleArray(openPrep.size)
-            val sigFixedCore = DoubleArray(openPrep.size)
-            for (i in openPrep.indices) {
-                val pf = openPrep[i]
-                var m = Float.NEGATIVE_INFINITY
-                for (k in probeIdx) {
-                    val v = pf.dog[k]
-                    if (v > m) m = v
+            fun extractWaveforms(reg: SampleRegions): Pair<DoubleArray, DoubleArray> {
+                val sMax = DoubleArray(openPrep.size)
+                val sCore = DoubleArray(openPrep.size)
+                for (i in openPrep.indices) {
+                    val pf = openPrep[i]
+                    var m = Float.NEGATIVE_INFINITY
+                    for (k in reg.probeIdx) {
+                        val v = pf.dog[k]
+                        if (v > m) m = v
+                    }
+                    sMax[i] = if (m.isFinite()) m.toDouble() else 0.0
+                    if (reg.coreIdx.isNotEmpty() && reg.ringIdx.isNotEmpty()) {
+                        var cs = 0.0
+                        for (k in reg.coreIdx) cs += pf.patch[k]
+                        var rs = 0.0
+                        for (k in reg.ringIdx) rs += pf.patch[k]
+                        sCore[i] = cs / reg.coreIdx.size - rs / reg.ringIdx.size
+                    }
                 }
-                sigLocalMax[i] = if (m.isFinite()) m.toDouble() else 0.0
-
-                if (coreIdx.isNotEmpty() && ringIdx.isNotEmpty()) {
-                    var cs = 0.0
-                    for (k in coreIdx) cs += pf.patch[k]
-                    var rs = 0.0
-                    for (k in ringIdx) rs += pf.patch[k]
-                    sigFixedCore[i] = cs / coreIdx.size - rs / ringIdx.size
-                }
+                return sMax to sCore
             }
+            val (sigLocalMax, sigFixedCore) = extractWaveforms(mainReg)
 
             val trIndices = ArrayList<Int>()
             val teIndices = ArrayList<Int>()
@@ -513,15 +469,19 @@ object CornealCodePtmfAnalyzer {
             if (!bestTrainR.isFinite()) return null
 
             // 严格在完全留出的后半段（teIndices）计算 heldOutR 与全部 63 个错位码零分布
+            val yTest = teIndices.map { lookupCode(openPrep[it].obs.hostTimeSec - eyeLag, 0) }
+            val shiftNullTargets = (1 until 64).map { sh ->
+                teIndices.map { lookupCode(openPrep[it].obs.hostTimeSec - eyeLag, sh) }
+            }
             val xTest = winsorizeMad(teIndices.map { chosenSig[it] })
-            val heldOutR = CornealCodeV8Analyzer.pearson(xTest, teIndices.map { lookupCode(openPrep[it].obs.hostTimeSec - eyeLag, 0) })
-            val shiftNulls = (1 until 64).mapNotNull { sh ->
-                CornealCodeV8Analyzer.pearson(xTest, teIndices.map { lookupCode(openPrep[it].obs.hostTimeSec - eyeLag, sh) })
+            val heldOutR = CornealCodeV8Analyzer.pearson(xTest, yTest)
+            val shiftNulls = shiftNullTargets.mapNotNull { target ->
+                CornealCodeV8Analyzer.pearson(xTest, target)
             }
             val maxWrongR = shiftNulls.maxOfOrNull { abs(it) } ?: 1.0
-            val verified = bestTrainR >= 0.35 && (heldOutR ?: -1.0) >= 0.30 && (heldOutR ?: -1.0) > maxWrongR + 0.15
+            val codeVerifiedRaw = bestTrainR >= 0.35 && (heldOutR ?: -1.0) >= 0.30 && (heldOutR ?: -1.0) > maxWrongR + 0.15
 
-            // 2) 用精确 eyeLag 划分全期稳定 ON / OFF 帧，求 (ON - OFF) 差分 DoG 亚像素映光中心 + OFF 水平虹膜缘精修圆心
+            // 2) 用精确 eyeLag 划分全期稳定 ON / OFF 帧，求 (ON - OFF) 差分 DoG 亚像素映光中心 + 实测斑径 + OFF 水平虹膜缘精修圆心
             val onSumAll = FloatArray(n * n)
             val offSumAll = FloatArray(n * n)
             var onCountAll = 0
@@ -549,8 +509,11 @@ object CornealCodePtmfAnalyzer {
 
             var refPx = trainAnchor.anchorPx
             var refPy = trainAnchor.anchorPy
+            var diffAllOpt: FloatArray? = null
+            var mainSpotShape: SpotShapeMetric? = null
             if (onCountAll >= 6 && offCountAll >= 6) {
                 val diffAll = FloatArray(n * n) { k -> onSumAll[k] / onCountAll - offMeanAll[k] }
+                diffAllOpt = diffAll
                 val dogAll = dogBandpass(diffAll, n, sigmaInner, sigmaOuter)
                 var bestV = Float.NEGATIVE_INFINITY
                 var bx = ax
@@ -571,9 +534,95 @@ object CornealCodePtmfAnalyzer {
                     refPx = sxP
                     refPy = syP
                 }
+                mainSpotShape = measureSpotShapePatch(diffAll, n, refPx, refPy, rPx)
             }
             val refinedRelX = (refPx - halfN) / rPx
             val refinedRelY = (refPy - halfN) / rPx
+
+            val medIrisDiamPx = median(allSorted.filter { it.visible && it.irisRadiusPx > 0.0 }.map { it.irisRadiusPx * 2.0 })
+            val patchToOrigScale = if (medIrisDiamPx != null) (medIrisDiamPx * 0.5) / rPx else 1.0
+            val observedOrigDiameterPx = mainSpotShape?.diameterPatchPx?.let { it * patchToOrigScale }
+
+            val opticalBudget = OpticalBudgetEstimate.build(
+                distancesCm = allSorted.filter { it.visible && it.distanceCm > 0.0 }.map { it.distanceCm },
+                irisDiametersPx = allSorted.filter { it.visible && it.irisRadiusPx > 0.0 }.map { it.irisRadiusPx * 2.0 },
+                observedDiametersPx = listOfNotNull(observedOrigDiameterPx),
+                sourceMm = stimulusDiameterMm,
+                radiusMm = cornealRadiusMm,
+            )
+
+            fun isBroadSpotAgainstBudget(shape: SpotShapeMetric?): Boolean {
+                val budget = opticalBudget ?: return false
+                if (shape == null || budget.expectedDiameterPx <= 0.0) return false
+                val obsOrigPx = shape.diameterPatchPx * patchToOrigScale
+                val ratio = obsOrigPx / budget.expectedDiameterPx
+                return ratio > 2.6 && obsOrigPx > max(12.5, budget.expectedMaxPx * 2.05) && shape.compactness < 0.58
+            }
+
+            // 问题一门控 A：同眼空间分离（≥0.16R）次强「紧凑」同码峰独立竞争检验；
+            // 为每个紧凑次峰单独在后半段计算 63 个错位码零分布基线，只有当两个分离峰分别独立通过验码且相关性接近时才触发模糊拒判；
+            // 若次强峰实测斑径已远超近轴预算（宽弥散镜片眩光），则直接判为已知大斑而非同尺度角膜模糊，不误伤真映光
+            var maxCompetingTeR = 0.0
+            var anyCompetingPassedShiftNull = false
+            if (codeVerifiedRaw && trainAnchor.candidates.size > 1) {
+                for (cand in trainAnchor.candidates) {
+                    val distFromMain = hypot(cand.cx - refPx, cand.cy - refPy)
+                    if (distFromMain < 0.16 * rPx) continue
+                    if (cand.trainR < 0.30 || cand.snr < max(2.5, trainAnchor.snr * 0.35)) continue
+                    val candShape = diffAllOpt?.let { dArr ->
+                        measureSpotShapePatch(dArr, n, cand.cx.toDouble(), cand.cy.toDouble(), rPx)
+                    }
+                    if (isBroadSpotAgainstBudget(candShape)) continue
+                    val cReg = buildSampleRegions(
+                        anchorX = cand.cx.toDouble(),
+                        anchorY = cand.cy.toDouble(),
+                        peakVal = cand.peakVal,
+                        offMean = trainAnchor.offMean,
+                        offDog = trainOffDog,
+                        diffDog = trainAnchor.diffDog,
+                        n = n,
+                        rPx = rPx,
+                        probeRadiusPx = probeR,
+                    )
+                    val (cMax, cCore) = extractWaveforms(cReg)
+                    val xCandMax = winsorizeMad(teIndices.map { cMax[it] })
+                    val rMaxTe = CornealCodeV8Analyzer.pearson(xCandMax, yTest) ?: 0.0
+                    val xCandCore = if (cReg.coreIdx.isNotEmpty() && cReg.ringIdx.isNotEmpty()) {
+                        winsorizeMad(teIndices.map { cCore[it] })
+                    } else null
+                    val rCoreTe = xCandCore?.let { CornealCodeV8Analyzer.pearson(it, yTest) } ?: 0.0
+                    val (cTeR, xCandWinner) = if (rCoreTe > rMaxTe && xCandCore != null) {
+                        rCoreTe to xCandCore
+                    } else {
+                        rMaxTe to xCandMax
+                    }
+                    maxCompetingTeR = max(maxCompetingTeR, cTeR)
+                    if (cTeR >= 0.34) {
+                        val candMaxWrongR = shiftNullTargets
+                            .mapNotNull { target -> CornealCodeV8Analyzer.pearson(xCandWinner, target) }
+                            .maxOfOrNull { abs(it) } ?: 1.0
+                        if (cTeR > candMaxWrongR + 0.12) {
+                            anyCompetingPassedShiftNull = true
+                        }
+                    }
+                }
+            }
+            val competingAmbiguity = if (heldOutR != null && heldOutR > 0.05 && maxCompetingTeR > 0.0) {
+                (maxCompetingTeR / heldOutR).coerceIn(0.0, 1.0)
+            } else 0.0
+            val competingCodedRejected = codeVerifiedRaw &&
+                anyCompetingPassedShiftNull &&
+                competingAmbiguity >= 0.75
+
+            // 问题一门控 B：实测斑径 FWHM 对照近轴凸面镜光学预算，拦截高曲率镜片宽弥散同码假峰
+            val broadSpotRejected = codeVerifiedRaw && isBroadSpotAgainstBudget(mainSpotShape)
+
+            val gateRejection = when {
+                competingCodedRejected -> "DUAL_CODED_AMBIGUITY"
+                broadSpotRejected -> "BROAD_GLARE_SPOT"
+                else -> null
+            }
+            val verified = codeVerifiedRaw && gateRejection == null
 
             // OFF 均值图左右水平虹膜缘梯度圆心精修（避开上下眼睑遮挡）
             val irisRef = refineIrisCenterHorizontalLimb(offMeanAll, n, rPx)
@@ -665,8 +714,8 @@ object CornealCodePtmfAnalyzer {
                         independentSignal = sig,
                         independentSource = src,
                         expectedDiameterPx = expected,
-                        observedDiameterPx = expected,
-                        ambiguity = 0.0,
+                        observedDiameterPx = observedOrigDiameterPx ?: expected,
+                        ambiguity = competingAmbiguity,
                         emissionPhase = phase,
                     )
                 } else {
@@ -707,13 +756,6 @@ object CornealCodePtmfAnalyzer {
                 finalOffMeasurements = 0,
                 lagUsedMs = eyeLag * 1000.0,
             )
-            val opticalBudget = OpticalBudgetEstimate.build(
-                distancesCm = allSorted.filter { it.visible && it.distanceCm > 0.0 }.map { it.distanceCm },
-                irisDiametersPx = allSorted.filter { it.visible && it.irisRadiusPx > 0.0 }.map { it.irisRadiusPx * 2.0 },
-                observedDiametersPx = emptyList(),
-                sourceMm = stimulusDiameterMm,
-                radiusMm = cornealRadiusMm,
-            )
             val strideWf = max(1, frameEstimates.size / 180)
             val waveform = frameEstimates.filterIndexed { idx, _ -> idx % strideWf == 0 }.map { e ->
                 val code = lookupCode(e.hostTimeSec - eyeLag, 0)
@@ -751,6 +793,8 @@ object CornealCodePtmfAnalyzer {
                 irisRefineRelX = irisRef.shiftRelX,
                 irisRefineRelY = irisRef.shiftRelY,
                 irisRefineScore = irisRef.score,
+                competingCodeAmbiguity = competingAmbiguity.takeIf { it > 0.0 },
+                opticalGateRejection = gateRejection,
                 analysisMethod = "v1.0-ptmf-limb",
             )
         }
@@ -929,6 +973,156 @@ object CornealCodePtmfAnalyzer {
         val lo = med - k * mad
         val hi = med + k * mad
         return values.map { it.coerceIn(lo, hi) }
+    }
+
+    private fun buildSampleRegions(
+        anchorX: Double,
+        anchorY: Double,
+        peakVal: Float,
+        offMean: FloatArray,
+        offDog: FloatArray,
+        diffDog: FloatArray,
+        n: Int,
+        rPx: Double,
+        probeRadiusPx: Int,
+    ): SampleRegions {
+        val ax = anchorX.roundToInt().coerceIn(1, n - 2)
+        val ay = anchorY.roundToInt().coerceIn(1, n - 2)
+        val anchorIdx = ay * n + ax
+        val offGrayThresh = offMean[anchorIdx] + 18.0f
+        val offDogThresh = max(offDog[anchorIdx] + 1.5f, 2.0f)
+        val protectDiffThresh = peakVal * 0.30f
+
+        val x0 = max(1, ax - probeRadiusPx)
+        val x1 = min(n - 2, ax + probeRadiusPx)
+        val y0 = max(1, ay - probeRadiusPx)
+        val y1 = min(n - 2, ay + probeRadiusPx)
+        val probeIdx = ArrayList<Int>((x1 - x0 + 1) * (y1 - y0 + 1))
+        for (y in y0..y1) {
+            val dy = y - anchorY
+            val off = y * n
+            for (x in x0..x1) {
+                val dx = x - anchorX
+                val k = off + x
+                val isProtected = (dx * dx + dy * dy <= 2.25) || (diffDog[k] >= protectDiffThresh)
+                val isStaticBright = (offMean[k] > offGrayThresh) || (offDog[k] > offDogThresh)
+                if (isProtected || !isStaticBright) probeIdx.add(k)
+            }
+        }
+        if (probeIdx.isEmpty()) probeIdx.add(anchorIdx)
+
+        val coreR2 = (0.07 * rPx) * (0.07 * rPx)
+        val ringIn2 = (0.13 * rPx) * (0.13 * rPx)
+        val ringOut2 = (0.22 * rPx) * (0.22 * rPx)
+        val pad = ceil(0.24 * rPx).toInt()
+        val coreIdx = ArrayList<Int>()
+        val ringIdxAll = ArrayList<Int>()
+        val ringIdxClean = ArrayList<Int>()
+        for (y in max(0, ay - pad)..min(n - 1, ay + pad)) {
+            val dy = y - anchorY
+            for (x in max(0, ax - pad)..min(n - 1, ax + pad)) {
+                val dx = x - anchorX
+                val d2 = dx * dx + dy * dy
+                val k = y * n + x
+                if (d2 <= coreR2) {
+                    coreIdx.add(k)
+                } else if (d2 in ringIn2..ringOut2) {
+                    ringIdxAll.add(k)
+                    if (offMean[k] <= offGrayThresh) ringIdxClean.add(k)
+                }
+            }
+        }
+        val ringIdx = if (ringIdxClean.size >= 4) ringIdxClean else ringIdxAll
+        return SampleRegions(probeIdx.toIntArray(), coreIdx.toIntArray(), ringIdx.toIntArray())
+    }
+
+    private data class SpotShapeMetric(
+        val diameterPatchPx: Double,
+        val compactness: Double,
+    )
+
+    /**
+     * 在全期 (ON - OFF) 线性差分眼区图上沿 8 方向射线实测半高全宽（FWHM）等效直径与局部紧凑度。
+     * 射线在触及半高或相邻光晕波谷时即停止，防止紧邻镜片宽雾晕导致连通域溢漏；
+     * 仅当斑径远超近轴预算且局部紧凑度较低时，才判定为宽弥散镜片假峰。
+     */
+    private fun measureSpotShapePatch(
+        diffAll: FloatArray,
+        n: Int,
+        refPx: Double,
+        refPy: Double,
+        rPx: Double,
+    ): SpotShapeMetric? {
+        val cx = refPx.roundToInt().coerceIn(1, n - 2)
+        val cy = refPy.roundToInt().coerceIn(1, n - 2)
+        val innerIn2 = (0.11 * rPx) * (0.11 * rPx)
+        val innerOut2 = (0.19 * rPx) * (0.19 * rPx)
+        val bgIn2 = (0.30 * rPx) * (0.30 * rPx)
+        val bgOut2 = (0.48 * rPx) * (0.48 * rPx)
+        val bgPad = ceil(0.50 * rPx).toInt()
+        val innerSamples = ArrayList<Double>()
+        val bgSamples = ArrayList<Double>()
+        for (y in max(0, cy - bgPad)..min(n - 1, cy + bgPad)) {
+            val dy = y - refPy
+            val off = y * n
+            for (x in max(0, cx - bgPad)..min(n - 1, cx + bgPad)) {
+                val dx = x - refPx
+                val d2 = dx * dx + dy * dy
+                val v = diffAll[off + x].toDouble()
+                if (d2 in innerIn2..innerOut2) innerSamples.add(v)
+                if (d2 in bgIn2..bgOut2) bgSamples.add(v)
+            }
+        }
+        val bg = (median(bgSamples) ?: 0.0).toFloat()
+        val innerCollar = (median(innerSamples) ?: bg.toDouble()).toFloat()
+
+        var sx = cx
+        var sy = cy
+        var bestVal = Float.NEGATIVE_INFINITY
+        for (y in max(0, cy - 2)..min(n - 1, cy + 2)) {
+            val off = y * n
+            for (x in max(0, cx - 2)..min(n - 1, cx + 2)) {
+                val v = diffAll[off + x]
+                if (v > bestVal) {
+                    bestVal = v
+                    sx = x
+                    sy = y
+                }
+            }
+        }
+        val peakHeight = bestVal - bg
+        if (!peakHeight.isFinite() || peakHeight < 4.5f) return null
+        val halfThresh = bg + 0.50f * peakHeight
+        val compactness = ((bestVal - innerCollar) / max(1e-3f, peakHeight)).toDouble().coerceIn(0.0, 1.5)
+
+        val maxRay = max(4.0, 0.36 * rPx)
+        val halfRadii = DoubleArray(8)
+        for (dirIdx in 0 until 8) {
+            val ang = dirIdx * (PI / 4.0)
+            val ca = cos(ang)
+            val sa = sin(ang)
+            var prevV = bestVal
+            var hitR = maxRay
+            var step = 0.5
+            while (step <= maxRay) {
+                val px = (sx + step * ca).roundToInt().coerceIn(0, n - 1)
+                val py = (sy + step * sa).roundToInt().coerceIn(0, n - 1)
+                val v = diffAll[py * n + px]
+                if (v <= halfThresh || (step >= 1.5 && v > prevV + 0.6f)) {
+                    hitR = step
+                    break
+                }
+                if (v < prevV) prevV = v
+                step += 0.5
+            }
+            halfRadii[dirIdx] = hitR
+        }
+        halfRadii.sort()
+        val medianHalfR = 0.5 * (halfRadii[3] + halfRadii[4])
+        return SpotShapeMetric(
+            diameterPatchPx = max(1.2, 2.0 * medianHalfR),
+            compactness = compactness,
+        )
     }
 
     private fun fastMedian(values: DoubleArray): Double {
