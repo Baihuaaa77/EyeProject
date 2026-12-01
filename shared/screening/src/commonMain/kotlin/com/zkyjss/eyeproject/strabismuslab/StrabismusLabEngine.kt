@@ -1488,25 +1488,31 @@ class StrabismusLabEngine(
             (nearHStable && nearH >= StrabismusProtocol.HIGH_H_PRISM) ||
                 (nearH - nearHCi >= StrabismusProtocol.HIGH_H_PRISM)
             )
-        // 无头托前置相机下垂直方向受上下眼睑遮挡及镜片折射影响（σ_geom VDE ≈ 4.8Δ），
-        // 垂直高风险门槛结合 σ_geom 不确定度底噪设定为 ≥ 8.0Δ 且统计显著，杜绝无头托/戴镜假阳性
-        val nearVThreshold = 8.0
+        // 无头托前置相机下垂直方向受上眼睑非对称遮挡及镜片折射影响（σ_geom VDE ≈ 4.8Δ，健康眼实测假偏斜可达 8–12Δ）：
+        // 1) 主高风险判据锚定精度更高的水平偏斜（HDE3D ≥ 10Δ）；
+        // 2) 垂直门限提高至 ≥ 16.0Δ（> 3×σ_geom VDE）且扣除 σ_geom 余量后仍显著；
+        // 3) 孤立垂直超线（无水平异常且无遮盖复位佐证）最高只报 SUSPECT，绝不单独触发 HIGH_RISK。
+        val nearVThreshold = 16.0
         val nearVSigmaFloor = (nearMetrics?.sigmaGeomVdePrism ?: 0.0) * 0.75
         val nearVMargin = max(nearVCi, nearVSigmaFloor)
         val nearVAbnormal = nearReady && (
-            (nearVStable && nearV >= nearVThreshold && nearV - nearVMargin >= 5.0) ||
+            (nearVStable && nearV >= nearVThreshold && nearV - nearVMargin >= 12.0) ||
                 (nearV - nearVMargin >= nearVThreshold)
             )
         val nearAbnormal = nearHAbnormal || nearVAbnormal
-        val nearUncertain = nearReady && !nearAbnormal && (nearH >= StrabismusProtocol.HIGH_H_PRISM || nearV >= nearVThreshold)
+        val nearHUncertain = nearReady && !nearHAbnormal && nearH >= StrabismusProtocol.HIGH_H_PRISM
+        val nearVUncertain = nearReady && !nearVAbnormal && nearV >= nearVThreshold
+        val nearUncertain = nearHUncertain || nearVUncertain
 
         val coverMedian = coverSummary.overallMedianPrism
         val coverNoise = coverSummary.noiseFloorPrism
         val coverAbnormal = coverSummary.significant
         val bsiAbnormal = (pursuitMetrics?.bsi ?: 1.0) < StrabismusProtocol.BSI_ABNORMAL
 
+        val verticalCorroborated = nearHAbnormal || coverAbnormal
+        val highRiskTriggered = nearHAbnormal || (nearVAbnormal && verticalCorroborated)
         val riskGrade = when {
-            nearAbnormal && (nearVerified || !config.codingScheme.usesTemporalCode) -> LabRiskGrade.HIGH_RISK
+            highRiskTriggered && (nearVerified || !config.codingScheme.usesTemporalCode) -> LabRiskGrade.HIGH_RISK
             nearAbnormal || coverAbnormal || bsiAbnormal -> LabRiskGrade.SUSPECT
             nearUncertain -> LabRiskGrade.INCONCLUSIVE
             nearReady && (nearVerified || !config.codingScheme.usesTemporalCode) -> LabRiskGrade.NORMAL
@@ -1517,8 +1523,8 @@ class StrabismusLabEngine(
             nearHAbnormal && nearVAbnormal -> "看近 3D HDE ${fmt1(nearH)}Δ / VDE ${fmt1(nearV)}Δ"
             nearHAbnormal -> "看近 3D HDE ${fmt1(nearH)}Δ (±${fmt1(nearHCi)})"
             nearVAbnormal -> "看近 3D VDE ${fmt1(nearV)}Δ (±${fmt1(nearVMargin)})"
-            nearUncertain && nearH >= StrabismusProtocol.HIGH_H_PRISM -> "看近 3D HDE ${fmt1(nearH)}Δ ± ${fmt1(nearHCi)}Δ 波动较大"
-            nearUncertain -> "看近 3D VDE ${fmt1(nearV)}Δ ± ${fmt1(nearVMargin)}Δ 波动较大"
+            nearHUncertain -> "看近 3D HDE ${fmt1(nearH)}Δ ± ${fmt1(nearHCi)}Δ 波动较大"
+            nearVUncertain -> "看近 3D VDE ${fmt1(nearV)}Δ ± ${fmt1(nearVMargin)}Δ 波动较大"
             else -> "看近 3D HDE ${fmt1(nearH)}Δ"
         }
 
@@ -1546,6 +1552,9 @@ class StrabismusLabEngine(
                     }
                 }
                 add("看近眼位：$detail，有效 ${nm.validBinocularFrames} 帧（$onTag · $ver$qTag）")
+                if (!nearVAbnormal && nearV >= 6.0 && !nearHAbnormal) {
+                    add("垂直眼位提示：3D VDE ${fmt1(nearVVal ?: 0.0)}Δ（水平与遮盖均正常）；无头托下垂直读数易受上眼睑非对称遮挡影响，不作为独立高风险判据")
+                }
             }
             farMetrics?.let { fm ->
                 val sigmaTag = fm.sigmaGeomHdePrism?.let { " ±σ ${fmt1(it)}Δ" } ?: ""
@@ -1621,7 +1630,14 @@ class StrabismusLabEngine(
             headline = when {
                 status == LabSessionStatus.CANCELLED -> "会话中途取消（${terminationReason ?: "USER_CANCELLED"}），已留存完整审计数据"
                 riskGrade == LabRiskGrade.HIGH_RISK -> "检测到持续且显著的眼位偏斜（$triggerDesc）"
-                riskGrade == LabRiskGrade.SUSPECT -> "存在可疑眼位或遮盖再注视信号（${coverSummary.classification ?: triggerDesc}）"
+                riskGrade == LabRiskGrade.SUSPECT -> {
+                    val detail = when {
+                        coverAbnormal -> coverSummary.classification ?: triggerDesc
+                        nearVAbnormal && !nearHAbnormal -> "$triggerDesc（孤立垂直读数偏大，需排除上眼睑遮挡）"
+                        else -> triggerDesc
+                    }
+                    "存在可疑眼位或遮盖再注视信号（$detail）"
+                }
                 riskGrade == LabRiskGrade.NORMAL -> "本次科研采集未见显著眼位偏斜（看近 3D HDE ${fmt1(nearH)}Δ）"
                 else -> if (nearUncertain) "测得眼位接近门槛但抖动较大（$triggerDesc），建议复测" else "有效光码或双眼帧不足，请在 Debug 页核查拒判原因"
             },

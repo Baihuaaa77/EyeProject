@@ -1931,4 +1931,106 @@ class StrabismusLabAlgorithmTest {
         assertNotNull(leftNull)
         assertFalse(leftNull.codeVerified, "无真映光阴性对照绝不应误通过: ho=${leftNull.heldOutCorrelation}, wr=${leftNull.maxWrongCodeCorrelation}")
     }
+
+    @Test
+    fun isolatedMildVerticalOffsetFromEyelidDoesNotTriggerHighRisk() {
+        fun runWithVerticalGlintShiftPx(shiftPx: Float): LabSessionReport {
+            val engine = StrabismusLabEngine(platformName = "Test", deviceModel = "Sim")
+            val cfg = LabProtocolConfig(
+                codingScheme = LabCodingScheme.STEADY,
+                includeNear = true,
+                includeFar = false,
+                includeCover = false,
+                includePursuit = false,
+                nearDurationSec = 4,
+                reactionBufferMs = 0L,
+                lightOffsetXMm = 0.0,
+                lightOffsetYMm = 27.0,
+            )
+            val intr = LabCameraIntrinsics(fx = 2600.0, fy = 2600.0, cx = 540.0, cy = 960.0, lightOffsetXMm = 0.0, lightOffsetYMm = 27.0)
+            engine.startSession(cfg, nowMs = 30_000L)
+            engine.confirmStageReady(nowMs = 30_000L)
+
+            var tMs = 30_000L
+            for (i in 0 until 70) {
+                tMs = 30_000L + i * 33L
+                engine.recordDisplayTick(tMs, screenBrightness = 1.0)
+                val lEye = EyeLandmarks(
+                    "LEFT",
+                    listOf(Point2f(240f, 960f), Point2f(270f, 942f), Point2f(310f, 942f), Point2f(340f, 960f), Point2f(310f, 978f), Point2f(270f, 978f)),
+                    listOf(Point2f(290f, 960f)),
+                    116f,
+                )
+                val rEye = EyeLandmarks(
+                    "RIGHT",
+                    listOf(Point2f(740f, 960f), Point2f(770f, 942f), Point2f(810f, 942f), Point2f(840f, 960f), Point2f(810f, 978f), Point2f(770f, 978f)),
+                    listOf(Point2f(790f, 960f)),
+                    116f,
+                )
+                // 双眼水平完全对称，仅垂直相差 shiftPx（模拟无头托下 MediaPipe 上眼睑非对称拽偏）
+                val lGlint = Point2f(290f, 946f - shiftPx)
+                val rGlint = Point2f(790f, 946f)
+                val face = FaceMetrics(
+                    faceBox = BoundingBox(150f, 600f, 930f, 1320f),
+                    leftEye = lEye,
+                    rightEye = rEye,
+                    leftOptical = OpticalEyeMeasurement(
+                        pupilCenter = lEye.irisPoints.first(),
+                        cornealReflex = lGlint,
+                        irisDiameterPx = 116f,
+                        pupilContrast = 30f,
+                        reflexContrast = 95f,
+                        rejectionReason = null,
+                        irisVisibilityContrast = 60f,
+                        reflexCandidates = listOf(ReflexCandidate(lGlint, 95f, 230f, 0.90f, 18f, 2.8f, 0.9f)),
+                        reflexConfidence = 0.90f,
+                    ),
+                    rightOptical = OpticalEyeMeasurement(
+                        pupilCenter = rEye.irisPoints.first(),
+                        cornealReflex = rGlint,
+                        irisDiameterPx = 116f,
+                        pupilContrast = 30f,
+                        reflexContrast = 95f,
+                        rejectionReason = null,
+                        irisVisibilityContrast = 60f,
+                        reflexCandidates = listOf(ReflexCandidate(rGlint, 95f, 230f, 0.90f, 18f, 2.8f, 0.9f)),
+                        reflexConfidence = 0.90f,
+                    ),
+                    headPose = HeadPoseEstimate(0f, 0f, 0f),
+                )
+                val frame = FaceLandmarkFrame(
+                    faces = listOf(face),
+                    sourceWidth = 1080,
+                    sourceHeight = 1920,
+                    timestampMillis = tMs,
+                    detectionLatencyMillis = 8L,
+                    fps = 30f,
+                    analysisElapsedRealtimeMs = tMs,
+                )
+                engine.onFrameWithIntrinsics(frame, intr, nowMs = tMs)
+            }
+            return engine.stopAndBuildReport(tMs + 33L)
+        }
+
+        // 1) 约 10–12Δ 孤立垂直偏移（水平全正常）：应判 NORMAL，且在摘要注明眼睑提示
+        val mild = runWithVerticalGlintShiftPx(5.5f)
+        val mildVde = abs(mild.nearMetrics?.vde3dPrism ?: 0.0)
+        assertTrue(mildVde in 8.0..15.5, "预期孤立垂直偏斜落在 8..15.5Δ，实际=$mildVde")
+        assertEquals(
+            LabRiskGrade.NORMAL,
+            mild.riskGrade,
+            "水平正常下的孤立 8–15Δ 垂直偏斜不应误报 HIGH_RISK/SUSPECT，实际=${mild.riskGrade}, headline=${mild.headline}",
+        )
+        assertTrue(mild.summaryNotes.any { it.contains("垂直眼位提示") }, "notes=${mild.summaryNotes}")
+
+        // 2) 极大孤立垂直偏移（≥18Δ 且无水平/遮盖佐证）：最高报 SUSPECT，不直接报 HIGH_RISK
+        val large = runWithVerticalGlintShiftPx(11.0f)
+        val largeVde = abs(large.nearMetrics?.vde3dPrism ?: 0.0)
+        assertTrue(largeVde >= 17.0, "预期极大垂直偏斜 >=17Δ，实际=$largeVde")
+        assertEquals(
+            LabRiskGrade.SUSPECT,
+            large.riskGrade,
+            "孤立极大垂直读数（无水平/遮盖佐证）应降为 SUSPECT 而非 HIGH_RISK，实际=${large.riskGrade}, headline=${large.headline}",
+        )
+    }
 }
