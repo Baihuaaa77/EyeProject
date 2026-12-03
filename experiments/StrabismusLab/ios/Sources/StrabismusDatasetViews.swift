@@ -22,7 +22,7 @@ struct LabDatasetSetupView: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text("快捷数据集采集").font(LabFont.title).foregroundColor(LabPalette.inkPrimary)
-                        Text("8s · 64 码元 m-序列 · ±2 cm 严控").font(LabFont.microMono).foregroundColor(LabPalette.accent)
+                        Text("8s · 64 码元 · ±2 cm · Ø\(Int(store.datasetStimulusDiameterMm))mm").font(LabFont.microMono).foregroundColor(LabPalette.accent)
                     }
                     Spacer()
                     Text("\(store.datasetSamples.count) 条")
@@ -59,8 +59,12 @@ struct LabDatasetSetupView: View {
                 Button(action: store.startDatasetArming) {
                     HStack(spacing: 8) {
                         Image(systemName: "record.circle.fill")
-                        Text("开始 8 秒快捷采集（\(store.datasetTargetDistance.label) · \(store.datasetGlasses.label)）")
+                        let prismSuffix = store.datasetPrismSummaryTag.map { " · \($0)" } ?? ""
+                        let dpSuffix = store.datasetDualPositionEnabled ? " · 双位V40" : ""
+                        Text("开始 8 秒快捷采集（\(store.datasetTargetDistance.label) · \(store.datasetGlasses.label)\(prismSuffix)\(dpSuffix)）")
                             .font(LabFont.section)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
                     }
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .background(store.cameraAuthorized ? LabPalette.accent : LabPalette.surfaceElevated)
@@ -141,11 +145,12 @@ struct LabDatasetSetupView: View {
                 }
             }
 
-            // 目标距离（仅 25 cm / 33 cm）
+            // 目标距离（25 cm → Ø22 mm / 33 cm → Ø32 mm 自动规范白点）
             HStack(spacing: 8) {
                 Text("距离").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 52, alignment: .leading)
                 ForEach(DatasetTargetDistance.allCases) { opt in
-                    dsChoiceButton(opt.label, active: store.datasetTargetDistance == opt) {
+                    let diam = Int(StrabismusLabStore.recommendedStimulusDiameterMm(forDistanceCm: opt.cm))
+                    dsChoiceButton("\(opt.label) · Ø\(diam)", active: store.datasetTargetDistance == opt) {
                         store.feedback.toggle()
                         store.datasetTargetDistance = opt
                     }
@@ -160,6 +165,65 @@ struct LabDatasetSetupView: View {
                         store.feedback.toggle()
                         store.datasetGlasses = opt
                     }
+                }
+            }
+
+            // 可选三棱镜诱导真值标签（默认无；开启后选基底与度数）
+            HStack(spacing: 8) {
+                Text("棱镜").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 52, alignment: .leading)
+                ForEach(DatasetPrismEye.allCases) { opt in
+                    dsChoiceButton(opt.label, active: store.datasetPrismEye == opt) {
+                        store.feedback.toggle()
+                        store.datasetPrismEye = opt
+                    }
+                }
+            }
+
+            if store.datasetPrismEye != .none {
+                HStack(spacing: 8) {
+                    Text("基底").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 52, alignment: .leading)
+                    ForEach(DatasetPrismBase.allCases) { base in
+                        dsChoiceButton(base.shortLabel, active: store.datasetPrismBase == base) {
+                            store.feedback.toggle()
+                            store.datasetPrismBase = base
+                        }
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Text("度数").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 52, alignment: .leading)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(datasetPrismPowerPresetsPd, id: \.self) { pd in
+                                let active = store.datasetPrismPowerPd == pd
+                                Button {
+                                    store.feedback.toggle()
+                                    store.datasetPrismPowerPd = pd
+                                } label: {
+                                    Text("\(pd)Δ")
+                                        .font(LabFont.metricMono)
+                                        .frame(minWidth: 46, minHeight: 44)
+                                        .foregroundColor(active ? LabPalette.onAccent : LabPalette.inkSecondary)
+                                        .background(active ? LabPalette.caution : LabPalette.surfaceElevated)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(active ? LabPalette.caution : LabPalette.hairline, lineWidth: 1))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 可选双位置垂直分时照明小试（前 4s 上白点 L1，后 4s 下移 40mm 白点 L2，顶部固视点不动）
+            HStack(spacing: 8) {
+                Text("双位置").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 52, alignment: .leading)
+                dsChoiceButton("关闭", active: !store.datasetDualPositionEnabled) {
+                    store.feedback.toggle()
+                    store.datasetDualPositionEnabled = false
+                }
+                dsChoiceButton("垂直 40mm", active: store.datasetDualPositionEnabled) {
+                    store.feedback.toggle()
+                    store.datasetDualPositionEnabled = true
                 }
             }
 
@@ -229,6 +293,15 @@ struct LabDatasetSetupView: View {
                                     Text(sample.meta.subjectId).font(LabFont.section).foregroundColor(LabPalette.inkPrimary)
                                     dsTag("\(sample.meta.targetDistanceCm)cm", LabPalette.accent)
                                     dsTag(sample.meta.glassesLabel, sample.meta.glasses == "glasses" ? LabPalette.rightEye : LabPalette.verified)
+                                    if let pTag = sample.meta.prismShortTag {
+                                        let state = sample.meta.prismInduction?.diplopiaConfirmed
+                                        let suffix = state == true ? "·复视" : (state == false ? "·融像" : "·待确认")
+                                        let color = state == true ? LabPalette.verified : (state == false ? LabPalette.danger : LabPalette.caution)
+                                        dsTag("\(pTag)\(suffix)", color)
+                                    }
+                                    if let dpTag = sample.meta.dualPositionShortTag {
+                                        dsTag(dpTag, LabPalette.accent)
+                                    }
                                 }
                                 Text(String(
                                     format: "%d 帧 · %.1f–%.1f cm (最大偏差 %.1f) · %.1f MB",
@@ -285,31 +358,42 @@ struct LabDatasetCaptureView: View {
                     .onAppear { store.onDisplayTick() }
                     .onChange(of: context.date) { _ in store.onDisplayTick() }
 
-                // 顶部编码白点（P0-2：与主采集 1:1 对齐的 32 mm 静态白点 + 中心 2.8 mm 黑色固视点）
+                // 顶部编码白点（按距离规范：25 cm → 22 mm / 33 cm → 32 mm；开启双位置小试时后 4s 下移 40 mm，顶部中央微固视点始终不动）
                 if store.datasetPhase == .recording {
                     let lum = Double(min(1, max(0, store.renderedIntensity)))
-                    let dotPt = CGFloat(min(220, max(28, store.config.stimulusDiameterMm * 6.05)))
+                    let dotPt = CGFloat(min(220, max(28, store.datasetStimulusDiameterMm * 6.05)))
                     let fixPt = CGFloat(min(26, max(0, store.config.fixationDotDiameterMm * 6.05)))
+                    let lowerActive = store.datasetDualPositionEnabled && store.datasetDualPositionLowerActive
+                    let shiftPt: CGFloat = lowerActive ? CGFloat(StrabismusLabStore.datasetDualPositionDeltaYMm * 6.05) : 0
                     VStack {
                         ZStack {
-                            Circle()
-                                .stroke(LabPalette.accent.opacity(0.45), lineWidth: 1.5)
-                                .frame(width: dotPt + 10, height: dotPt + 10)
-                            Circle()
-                                .fill(Color(white: lum))
-                                .frame(width: dotPt, height: dotPt)
-                                .transaction { $0.animation = nil }
-                            if fixPt >= 4 {
+                            // 闪烁编码白点层（L1 在顶，L2 下移 40 mm）
+                            ZStack {
                                 Circle()
-                                    .fill(Color.black)
-                                    .frame(width: fixPt, height: fixPt)
-                                if lum > 0.5 {
+                                    .stroke(LabPalette.accent.opacity(0.45), lineWidth: 1.5)
+                                    .frame(width: dotPt + 10, height: dotPt + 10)
+                                Circle()
+                                    .fill(Color(white: lum))
+                                    .frame(width: dotPt, height: dotPt)
+                                    .transaction { $0.animation = nil }
+                            }
+                            .offset(y: shiftPt)
+                            .animation(nil, value: shiftPt)
+
+                            // 恒定顶部中央微固视点层（全程固定在 L1 中心不动，防止双位置切换引起追视眼动）
+                            ZStack {
+                                if lowerActive {
                                     Circle()
-                                        .fill(LabPalette.accent.opacity(0.75))
-                                        .frame(width: 2.5, height: 2.5)
+                                        .stroke(LabPalette.accent.opacity(0.55), lineWidth: 1.2)
+                                        .frame(width: 14, height: 14)
+                                } else if fixPt >= 4 {
+                                    Circle()
+                                        .fill(Color.black)
+                                        .frame(width: fixPt, height: fixPt)
                                 }
-                            } else if lum > 0.5 {
-                                Circle().fill(LabPalette.accent.opacity(0.45)).frame(width: 2.5, height: 2.5)
+                                Circle()
+                                    .fill(LabPalette.accent.opacity(lowerActive ? 0.85 : 0.65))
+                                    .frame(width: 2.5, height: 2.5)
                             }
                         }
                         .padding(.top, 4)
@@ -360,6 +444,12 @@ struct LabDatasetCaptureView: View {
                 dsTag("\(store.datasetSubjectId)", LabPalette.accent)
                 dsTag("\(store.datasetTargetDistance.label) ±2", LabPalette.verified)
                 dsTag(store.datasetGlasses.label, LabPalette.rightEye)
+                if let pTag = store.datasetPrismSummaryTag {
+                    dsTag(pTag, LabPalette.caution)
+                }
+                if store.datasetDualPositionEnabled {
+                    dsTag("双位V40", LabPalette.accent)
+                }
                 Spacer()
                 if store.datasetRestartCount > 0 {
                     dsTag("重来 \(store.datasetRestartCount)", LabPalette.danger)
@@ -385,6 +475,12 @@ struct LabDatasetCaptureView: View {
                     .font(LabFont.section)
                     .foregroundColor(inRange ? LabPalette.verified : LabPalette.inkPrimary)
                     .multilineTextAlignment(.center)
+                if store.datasetDualPositionEnabled {
+                    Text("全程盯住顶部蓝点，后 4 秒白点下移时勿追视")
+                        .font(LabFont.caption)
+                        .foregroundColor(LabPalette.accent)
+                        .multilineTextAlignment(.center)
+                }
             }
 
             // 可视化 ±2 cm 距离游标尺（范围：target - 8 ... target + 8 cm）
@@ -440,11 +536,63 @@ struct LabDatasetCaptureView: View {
                     )
                     dsInfoRow("视频帧 / 光码事件", "\(sample.meta.videoFrameCount) 帧 · \(sample.meta.displayEventCount) 事件")
                     dsInfoRow("分辨率 / 重来次数", "\(sample.meta.videoWidth)×\(sample.meta.videoHeight) · \(sample.meta.restartCount) 次")
+                    if let pTag = sample.meta.prismShortTag {
+                        dsInfoRow("诱导三棱镜", pTag)
+                    }
                 }
                 .padding(12)
                 .background(LabPalette.surfaceElevated)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                if let prism = sample.meta.prismInduction, prism.enabled {
+                    let isConfirmed = prism.diplopiaConfirmed == true
+                    let isFused = prism.diplopiaConfirmed == false
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("复视状态（必选）").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+                            Spacer()
+                            dsTag(
+                                isConfirmed ? "已确认复视" : (isFused ? "已标记融像" : "待确认"),
+                                isConfirmed ? LabPalette.verified : (isFused ? LabPalette.danger : LabPalette.caution)
+                            )
+                        }
+                        HStack(spacing: 8) {
+                            Button {
+                                store.updateCompletedSampleDiplopia(true)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                    Text("全程复视（有效）").font(LabFont.caption)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .foregroundColor(isConfirmed ? LabPalette.onAccent : LabPalette.inkSecondary)
+                                .background(isConfirmed ? LabPalette.verified : LabPalette.surfaceElevated)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(isConfirmed ? LabPalette.verified : LabPalette.hairline, lineWidth: 1))
+                            }
+                            Button {
+                                store.updateCompletedSampleDiplopia(false)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                    Text("发生融像（作废）").font(LabFont.caption)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .foregroundColor(isFused ? LabPalette.onAccent : LabPalette.inkSecondary)
+                                .background(isFused ? LabPalette.danger : LabPalette.surfaceElevated)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(isFused ? LabPalette.danger : LabPalette.hairline, lineWidth: 1))
+                            }
+                        }
+                        if let saveErr = store.datasetDiplopiaSaveError {
+                            Text(saveErr).font(LabFont.caption).foregroundColor(LabPalette.danger)
+                        }
+                    }
+                }
             }
+
+            let pendingDiplopia = (store.datasetCompletedSample?.meta.prismInduction?.enabled == true)
+                && (store.datasetCompletedSample?.meta.prismInduction?.diplopiaConfirmed == nil)
 
             HStack(spacing: 10) {
                 Button(action: store.finishDatasetAndReturnToSetup) {
@@ -457,13 +605,14 @@ struct LabDatasetCaptureView: View {
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(LabPalette.hairlineStrong, lineWidth: 1))
                 }
                 Button(action: store.startDatasetArming) {
-                    Text("继续采下一条")
+                    Text(pendingDiplopia ? "请先确认复视" : "继续采下一条")
                         .font(LabFont.section)
                         .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(LabPalette.accent)
-                        .foregroundColor(LabPalette.onAccent)
+                        .background(pendingDiplopia ? LabPalette.surfaceElevated : LabPalette.accent)
+                        .foregroundColor(pendingDiplopia ? LabPalette.inkTertiary : LabPalette.onAccent)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
+                .disabled(pendingDiplopia)
             }
         }
         .padding(18)
@@ -612,7 +761,7 @@ private func dsChoiceButton(_ title: String, active: Bool, action: @escaping () 
     Button(action: action) {
         Text(title)
             .font(LabFont.section)
-            .frame(maxWidth: .infinity, minHeight: 40)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .foregroundColor(active ? LabPalette.onAccent : LabPalette.inkSecondary)
             .background(active ? LabPalette.accent : LabPalette.surfaceElevated)
             .clipShape(RoundedRectangle(cornerRadius: 10))

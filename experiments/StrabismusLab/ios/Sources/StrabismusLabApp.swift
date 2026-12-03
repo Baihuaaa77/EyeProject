@@ -224,18 +224,15 @@ struct LabConsoleView: View {
                         .tint(LabPalette.accent)
 
                         HStack {
-                            Text("白点直径（静态固定）").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+                            Text("白点直径（随距离规范）").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
                             Spacer()
-                            ForEach([22.0, 30.0, 32.0], id: \.self) { diam in
-                                pillButton("\(Int(diam)) mm", active: abs(store.config.stimulusDiameterMm - diam) < 0.5) {
-                                    store.feedback.toggle()
-                                    store.updateConfig { cfg in
-                                        let deltaHalf = (diam - cfg.stimulusDiameterMm) * 0.5
-                                        let nextY = min(40.0, max(8.0, (cfg.lightOffsetYMm + deltaHalf).rounded()))
-                                        return copyConfig(cfg, stimulusDiameterMm: diam, lightOffsetYMm: nextY)
-                                    }
-                                }
-                            }
+                            Text(String(format: "Ø%.0f mm · Δy %.0f mm", store.config.stimulusDiameterMm, store.config.lightOffsetYMm))
+                                .font(LabFont.microMono)
+                                .foregroundColor(LabPalette.accent)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(LabPalette.accentSoft)
+                                .clipShape(Capsule())
+                                .overlay(Capsule().stroke(LabPalette.accent, lineWidth: 1))
                         }
 
                         HStack {
@@ -278,7 +275,7 @@ struct LabConsoleView: View {
                         }
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
-                                ForEach([LabProtocolPreset.fastScreen, .clinicalCore, .fullLab], id: \.name) { preset in
+                                ForEach([LabProtocolPreset.fastScreen, .clinicalCore], id: \.name) { preset in
                                     pillButton("\(preset.label) ~\(preset.approxSeconds)s", active: store.config.matchedPreset == preset) {
                                         store.feedback.toggle()
                                         store.updateConfig { $0.withPreset(preset: preset) }
@@ -297,18 +294,16 @@ struct LabConsoleView: View {
                             pillButton("遮盖 4步", active: store.config.includeCover) {
                                 store.updateConfig { copyConfig($0, includeCover: !$0.includeCover) }
                             }
-                            pillButton("追踪 \(store.config.pursuitDurationSec)s", active: store.config.includePursuit) {
-                                store.updateConfig { copyConfig($0, includePursuit: !$0.includePursuit) }
-                            }
                         }
 
                         HStack {
                             Text("工作距离").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
                             Spacer()
                             ForEach([Float(25.0), 33.0], id: \.self) { dist in
-                                pillButton("\(Int(dist)) cm", active: abs(store.config.targetDistanceCm - dist) < 0.5) {
+                                let diam = Int(StrabismusLabStore.recommendedStimulusDiameterMm(forDistanceCm: dist))
+                                pillButton("\(Int(dist)) cm · Ø\(diam)", active: abs(store.config.targetDistanceCm - dist) < 0.5) {
                                     store.feedback.toggle()
-                                    store.updateConfig { copyConfig($0, targetDistanceCm: dist) }
+                                    store.setTargetDistance(dist)
                                 }
                             }
                         }
@@ -398,20 +393,6 @@ struct LabCaptureStageView: View {
                             .animation(nil, value: lum)
                             Spacer()
                         }
-                    }
-                }
-
-                // 追踪目标（仅确认开始后显示）
-                if store.live.stage == .pursuit && !store.live.stageWaitingConfirm {
-                    GeometryReader { geo in
-                        let cx = geo.size.width * CGFloat(min(0.92, max(0.08, store.live.pursuitTargetX)))
-                        let cy = geo.size.height * CGFloat(min(0.85, max(0.12, store.live.pursuitTargetY)))
-                        ZStack {
-                            Circle().fill(LabPalette.rightEye.opacity(0.25)).frame(width: 34, height: 34)
-                            Circle().fill(LabPalette.rightEye).frame(width: 16, height: 16)
-                            Circle().fill(LabPalette.inkPrimary).frame(width: 5, height: 5)
-                        }
-                        .position(x: cx, y: cy)
                     }
                 }
 
@@ -515,7 +496,6 @@ struct LabCaptureStageView: View {
         case .nearFixation: return "dot.scope"
         case .farFixation: return "binoculars"
         case .coverTest: return "hand.raised"
-        case .pursuit: return "point.topleft.down.to.point.bottomright.curvepath"
         default: return "eye"
         }
     }
@@ -765,11 +745,15 @@ struct LabDashboardView: View {
                     "对侧 \(report.coverTropiaMedianPrism.map { String(format: "%.1fΔ", $0.doubleValue) } ?? "—") · 噪声 \(report.coverNoiseFloorPrism.map { String(format: "%.1fΔ", $0.doubleValue) } ?? "—")",
                     LabPalette.verified
                 )
+                let lVer = report.nearLeftCode?.codeVerified == true
+                let rVer = report.nearRightCode?.codeVerified == true
+                let lMar = (report.nearLeftCode?.codeMargin).map { String(format: "%+.2f", $0.doubleValue) } ?? "—"
+                let rMar = (report.nearRightCode?.codeMargin).map { String(format: "%+.2f", $0.doubleValue) } ?? "—"
                 metricBox(
-                    "追踪 BSI (400ms)",
-                    report.pursuitMetrics?.bsi.map { String(format: "%.2f", $0.doubleValue) } ?? "—",
-                    "rH \(report.pursuitMetrics?.rHorizontal.map { String(format: "%.2f", $0.doubleValue) } ?? "—") · rV \(report.pursuitMetrics?.rVertical.map { String(format: "%.2f", $0.doubleValue) } ?? "—")",
-                    LabPalette.caution
+                    "光码验真 (L/R)",
+                    "\(lVer ? "PASS" : "FAIL") / \(rVer ? "PASS" : "FAIL")",
+                    "Margin \(lMar) / \(rMar) · Ø\(Int(report.config.stimulusDiameterMm))mm",
+                    (lVer && rVer) ? LabPalette.verified : LabPalette.caution
                 )
             }
 

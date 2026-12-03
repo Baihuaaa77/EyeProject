@@ -63,14 +63,14 @@ final class StrabismusLabStore: ObservableObject {
         fixationDotDiameterMm: 2.8,
         nearDurationSec: 8,
         farDurationSec: 8,
-        pursuitDurationSec: 9,
+        pursuitDurationSec: 0,
         includeNear: true,
         includeFar: false,
         includeCover: true,
         includePursuit: false,
         lightOffsetXMm: 0.0,
         lightOffsetYMm: 27.0,
-        targetDistanceCm: 25.0,
+        targetDistanceCm: 33.0,
         distanceToleranceCm: 3.0,
         autoStartWhenReady: false,
         reactionBufferMs: 500
@@ -79,7 +79,7 @@ final class StrabismusLabStore: ObservableObject {
         stage: .idle, stageIndex: 0, totalStages: 2, remainingSec: 0, stageProgress: 0,
         stageWaitingConfirm: false, farWaitingConfirm: false,
         stageBriefingTitle: "", stageBriefingBody: "",
-        prompt: "保持正面平视，距离约 25 cm", warning: nil,
+        prompt: "保持正面平视，距离约 33 cm", warning: nil,
         faceDetected: false, distanceCm: 0, distanceOk: false, fps: 0,
         yawDeg: nil, pitchDeg: nil, rollDeg: nil, sourceWidth: 0, sourceHeight: 0,
         leftIrisCenter: nil, rightIrisCenter: nil, leftIrisDiameterPx: 0, rightIrisDiameterPx: 0,
@@ -88,7 +88,7 @@ final class StrabismusLabStore: ObservableObject {
         stimulusIntensity: 1, stimulusCode: 1, pursuitTargetX: 0.5, pursuitTargetY: 0.5,
         coverStepIndex: 0, coverStepTotal: 4, coverInstruction: "", coverHolding: false,
         capturedFrames: 0, validFrames: 0, searchRadiusFraction: 0.80,
-        targetDistanceCm: 25.0, readyHoldProgress: 0, autoStartArmed: false,
+        targetDistanceCm: 33.0, readyHoldProgress: 0, autoStartArmed: false,
         inReactionBuffer: false
     )
     @Published var showPreviewOverlay = true
@@ -105,11 +105,44 @@ final class StrabismusLabStore: ObservableObject {
     @Published var history: [StoredSession] = []
     @Published var renderedIntensity: Float = 1.0
 
-    // MARK: - 快捷数据集采集状态（仅受试者 ID / 25cm·33cm / 裸眼·戴镜）
+    // MARK: - 快捷数据集采集状态（受试者 ID / 25cm·33cm / 裸眼·戴镜 / 可选三棱镜诱导真值）
     @Published var datasetSubjectId: String = "SUBJ-001"
-    @Published var datasetTargetDistance: DatasetTargetDistance = .cm25
+    @Published var datasetTargetDistance: DatasetTargetDistance = .cm33
     @Published var datasetGlasses: DatasetGlassesOption = .bare
+    @Published var datasetPrismEye: DatasetPrismEye = .none
+    @Published var datasetPrismBase: DatasetPrismBase = .bi
+    @Published var datasetPrismPowerPd: Int = 20
+    @Published var datasetDiplopiaSaveError: String? = nil
+    @Published var datasetDualPositionEnabled: Bool = false
+    @Published var datasetDualPositionLowerActive: Bool = false
     @Published var datasetPhase: DatasetCapturePhase = .arming
+
+    /// 按工作距离规范化静态白点直径（等张角原则：25 cm → 22 mm，33 cm → 32 mm）。
+    static func recommendedStimulusDiameterMm(forDistanceCm cm: Float) -> Double {
+        cm >= 30.0 ? 32.0 : 22.0
+    }
+
+    /// 顶部贴近前摄布局下，白点直径对应的标准垂直离轴 Δy（22 mm → 22 mm，32 mm → 27 mm）。
+    static func recommendedLightOffsetYMm(forDiameterMm diam: Double) -> Double {
+        min(40.0, max(8.0, (22.0 + (diam - 22.0) * 0.5).rounded()))
+    }
+
+    var datasetStimulusDiameterMm: Double {
+        Self.recommendedStimulusDiameterMm(forDistanceCm: datasetTargetDistance.cm)
+    }
+
+    var datasetLightOffsetYMm: Double {
+        Self.recommendedLightOffsetYMm(forDiameterMm: datasetStimulusDiameterMm)
+    }
+
+    var datasetPrismActive: Bool {
+        datasetPrismEye != .none && datasetPrismPowerPd > 0
+    }
+
+    var datasetPrismSummaryTag: String? {
+        guard datasetPrismActive else { return nil }
+        return "\(datasetPrismEye.shortCode)·\(datasetPrismBase.rawValue)·\(datasetPrismPowerPd)Δ"
+    }
     @Published var datasetLiveDistanceCm: Float? = nil
     @Published var datasetDistanceInRange: Bool = false
     @Published var datasetHoldProgress: Double = 0.0
@@ -124,6 +157,8 @@ final class StrabismusLabStore: ObservableObject {
     static let datasetDurationSec: Int32 = 8
     static let datasetChipDurationMs: Int64 = 125
     static let datasetDistanceToleranceCm: Float = 2.0
+    static let datasetDualPositionDeltaYMm: Double = 40.0
+    static let datasetDualPositionSwitchMs: Int64 = 4000
 
     let camera = StrabismusLabCamera()
     let feedback = StrabismusLabFeedback()
@@ -133,13 +168,15 @@ final class StrabismusLabStore: ObservableObject {
     private var activeSessionDir: URL?
 
     // 快捷数据集内部运行时上下文
-    private var datasetSupervisor = DatasetDistanceSupervisor(targetCm: 25.0, toleranceCm: 2.0)
+    private var datasetSupervisor = DatasetDistanceSupervisor(targetCm: 33.0, toleranceCm: 2.0)
     private var datasetActiveSampleId: String = ""
     private var datasetActiveSampleDir: URL?
     private var datasetDistanceSamples: [Double] = []
     private var datasetLastIntrinsics: LabCameraIntrinsics?
     private var datasetLastIntrinsicsSource: String = "UNKNOWN"
     private var datasetLastSourceSize: (Int, Int) = (0, 0)
+    private var datasetRecordingStartMs: Int64 = 0
+    private var datasetDualPositionSwitchHostTimeMs: Int64? = nil
     private let hardwareModelId: String
     private let platformDescription: String
 
@@ -157,7 +194,8 @@ final class StrabismusLabStore: ObservableObject {
         self.hardwareModelId = model
         self.platformDescription = "iOS \(ver)"
         self.engine = StrabismusLabEngine(platformName: self.platformDescription, deviceModel: model)
-        self.config = copyConfig(self.config, lightOffsetXMm: Self.defaultLightOffsetXMm(for: model))
+        self.config = copyConfig(self.config, lightOffsetXMm: Self.defaultLightOffsetXMm(for: model), includePursuit: false)
+        self.engine.updatePreviewConfig(newConfig: self.config)
         let shortVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.5"
         let buildNum = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
         self.engine.configureAuditContext(
@@ -197,21 +235,31 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     func updateConfig(_ mutator: (LabProtocolConfig) -> LabProtocolConfig) {
-        config = mutator(config)
+        config = copyConfig(mutator(config), includePursuit: false)
         engine.updatePreviewConfig(newConfig: config)
         camera.setSearchRadius(config.searchRadiusFraction)
         live = engine.live.value as! LabLiveState
     }
 
+    func setTargetDistance(_ distanceCm: Float) {
+        let diam = Self.recommendedStimulusDiameterMm(forDistanceCm: distanceCm)
+        let offsetY = Self.recommendedLightOffsetYMm(forDiameterMm: diam)
+        updateConfig { cfg in
+            copyConfig(cfg, stimulusDiameterMm: diam, lightOffsetYMm: offsetY, targetDistanceCm: distanceCm)
+        }
+    }
+
     func startCapture() {
-        guard !config.activeStages.isEmpty else { return }
+        let runConfig = copyConfig(config, includePursuit: false)
+        config = runConfig
+        guard !runConfig.activeStages.isEmpty else { return }
         feedback.activateSession()
         savedBrightness = UIScreen.main.brightness
         UIScreen.main.brightness = 1.0
         UIApplication.shared.isIdleTimerDisabled = true
         resetFeedbackTrackers()
 
-        let sessionId = engine.startSession(newConfig: config, nowMs: uptimeMs())
+        let sessionId = engine.startSession(newConfig: runConfig, nowMs: uptimeMs())
         let dir = sessionsRoot().appendingPathComponent(sanitize(sessionId), isDirectory: true)
         activeSessionDir = dir
         annotatedVideoURL = nil
@@ -228,7 +276,14 @@ final class StrabismusLabStore: ObservableObject {
 
     func onDisplayTick() {
         guard destination == .capture || (destination == .datasetCapture && datasetPhase == .recording) else { return }
-        let pair = engine.recordDisplayTick(hostTimeMs: uptimeMs(), screenBrightness: Double(UIScreen.main.brightness))
+        let now = uptimeMs()
+        if destination == .datasetCapture && datasetPhase == .recording && datasetDualPositionEnabled && !datasetDualPositionLowerActive {
+            if now - datasetRecordingStartMs >= Self.datasetDualPositionSwitchMs {
+                datasetDualPositionLowerActive = true
+                datasetDualPositionSwitchHostTimeMs = now
+            }
+        }
+        let pair = engine.recordDisplayTick(hostTimeMs: now, screenBrightness: Double(UIScreen.main.brightness))
         renderedIntensity = pair.first?.floatValue ?? 1.0
     }
 
@@ -258,9 +313,6 @@ final class StrabismusLabStore: ObservableObject {
             camera.setExposureLocked(true)
             feedback.speak(state.coverInstruction.isEmpty ? "开始动态遮盖" : state.coverInstruction, interrupt: true)
             lastCoverStepIndex = state.coverStepIndex
-        case .pursuit:
-            camera.setExposureLocked(false)
-            feedback.speak("跟随橙点，头别动", interrupt: true)
         default:
             camera.setExposureLocked(false)
         }
@@ -383,6 +435,9 @@ final class StrabismusLabStore: ObservableObject {
         datasetHint = "请保持在 \(datasetTargetDistance.rawValue)±2 cm，到位自动开始"
         datasetRestartCount = 0
         datasetLastAbortReason = nil
+        datasetDiplopiaSaveError = nil
+        datasetDualPositionLowerActive = false
+        datasetDualPositionSwitchHostTimeMs = nil
         datasetCompletedSample = nil
         datasetDistanceSamples.removeAll(keepingCapacity: true)
         datasetActiveSampleId = ""
@@ -415,6 +470,8 @@ final class StrabismusLabStore: ObservableObject {
         live = engine.live.value as! LabLiveState
         datasetActiveSampleDir = nil
         datasetActiveSampleId = ""
+        datasetDualPositionLowerActive = false
+        datasetDualPositionSwitchHostTimeMs = nil
         datasetPhase = .arming
         refreshDatasetSamples()
         destination = .datasetSetup
@@ -517,19 +574,30 @@ final class StrabismusLabStore: ObservableObject {
         let cleanSubject = datasetSubjectId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "SUBJ-001"
             : datasetSubjectId.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sampleId = "\(sanitize(cleanSubject))_\(datasetTargetDistance.folderTag)_\(datasetGlasses.rawValue)_\(Self.fileTimestampSlug())"
+        let prismSlug = datasetPrismActive
+            ? "_p\(datasetPrismEye.shortCode)\(datasetPrismBase.rawValue)\(datasetPrismPowerPd)"
+            : ""
+        let dpSlug = datasetDualPositionEnabled
+            ? "_dpV\(Int(Self.datasetDualPositionDeltaYMm.rounded()))"
+            : ""
+        let sampleId = "\(sanitize(cleanSubject))_\(datasetTargetDistance.folderTag)_\(datasetGlasses.rawValue)\(prismSlug)\(dpSlug)_\(Self.fileTimestampSlug())"
         let dir = datasetRoot().appendingPathComponent(sampleId, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
+        let dsStimulusMm = datasetStimulusDiameterMm
+        let dsOffsetYMm = datasetLightOffsetYMm
+        var noteParts: [String] = []
+        if let pTag = datasetPrismSummaryTag { noteParts.append("PRISM:\(pTag)") }
+        if datasetDualPositionEnabled { noteParts.append("DUAL_POS_V\(Int(Self.datasetDualPositionDeltaYMm.rounded()))") }
         let dsConfig = LabProtocolConfig(
             subjectId: cleanSubject,
             glassesState: datasetGlasses.label,
             lightingCondition: "",
-            clinicalNote: "",
+            clinicalNote: noteParts.joined(separator: ";"),
             codingScheme: .mSequence,
             searchRadiusFraction: config.searchRadiusFraction,
             chipDurationMs: Self.datasetChipDurationMs,
-            stimulusDiameterMm: config.stimulusDiameterMm,
+            stimulusDiameterMm: dsStimulusMm,
             fixationDotDiameterMm: config.fixationDotDiameterMm,
             nearDurationSec: Self.datasetDurationSec,
             farDurationSec: 0,
@@ -539,7 +607,7 @@ final class StrabismusLabStore: ObservableObject {
             includeCover: false,
             includePursuit: false,
             lightOffsetXMm: config.lightOffsetXMm,
-            lightOffsetYMm: config.lightOffsetYMm,
+            lightOffsetYMm: dsOffsetYMm,
             targetDistanceCm: datasetTargetDistance.cm,
             distanceToleranceCm: Self.datasetDistanceToleranceCm,
             autoStartWhenReady: false,
@@ -550,6 +618,9 @@ final class StrabismusLabStore: ObservableObject {
         datasetActiveSampleDir = dir
         datasetDistanceSamples.removeAll(keepingCapacity: true)
         datasetLastAbortReason = nil
+        datasetRecordingStartMs = nowMs
+        datasetDualPositionLowerActive = false
+        datasetDualPositionSwitchHostTimeMs = nil
         lastRemainingSec = -1
 
         _ = engine.startSession(newConfig: dsConfig, nowMs: nowMs)
@@ -577,6 +648,8 @@ final class StrabismusLabStore: ObservableObject {
         datasetDistanceSamples.removeAll(keepingCapacity: true)
         datasetRestartCount += 1
         datasetLastAbortReason = reason
+        datasetDualPositionLowerActive = false
+        datasetDualPositionSwitchHostTimeMs = nil
         datasetSupervisor.reset()
         datasetPhase = .arming
         datasetHoldProgress = 0.0
@@ -602,12 +675,35 @@ final class StrabismusLabStore: ObservableObject {
         let subjectId = report.config.subjectId
         let targetDist = datasetTargetDistance
         let glassesOpt = datasetGlasses
+        let prismMeta: DatasetSampleMeta.PrismInductionMeta? = datasetPrismActive
+            ? DatasetSampleMeta.PrismInductionMeta(
+                enabled: true,
+                eye: datasetPrismEye.rawValue,
+                baseDirection: datasetPrismBase.rawValue,
+                powerPd: datasetPrismPowerPd,
+                diplopiaConfirmed: nil,
+                independentHdePd: nil,
+                independentVdePd: nil
+            )
+            : nil
+        let dualPosMeta: DatasetSampleMeta.DualPositionPilotMeta? = datasetDualPositionEnabled
+            ? DatasetSampleMeta.DualPositionPilotMeta(
+                enabled: true,
+                axis: "VERTICAL",
+                deltaYMm: Self.datasetDualPositionDeltaYMm,
+                upperOffsetYMm: report.config.lightOffsetYMm,
+                lowerOffsetYMm: report.config.lightOffsetYMm + Self.datasetDualPositionDeltaYMm,
+                switchElapsedMs: Self.datasetDualPositionSwitchMs,
+                switchHostTimeMs: datasetDualPositionSwitchHostTimeMs
+            )
+            : nil
+        datasetDualPositionLowerActive = false
         let restarts = datasetRestartCount
         let distList = datasetDistanceSamples
         let intr = report.cameraIntrinsics ?? datasetLastIntrinsics ?? LabCameraIntrinsics(
             fx: 0, fy: 0, cx: 0, cy: 0,
             lightOffsetXMm: config.lightOffsetXMm,
-            lightOffsetYMm: config.lightOffsetYMm
+            lightOffsetYMm: report.config.lightOffsetYMm
         )
         let intrSource = report.auditMeta.intrinsicsSource != "UNKNOWN"
             ? report.auditMeta.intrinsicsSource
@@ -673,7 +769,9 @@ final class StrabismusLabStore: ObservableObject {
                     displayEventCount: displayCount,
                     restartCount: restarts,
                     createdAtMs: createdMs,
-                    createdAtIso: iso
+                    createdAtIso: iso,
+                    prismInduction: prismMeta,
+                    dualPositionPilot: dualPosMeta
                 )
 
                 let encoder = JSONEncoder()
@@ -700,6 +798,76 @@ final class StrabismusLabStore: ObservableObject {
                 self.feedback.success()
             }
         }
+    }
+
+    /// 采集完成后显式确认三棱镜复视状态：仅当原子写盘成功后再更新界面状态与样本列表。
+    func updateCompletedSampleDiplopia(_ confirmed: Bool) {
+        guard let sample = datasetCompletedSample,
+              let oldPrism = sample.meta.prismInduction,
+              oldPrism.enabled else { return }
+        let m = sample.meta
+        let updatedPrism = DatasetSampleMeta.PrismInductionMeta(
+            enabled: oldPrism.enabled,
+            eye: oldPrism.eye,
+            baseDirection: oldPrism.baseDirection,
+            powerPd: oldPrism.powerPd,
+            diplopiaConfirmed: confirmed,
+            independentHdePd: oldPrism.independentHdePd,
+            independentVdePd: oldPrism.independentVdePd
+        )
+        let updatedMeta = DatasetSampleMeta(
+            schemaVersion: m.schemaVersion,
+            sampleId: m.sampleId,
+            subjectId: m.subjectId,
+            targetDistanceCm: m.targetDistanceCm,
+            distanceToleranceCm: m.distanceToleranceCm,
+            glasses: m.glasses,
+            glassesLabel: m.glassesLabel,
+            durationSec: m.durationSec,
+            codingScheme: m.codingScheme,
+            chipDurationMs: m.chipDurationMs,
+            stimulusDiameterMm: m.stimulusDiameterMm,
+            searchRadiusFraction: m.searchRadiusFraction,
+            deviceModel: m.deviceModel,
+            platformName: m.platformName,
+            clockDomain: m.clockDomain,
+            sourceWidth: m.sourceWidth,
+            sourceHeight: m.sourceHeight,
+            videoWidth: m.videoWidth,
+            videoHeight: m.videoHeight,
+            cameraIntrinsics: m.cameraIntrinsics,
+            distanceStats: m.distanceStats,
+            videoFrameCount: m.videoFrameCount,
+            displayEventCount: m.displayEventCount,
+            restartCount: m.restartCount,
+            createdAtMs: m.createdAtMs,
+            createdAtIso: m.createdAtIso,
+            prismInduction: updatedPrism,
+            dualPositionPilot: m.dualPositionPilot
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let metaURL = sample.directory.appendingPathComponent("dataset_meta.json")
+        do {
+            let jsonData = try encoder.encode(updatedMeta)
+            try jsonData.write(to: metaURL, options: .atomic)
+        } catch {
+            datasetDiplopiaSaveError = "复视状态写入失败：\(error.localizedDescription)"
+            feedback.play(.warning)
+            return
+        }
+        datasetDiplopiaSaveError = nil
+        feedback.toggle()
+        datasetCompletedSample = StoredDatasetSample(
+            id: sample.id,
+            directory: sample.directory,
+            meta: updatedMeta,
+            hasVideo: sample.hasVideo,
+            hasVideoFrames: sample.hasVideoFrames,
+            hasDisplayEvents: sample.hasDisplayEvents,
+            totalBytes: Self.directoryByteSize(sample.directory)
+        )
+        refreshDatasetSamples()
     }
 
     private func computeInstantDistanceCm(frame: FaceLandmarkFrame, intrinsics: LabCameraIntrinsics) -> Float? {

@@ -25,6 +25,50 @@ enum DatasetGlassesOption: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+/// 三棱镜诱导眼别（默认无诱导，用于健康人台架定量真值采集）。
+enum DatasetPrismEye: String, CaseIterable, Identifiable, Codable {
+    case none = "NONE"
+    case left = "LEFT"
+    case right = "RIGHT"
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .none: return "无"
+        case .left: return "左眼"
+        case .right: return "右眼"
+        }
+    }
+    var shortCode: String {
+        switch self {
+        case .none: return ""
+        case .left: return "L"
+        case .right: return "R"
+        }
+    }
+}
+
+/// 三棱镜基底方向（额面位贴脸放置）。
+enum DatasetPrismBase: String, CaseIterable, Identifiable, Codable {
+    case bi = "BI"
+    case bo = "BO"
+    case bu = "BU"
+    case bd = "BD"
+
+    var id: String { rawValue }
+    var shortLabel: String {
+        switch self {
+        case .bi: return "BI 鼻"
+        case .bo: return "BO 颞"
+        case .bu: return "BU 上"
+        case .bd: return "BD 下"
+        }
+    }
+}
+
+/// 16 档标准水平三棱镜排常用诱导度数（Δ）。
+let datasetPrismPowerPresetsPd: [Int] = [4, 6, 8, 10, 12, 14, 16, 18, 20, 25, 30, 35, 40]
+
 /// 快捷采集单次样本元数据（写入 `dataset_meta.json`，供电脑端离线批量评测使用）。
 struct DatasetSampleMeta: Codable {
     struct CameraIntrinsicsMeta: Codable {
@@ -42,6 +86,28 @@ struct DatasetSampleMeta: Codable {
         let maxCm: Double
         let meanCm: Double
         let maxAbsErrorCm: Double
+    }
+
+    /// 可选三棱镜诱导元数据（标称棱镜度、复视确认状态与独立眼位真值严格分字段记录；缺省 nil 向后兼容旧归档）。
+    struct PrismInductionMeta: Codable {
+        let enabled: Bool
+        let eye: String
+        let baseDirection: String
+        let powerPd: Int
+        let diplopiaConfirmed: Bool?
+        let independentHdePd: Double?
+        let independentVdePd: Double?
+    }
+
+    /// 可选双位置垂直分时照明小试元数据（前 4s 上白点 L1、后 4s 下移 deltaYMm 白点 L2，顶部固视点恒定不动；缺省 nil 向后兼容旧档）。
+    struct DualPositionPilotMeta: Codable {
+        let enabled: Bool
+        let axis: String
+        let deltaYMm: Double
+        let upperOffsetYMm: Double
+        let lowerOffsetYMm: Double
+        let switchElapsedMs: Int64
+        let switchHostTimeMs: Int64?
     }
 
     let schemaVersion: String
@@ -70,6 +136,19 @@ struct DatasetSampleMeta: Codable {
     let restartCount: Int
     let createdAtMs: Int64
     let createdAtIso: String
+    let prismInduction: PrismInductionMeta?
+    let dualPositionPilot: DualPositionPilotMeta?
+
+    var prismShortTag: String? {
+        guard let p = prismInduction, p.enabled, p.powerPd > 0 else { return nil }
+        let eyeTag = p.eye == "LEFT" ? "L" : (p.eye == "RIGHT" ? "R" : p.eye)
+        return "\(eyeTag)·\(p.baseDirection)·\(p.powerPd)Δ"
+    }
+
+    var dualPositionShortTag: String? {
+        guard let dp = dualPositionPilot, dp.enabled else { return nil }
+        return "双位V\(Int(dp.deltaYMm.rounded()))"
+    }
 }
 
 /// 本地已保存的快捷采集样本条目（对应 `Documents/StrabismusDataset/<sampleId>/`）。
