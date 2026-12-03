@@ -194,7 +194,7 @@ final class StrabismusLabStore: ObservableObject {
         self.hardwareModelId = model
         self.platformDescription = "iOS \(ver)"
         self.engine = StrabismusLabEngine(platformName: self.platformDescription, deviceModel: model)
-        self.config = copyConfig(self.config, lightOffsetXMm: Self.defaultLightOffsetXMm(for: model), includePursuit: false)
+        self.config = copyConfig(self.config, includePursuit: false, lightOffsetXMm: Self.defaultLightOffsetXMm(for: model))
         self.engine.updatePreviewConfig(newConfig: self.config)
         let shortVer = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.9.5"
         let buildNum = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
