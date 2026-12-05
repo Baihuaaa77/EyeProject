@@ -210,6 +210,58 @@ def extract_iris_aligned_stacks(mp4_path: Path, mapping: list[dict], iris_v_by_e
     )
 
 
+def curvature_matched_locate(
+    dog1: np.ndarray,
+    dog2: np.ndarray,
+    cx0: float,
+    cy0: float,
+    radius: float,
+    pred_vec: tuple[float, float],
+) -> dict:
+    """凸面镜位移几何平均相干匹配定位（Curvature-Matched Coherent Stacking）：
+    S(p) = sqrt(max(0, dog1(p)) * max(0, dog2(p + pred_vec)))
+    - 静态环境/眼睑伪影在 OFF 差分中被削弱且位移为 0（不匹配 pred_vec）；
+    - 同码眼镜片鬼影在 L1->L2 跳移 8-35 px，在 p + pred_vec 处为 0，乘积瞬间归零；
+    - 真角膜映光在 p 和 p + pred_vec 两处同步亮峰，相干相乘脱颖而出。
+    """
+    h, w = dog1.shape
+    du, dv = float(pred_vec[0]), float(pred_vec[1])
+    # 将 dog2 反向平移 (-du, -dv)，使 dog2_shifted(p) == dog2(p + pred_vec)
+    M_back = np.float32([[1.0, 0.0, -du], [0.0, 1.0, -dv]])
+    dog2_aligned = cv2.warpAffine(dog2.astype(np.float32), M_back, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
+    # 轻微空间容忍（sigma=0.6 px）兼容 ±0.5 px 球面曲率/距离误差
+    d1_pos = np.maximum(0.0, cv2.GaussianBlur(dog1.astype(np.float32), (0, 0), 0.5))
+    d2_pos = np.maximum(0.0, cv2.GaussianBlur(dog2_aligned, (0, 0), 0.5))
+    score_map = np.sqrt(d1_pos * d2_pos)
+
+    yy, xx = np.ogrid[:h, :w]
+    mask = ((xx - cx0) ** 2 + (yy - cy0) ** 2) <= (radius ** 2)
+    masked_score = np.where(mask, score_map, -1.0)
+    idx = int(np.argmax(masked_score))
+    py, px = divmod(idx, w)
+    joint_score = float(score_map[py, px])
+
+    # 在联合峰邻域（±2.5 px）分别对原始 dog1 与 dog2 做亚像素精修
+    x1, y1, p1 = refine_dog_peak(dog1, float(px), float(py), radius=2.5)
+    x2, y2, p2 = refine_dog_peak(dog2, float(px) + du, float(py) + dv, radius=2.5)
+    # 额外检查“零位移”（静态边/假峰）竞争比：若 dog1 与 dog2 在原地直接重合比偏移后更强，说明可能是静止边残留
+    zero_score = float(np.sqrt(max(0.0, float(dog1[py, px])) * max(0.0, float(dog2[py, px]))))
+    shift = (x2 - x1, y2 - y1)
+    resid = math.hypot(shift[0] - du, shift[1] - dv)
+    return {
+        "xy1": (x1, y1),
+        "xy2": (x2, y2),
+        "peakGrayL1": round(p1, 2),
+        "peakGrayL2": round(p2, 2),
+        "jointScore": round(joint_score, 2),
+        "zeroShiftScore": round(zero_score, 2),
+        "relL1Px": [round(x1 - cx0, 3), round(y1 - cy0, 3)],
+        "relL2Px": [round(x2 - cx0, 3), round(y2 - cy0, 3)],
+        "shiftPx": [round(shift[0], 3), round(shift[1], 3)],
+        "residPx": round(resid, 3),
+    }
+
+
 def refine_dog_peak(dog_img: np.ndarray, cx0: float, cy0: float, radius: float) -> tuple[float, float, float]:
     h, w = dog_img.shape
     yy, xx = np.ogrid[:h, :w]
@@ -370,24 +422,30 @@ def fit_best_lag_first_half(
     return best_lag, best_score
 
 
-def code63_verify_waveform(
+def code63_verify_dual_anchor(
     eye_stack: np.ndarray,
-    anchor_xy: tuple[float, float],
+    xy1: tuple[float, float],
+    xy2: tuple[float, float],
     events: list[dict],
     mapping: list[dict],
     chip_ms: float,
-    lag_ms: float,
 ) -> dict:
-    """在固定 lagMs（前半程拟合）下，在后半程留出窗执行 63 错位码零分布因果验证。"""
+    """严格无泄漏双位置时间因果验证：
+    1. 构造对 63 个错码完全无偏的盲双点波形 s(t) = max(DoG(xy1 ± 1px), DoG(xy2 ± 1px))；
+    2. 仅用前半程（0..n/2）在半码元上界 [0, min(60 ms, 0.48*chipMs)] 内最大化 trainR 拟合 lagMs；
+    3. 冻结 lagMs 在后半程（n/2..n）计算留出 heldOutR 与全部 63 个错位码零分布。
+    """
     n = len(mapping)
     half = n // 2
-    px, py = int(round(anchor_xy[0])), int(round(anchor_xy[1]))
-    px = int(np.clip(px, 2, WIDTH - 3))
-    py = int(np.clip(py, 2, HEIGHT - 3))
+    x1, y1 = int(np.clip(round(xy1[0]), 2, WIDTH - 3)), int(np.clip(round(xy1[1]), 2, HEIGHT - 3))
+    x2, y2 = int(np.clip(round(xy2[0]), 2, WIDTH - 3)), int(np.clip(round(xy2[1]), 2, HEIGHT - 3))
+
     sig = np.empty(n, dtype=np.float64)
     for i in range(n):
         d = dog_response(eye_stack[i].astype(np.float32))
-        sig[i] = float(d[py - 2:py + 3, px - 2:px + 3].max())
+        v1 = float(d[y1 - 1:y1 + 2, x1 - 1:x1 + 2].max())
+        v2 = float(d[y2 - 1:y2 + 2, x2 - 1:x2 + 2].max())
+        sig[i] = max(v1, v2)
 
     def winsor(arr: np.ndarray) -> np.ndarray:
         med = np.median(arr)
@@ -396,13 +454,22 @@ def code63_verify_waveform(
 
     s_tr = winsor(sig[:half])
     s_ho = winsor(sig[half:])
-    c_tr = shifted_code_levels(events, mapping[:half], lag_ms, chip_ms, shift=0)
-    c_ho = shifted_code_levels(events, mapping[half:], lag_ms, chip_ms, shift=0)
-    train_r = float(pearson_r(s_tr, c_tr))
+
+    max_lag = min(60.0, 0.48 * chip_ms)
+    best_lag, best_tr = 20.0, -2.0
+    for lag in np.arange(0.0, max_lag + 0.1, 4.0):
+        c_tr = shifted_code_levels(events, mapping[:half], float(lag), chip_ms, shift=0)
+        r = float(pearson_r(s_tr, c_tr))
+        if np.isfinite(r) and r > best_tr:
+            best_tr = r
+            best_lag = float(lag)
+
+    train_r = best_tr if best_tr > -1.5 else float("nan")
+    c_ho = shifted_code_levels(events, mapping[half:], best_lag, chip_ms, shift=0)
     held_r = float(pearson_r(s_ho, c_ho))
     wrong_rs = []
     for sh in range(1, 64):
-        cw = shifted_code_levels(events, mapping[half:], lag_ms, chip_ms, shift=sh)
+        cw = shifted_code_levels(events, mapping[half:], best_lag, chip_ms, shift=sh)
         rw = float(pearson_r(s_ho, cw))
         if np.isfinite(rw):
             wrong_rs.append(rw)
@@ -413,6 +480,7 @@ def code63_verify_waveform(
         and train_r >= 0.35 and held_r >= 0.30 and margin > 0.15
     )
     return {
+        "lagMs": best_lag,
         "trainR": round(train_r, 4) if np.isfinite(train_r) else None,
         "heldOutR": round(held_r, 4) if np.isfinite(held_r) else None,
         "maxWrongR": round(max_wrong, 4),
@@ -568,7 +636,7 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
             s3a_resid = math.hypot(s3a_shift[0] - pred_vec[0], s3a_shift[1] - pred_vec[1])
             s3a_spatial_pass = (s3a_conf[0] >= 0.5 and s3a_conf[1] >= 0.5 and s3a_in_iris and s3a_resid <= shift_gate_px)
 
-            # 路径 B：多帧叠加物理带通 MeanDoG（在 0.80R 内寻找最高峰并亚像素抛物线精修）
+            # 路径 B：多帧叠加物理带通独立 argmax（对照基线）
             search_r = max(10.0, 0.80 * iris_r_v)
             md1_x, md1_y, md1_peak = refine_dog_peak(dog1_eye, WIDTH * 0.5, HEIGHT * 0.5, search_r)
             md2_x, md2_y, md2_peak = refine_dog_peak(dog2_eye, WIDTH * 0.5, HEIGHT * 0.5, search_r)
@@ -578,21 +646,33 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
             md_resid = math.hypot(md_shift[0] - pred_vec[0], md_shift[1] - pred_vec[1])
             md_spatial_pass = (md1_peak >= 2.0 and md2_peak >= 2.0 and md_resid <= shift_gate_px)
 
-            # 路径 C：时间维 63 错位码零分布检验（以融合后锚点中点取波形）
-            if s3a_conf[0] >= 0.5 and s3a_conf[1] >= 0.5 and s3a_in_iris:
-                anc_x = WIDTH * 0.5 + 0.5 * (s3a_l1_rel[0] + s3a_l2_rel[0])
-                anc_y = HEIGHT * 0.5 + 0.5 * (s3a_l1_rel[1] + s3a_l2_rel[1])
-                stacked_rel_for_3d["L1"][e] = s3a_l1_rel
-                stacked_rel_for_3d["L2"][e] = s3a_l2_rel
-                chosen_source = "STACKED_3A"
-            else:
-                anc_x = WIDTH * 0.5 + 0.5 * (md_l1_rel[0] + md_l2_rel[0])
-                anc_y = HEIGHT * 0.5 + 0.5 * (md_l1_rel[1] + md_l2_rel[1])
-                stacked_rel_for_3d["L1"][e] = md_l1_rel
-                stacked_rel_for_3d["L2"][e] = md_l2_rel
-                chosen_source = "STACKED_MEANDOG"
+            # 路径 B+（核心新方法）：凸面镜位移几何平均相干匹配（Curvature-Matched Coherent Stacking）
+            cm = curvature_matched_locate(dog1_eye, dog2_eye, WIDTH * 0.5, HEIGHT * 0.5, search_r, pred_vec)
+            cm_spatial_pass = (
+                cm["peakGrayL1"] >= 1.8 and cm["peakGrayL2"] >= 1.8
+                and cm["residPx"] <= shift_gate_px
+            )
+            cm["spatialPass"] = cm_spatial_pass
 
-            code63 = code63_verify_waveform(eye_stacks[e], (anc_x, anc_y), events, mapping, chip_ms, lag_ms)
+            # 优先使用高置信 Stacked-3A（若通过空间门控），否则使用凸面镜相干匹配（天然屏蔽虹膜内同码鬼影与静止边）
+            if s3a_spatial_pass:
+                chosen_l1_rel = s3a_l1_rel
+                chosen_l2_rel = s3a_l2_rel
+                chosen_source = "STACKED_3A"
+                chosen_spatial_pass = True
+            else:
+                chosen_l1_rel = (cm["relL1Px"][0], cm["relL1Px"][1])
+                chosen_l2_rel = (cm["relL2Px"][0], cm["relL2Px"][1])
+                chosen_source = "CURVATURE_MATCHED"
+                chosen_spatial_pass = cm_spatial_pass
+
+            stacked_rel_for_3d["L1"][e] = chosen_l1_rel
+            stacked_rel_for_3d["L2"][e] = chosen_l2_rel
+
+            # 路径 C：时间维双位置匹配 63 错位码零分布检验
+            xy1_eye = (WIDTH * 0.5 + chosen_l1_rel[0], HEIGHT * 0.5 + chosen_l1_rel[1])
+            xy2_eye = (WIDTH * 0.5 + chosen_l2_rel[0], HEIGHT * 0.5 + chosen_l2_rel[1])
+            code63 = code63_verify_dual_anchor(eye_stacks[e], xy1_eye, xy2_eye, events, mapping, chip_ms)
 
             # L1 / L2 各自 16 码元独立时间相关性（在各自精定位处采样）
             def slot_corr(rel_xy, target_level):
@@ -633,10 +713,11 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
                     "residPx": round(md_resid, 3),
                     "spatialPass": md_spatial_pass,
                 },
+                "curvatureMatched": {k: v for k, v in cm.items() if k not in ("xy1", "xy2")},
                 "temporalCode63": code63,
                 "slotCorrL1": r_l1_only,
                 "slotCorrL2": r_l2_only,
-                "spatioTemporalPass": bool(code63["passed"] and (s3a_spatial_pass or md_spatial_pass)),
+                "spatioTemporalPass": bool(code63["passed"] and chosen_spatial_pass),
                 "secondaryGhostsL1": g1,
                 "secondaryGhostsL2": g2,
                 "ghostShift": ghost_shift,
@@ -746,14 +827,14 @@ def save_showcase_png(res: dict, vis_panels: dict, out_path: Path):
         er = res["eyes"][eye]
         vp = vis_panels[eye]
         s3 = er["stacked3A"]
-        md = er["stackedMeanDoG"]
+        cm = er["curvatureMatched"]
         c63 = er["temporalCode63"]
         gs = er.get("ghostShift") or {}
         title = (
-            f"{eye.upper()} | Stacked3A dG={s3['shiftPx']} res={s3['residPx']}px (p={s3['confL1']:.2f}/{s3['confL2']:.2f}) | "
-            f"MeanDoG dG={md['shiftPx']} res={md['residPx']}px | "
-            f"Code63 hoR={c63['heldOutR']} m={c63['margin']} PASS={er['spatioTemporalPass']} | "
-            f"GhostShift={gs.get('normPx', '-')}px"
+            f"{eye.upper()} [{er['chosenSource']}] | CurvMatch dG={cm['shiftPx']} res={cm['residPx']}px | "
+            f"3A res={s3['residPx']}px (p={s3['confL1']:.2f}/{s3['confL2']:.2f}) | "
+            f"Code63 tr={c63['trainR']} ho={c63['heldOutR']} m={c63['margin']} PASS={er['spatioTemporalPass']} | "
+            f"Ghost={gs.get('normPx', '-')}px"
         )
         draw.text((margin, y), title, font=font, fill="#E2E8F0")
 
@@ -804,8 +885,8 @@ def format_markdown_summary(results: list[dict]) -> str:
         o3 = r["optics3D"]
         h1, h2 = o3["L1"]["hdePd"], o3["L2"]["hdePd"]
         hf = (o3.get("fused") or {}).get("hdePd")
-        l_res = le["stacked3A"]["residPx"] if le["chosenSource"] == "STACKED_3A" else le["stackedMeanDoG"]["residPx"]
-        r_res = re["stacked3A"]["residPx"] if re["chosenSource"] == "STACKED_3A" else re["stackedMeanDoG"]["residPx"]
+        l_res = le["stacked3A"]["residPx"] if le["chosenSource"] == "STACKED_3A" else le["curvatureMatched"]["residPx"]
+        r_res = re["stacked3A"]["residPx"] if re["chosenSource"] == "STACKED_3A" else re["curvatureMatched"]["residPx"]
         lines.append(
             f"| `{r['sampleId']}` | `{r['mode']}` | {r['meanDistanceCm']} cm · {r['glasses']} | "
             f"{fc['L1_stable']}/{fc['L2_stable']}/{fc['OFF_stable']} | ({p[0]:+.2f}, {p[1]:+.2f}) | "
