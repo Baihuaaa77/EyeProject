@@ -416,22 +416,13 @@ struct LabDatasetCaptureView: View {
                                     }
                                     .offset(y: vShiftPt)
 
-                                    // 恒定居中固视准星（对称中心，不随白点闪烁）
-                                    ZStack {
-                                        Circle()
-                                            .fill(Color.black)
-                                            .frame(width: max(18, fixPt + 4), height: max(18, fixPt + 4))
-                                        Circle()
-                                            .stroke(LabPalette.accent.opacity(0.85), lineWidth: 1.5)
-                                            .frame(width: 16, height: 16)
-                                        Circle()
-                                            .fill(LabPalette.accent)
-                                            .frame(width: 3.5, height: 3.5)
-                                    }
-                                    .offset(y: vShiftPt * 0.5)
+                                    // 恒定居中微任务数字固视靶（22pt 纯黑底圆 + 低亮度 13pt 青蓝数字，900ms 异步变换；
+                                    // OLED 黑底高对比清晰可读，总光通量 < 主白点 0.25% 且 DC 恒定，ON-OFF 差分零映光残留）
+                                    fovealDigitFixationTarget(digit: store.datasetFixationDigit)
+                                        .offset(y: vShiftPt * 0.5)
 
                                 case .symHorizontal:
-                                    // L1（屏左 -half）与 L2（屏右 +half）互斥闪烁；恒定固视蓝点位于正中（offset 0）
+                                    // L1（屏左 -half）与 L2（屏右 +half）互斥闪烁；恒定固视数字靶位于正中（offset 0）
                                     ZStack {
                                         Circle()
                                             .stroke(LabPalette.accent.opacity(lum1 > 0.5 ? 0.45 : 0.14), lineWidth: 1.2)
@@ -453,18 +444,8 @@ struct LabDatasetCaptureView: View {
                                     }
                                     .offset(x: hHalfPt)
 
-                                    // 恒定居中固视准星
-                                    ZStack {
-                                        Circle()
-                                            .fill(Color.black)
-                                            .frame(width: max(18, fixPt + 4), height: max(18, fixPt + 4))
-                                        Circle()
-                                            .stroke(LabPalette.accent.opacity(0.85), lineWidth: 1.5)
-                                            .frame(width: 16, height: 16)
-                                        Circle()
-                                            .fill(LabPalette.accent)
-                                            .frame(width: 3.5, height: 3.5)
-                                    }
+                                    // 恒定居中微任务数字固视靶
+                                    fovealDigitFixationTarget(digit: store.datasetFixationDigit)
                                 }
                             }
                             .frame(maxWidth: .infinity)
@@ -550,12 +531,12 @@ struct LabDatasetCaptureView: View {
                     .foregroundColor(inRange ? LabPalette.verified : LabPalette.inkPrimary)
                     .multilineTextAlignment(.center)
                 if store.datasetDualPositionMode == .symVertical {
-                    Text("全程盯住中间蓝圈，上下白点交替时勿追视")
+                    Text("默读中间蓝圈里不断变化的数字，勿看上下白点")
                         .font(LabFont.caption)
                         .foregroundColor(LabPalette.accent)
                         .multilineTextAlignment(.center)
                 } else if store.datasetDualPositionMode == .symHorizontal {
-                    Text("全程盯住顶部中间蓝圈，左右白点交替时勿追视")
+                    Text("默读顶部蓝圈里不断变化的数字，勿看左右白点")
                         .font(LabFont.caption)
                         .foregroundColor(LabPalette.accent)
                         .multilineTextAlignment(.center)
@@ -712,7 +693,7 @@ struct LabDatasetCaptureView: View {
                         .fill(store.datasetPhase == .recording ? LabPalette.danger : LabPalette.caution)
                         .frame(width: 8, height: 8)
                     Text(store.datasetPhase == .recording
-                        ? (store.datasetDualPositionEnabled ? "采集中 · 紧盯中央蓝圈" : "采集中 · 注视顶部白点")
+                        ? (store.datasetDualPositionEnabled ? "采集中 · 默读中央数字" : "采集中 · 注视顶部白点")
                         : "对距就绪")
                         .font(LabFont.section)
                         .foregroundColor(LabPalette.inkPrimary)
@@ -807,6 +788,23 @@ struct LabDatasetCaptureView: View {
 }
 
 // MARK: - 独立样式辅助
+
+/// 防映光中央微任务固视靶：22 pt 纯黑底圆 + 低光通量青蓝数字（不随 m-序列闪烁，ON−OFF 差分零残留）。
+private func fovealDigitFixationTarget(digit: Int) -> some View {
+    ZStack {
+        Circle()
+            .fill(Color.black)
+            .frame(width: 24, height: 24)
+        Circle()
+            .stroke(LabPalette.accent.opacity(0.32), lineWidth: 0.9)
+            .frame(width: 22, height: 22)
+        Text("\(digit)")
+            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+            .foregroundColor(LabPalette.accent.opacity(0.62))
+            .transaction { $0.animation = nil }
+    }
+    .animation(nil, value: digit)
+}
 
 private extension View {
     func dsCard() -> some View {

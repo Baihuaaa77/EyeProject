@@ -196,6 +196,7 @@ struct DatasetSampleMeta: Codable {
         let pos2OffsetYMm: Double?
         let fixationOffsetXMm: Double?
         let fixationOffsetYMm: Double?
+        let fixationTaskType: String?
         let chipSlotMap: [Int]?
         let switchElapsedMs: Int64
         let switchHostTimeMs: Int64?

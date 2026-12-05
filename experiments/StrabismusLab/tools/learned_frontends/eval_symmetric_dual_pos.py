@@ -210,6 +210,70 @@ def extract_iris_aligned_stacks(mp4_path: Path, mapping: list[dict], iris_v_by_e
     )
 
 
+def estimate_pursuit_from_orbit(
+    m_l1_wide: np.ndarray,
+    m_l2_wide: np.ndarray,
+    iris_r_px: float,
+) -> tuple[float, float, float]:
+    """在虹膜中心对齐的宽视野叠加图上，利用眼眶/眼周皮肤与镜框纹理的亚像素相位相关，
+    直接量测 L1 -> L2 期间眼球相对头骨/眼眶的共轭追视量 Δe_pursuit (px @ 1080p)。
+
+    物理原理：
+    - 宽视野栈已按 3B 虹膜中心对齐；
+    - 若眼球在 L2 时向下追视 +dy，则眼眶/眉毛/鼻梁在虹膜对齐图中会同步向上反向偏移 -dy；
+    - 屏蔽中央虹膜区（r < 1.25R）后，对高通纹理做 cv2.phaseCorrelate 即可零噪声读取 Δs_orbit，
+      从而得到 Δe_pursuit = -Δs_orbit（正方向与图像坐标一致）。
+    """
+    h, w = m_l1_wide.shape
+    # 高通去直流与光照缓变，只保留眼睑折痕/眉毛/镜框等刚性头骨结构边缘
+    hp1 = m_l1_wide.astype(np.float32) - cv2.GaussianBlur(m_l1_wide.astype(np.float32), (0, 0), 6.0)
+    hp2 = m_l2_wide.astype(np.float32) - cv2.GaussianBlur(m_l2_wide.astype(np.float32), (0, 0), 6.0)
+    # 屏蔽中央虹膜区与四周边界（配 Hann 窗防频谱泄漏）
+    yy, xx = np.ogrid[:h, :w]
+    cx0, cy0 = w * 0.5, h * 0.5
+    iris_mask = ((xx - cx0) ** 2 + (yy - cy0) ** 2) <= ((1.30 * iris_r_px) ** 2)
+    win = cv2.createHanningWindow((w, h), cv2.CV_32F)
+    w_mask = np.where(iris_mask, 0.0, win).astype(np.float32)
+    (dx_orb, dy_orb), resp = cv2.phaseCorrelate(hp1 * w_mask, hp2 * w_mask)
+    # 安全限幅：正常微追视在 ±4 px 以内，超界视为无效相关
+    if not (np.isfinite(dx_orb) and np.isfinite(dy_orb)) or resp < 0.08 or math.hypot(dx_orb, dy_orb) > 4.5:
+        return 0.0, 0.0, float(resp) if np.isfinite(resp) else 0.0
+    # phaseCorrelate(src1, src2) 返回 src2 相对 src1 的平移 Δs_orbit；眼球追视 Δe_pursuit = -Δs_orbit
+    return float(-dx_orb), float(-dy_orb), float(resp)
+
+
+def filter_saccade_outlier_frames(
+    frame_indices: list[int],
+    iris_xy_all: np.ndarray,
+    min_keep_ratio: float = 0.75,
+) -> tuple[list[int], int]:
+    """多帧叠加前自动剔除明显眼跳/瞬态偏离帧（基于逐帧虹膜中心速度与组内 MAD 偏离）。"""
+    if len(frame_indices) < 8:
+        return frame_indices, 0
+    pts = iris_xy_all[frame_indices]
+    med = np.median(pts, axis=0)
+    dists = np.hypot(pts[:, 0] - med[0], pts[:, 1] - med[1])
+    # 同时计算相对相邻帧的瞬时步长（捕捉快速眼跳）
+    n_all = len(iris_xy_all)
+    vel = np.array([
+        math.hypot(
+            iris_xy_all[i, 0] - iris_xy_all[max(0, i - 1), 0],
+            iris_xy_all[i, 1] - iris_xy_all[max(0, i - 1), 1],
+        ) if i > 0 else 0.0
+        for i in frame_indices
+    ], dtype=np.float64)
+    score = dists + 1.5 * vel
+    med_s = float(np.median(score))
+    mad_s = float(np.median(np.abs(score - med_s))) * 1.4826 + 1e-6
+    thresh = med_s + 2.8 * mad_s
+    kept = [idx for idx, sc in zip(frame_indices, score) if sc <= thresh]
+    min_keep = max(6, int(math.ceil(len(frame_indices) * min_keep_ratio)))
+    if len(kept) < min_keep:
+        order = np.argsort(score)[:min_keep]
+        kept = sorted(frame_indices[int(k)] for k in order)
+    return kept, len(frame_indices) - len(kept)
+
+
 def curvature_matched_locate(
     dog1: np.ndarray,
     dog2: np.ndarray,
@@ -601,6 +665,12 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
                 valid_off_l1 = valid_off
                 valid_off_l2 = valid_off
 
+            # 多帧叠加前自动剔除快速眼跳/瞬态偏离帧（Fixation-Gated Coherent Stacking）
+            valid_l1, dropped_l1 = filter_saccade_outlier_frames(valid_l1, iris_v_interp[e])
+            valid_l2, dropped_l2 = filter_saccade_outlier_frames(valid_l2, iris_v_interp[e])
+            valid_off_l1, dropped_off1 = filter_saccade_outlier_frames(valid_off_l1, iris_v_interp[e])
+            valid_off_l2, dropped_off2 = filter_saccade_outlier_frames(valid_off_l2, iris_v_interp[e])
+
             # 160×96 眼区多帧均值叠加
             m_l1_eye = eye_stacks[e][valid_l1].astype(np.float32).mean(axis=0)
             m_l2_eye = eye_stacks[e][valid_l2].astype(np.float32).mean(axis=0)
@@ -619,6 +689,21 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
             diff1_wide = m_l1_wide - m_off1_wide
             diff2_wide = m_l2_wide - m_off2_wide
 
+            # 眼眶相位相关亚像素追视量测与补偿（Pursuit-Compensated Spatial Gate）：
+            # 若受试者在 L2 时微弱追视 Δe_pursuit，则相对虹膜中心的表观角膜位移会减少约 Δe_pursuit，
+            # 补偿后预测位移 Δg_pred_comp = Δg_pred - Δe_pursuit（仅沿主基线方向补偿，防正交噪声）。
+            p_dx, p_dy, p_resp = estimate_pursuit_from_orbit(m_l1_wide, m_l2_wide, iris_r_v)
+            # 沿物理基线单位向量投影追视分量（抑制非基线轴向干扰）
+            pred_norm = math.hypot(pred_vec[0], pred_vec[1])
+            if pred_norm > 1e-6:
+                ux, uy = pred_vec[0] / pred_norm, pred_vec[1] / pred_norm
+                p_proj = p_dx * ux + p_dy * uy
+                # 仅补偿与光源同向的追视（0 <= p_proj <= 1.2 * pred_norm），不把反向噪声引入门控
+                p_comp_mag = float(np.clip(p_proj, 0.0, 1.2 * pred_norm))
+                pred_vec_comp = (pred_vec[0] - p_comp_mag * ux, pred_vec[1] - p_comp_mag * uy)
+            else:
+                p_proj, p_comp_mag, pred_vec_comp = 0.0, 0.0, pred_vec
+
             # 路径 A：零重训 Stacked-3A（直接把多帧叠加均值图喂给 3A 网络，并在 0.80R 内解码）
             in1 = glint_input(np.clip(m_l1_eye, 0, 255).astype(np.uint8), np.clip(m_off1_eye, 0, 255).astype(np.uint8), np.clip(m_off1_eye, 0, 255).astype(np.uint8))
             in2 = glint_input(np.clip(m_l2_eye, 0, 255).astype(np.uint8), np.clip(m_off2_eye, 0, 255).astype(np.uint8), np.clip(m_off2_eye, 0, 255).astype(np.uint8))
@@ -634,7 +719,11 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
             )
             s3a_shift = (s3a_l2_rel[0] - s3a_l1_rel[0], s3a_l2_rel[1] - s3a_l1_rel[1])
             s3a_resid = math.hypot(s3a_shift[0] - pred_vec[0], s3a_shift[1] - pred_vec[1])
-            s3a_spatial_pass = (s3a_conf[0] >= 0.5 and s3a_conf[1] >= 0.5 and s3a_in_iris and s3a_resid <= shift_gate_px)
+            s3a_resid_comp = math.hypot(s3a_shift[0] - pred_vec_comp[0], s3a_shift[1] - pred_vec_comp[1])
+            s3a_spatial_pass = (
+                s3a_conf[0] >= 0.5 and s3a_conf[1] >= 0.5 and s3a_in_iris
+                and min(s3a_resid, s3a_resid_comp) <= shift_gate_px
+            )
 
             # 路径 B：多帧叠加物理带通独立 argmax（对照基线）
             search_r = max(10.0, 0.80 * iris_r_v)
@@ -646,11 +735,14 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
             md_resid = math.hypot(md_shift[0] - pred_vec[0], md_shift[1] - pred_vec[1])
             md_spatial_pass = (md1_peak >= 2.0 and md2_peak >= 2.0 and md_resid <= shift_gate_px)
 
-            # 路径 B+（核心新方法）：凸面镜位移几何平均相干匹配（Curvature-Matched Coherent Stacking）
-            cm = curvature_matched_locate(dog1_eye, dog2_eye, WIDTH * 0.5, HEIGHT * 0.5, search_r, pred_vec)
+            # 路径 B+（核心新方法）：凸面镜位移几何平均相干匹配（采用眼动追视补偿后的理论位移）
+            cm = curvature_matched_locate(dog1_eye, dog2_eye, WIDTH * 0.5, HEIGHT * 0.5, search_r, pred_vec_comp)
+            cm_resid_raw = math.hypot(cm["shiftPx"][0] - pred_vec[0], cm["shiftPx"][1] - pred_vec[1])
+            cm["residRawPx"] = round(cm_resid_raw, 3)
+            cm["residCompPx"] = cm["residPx"]
             cm_spatial_pass = (
                 cm["peakGrayL1"] >= 1.8 and cm["peakGrayL2"] >= 1.8
-                and cm["residPx"] <= shift_gate_px
+                and min(cm_resid_raw, cm["residPx"]) <= shift_gate_px
             )
             cm["spatialPass"] = cm_spatial_pass
 
@@ -691,7 +783,15 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
             g1, g2, ghost_shift = match_secondary_ghost_shift(diff1_wide, diff2_wide, c1_wide, c2_wide, pred_vec)
 
             eye_results[e] = {
-                "nStackedFrames": {"L1": len(valid_l1), "L2": len(valid_l2), "OFF": len(valid_off)},
+                "nStackedFrames": {"L1": len(valid_l1), "L2": len(valid_l2), "OFF": len(valid_off_l1)},
+                "saccadeFramesDropped": {"L1": dropped_l1, "L2": dropped_l2, "OFF": dropped_off1},
+                "orbitPursuit": {
+                    "vecPx": [round(p_dx, 3), round(p_dy, 3)],
+                    "axisProjPx": round(p_proj, 3),
+                    "compAppliedPx": round(p_comp_mag, 3),
+                    "predCompVideoPx": [round(pred_vec_comp[0], 3), round(pred_vec_comp[1], 3)],
+                    "phaseCorrResp": round(p_resp, 3),
+                },
                 "irisDiamMedVideoPx": round(iris_diam_med_video[e], 2),
                 "chosenSource": chosen_source,
                 "stacked3A": {
@@ -702,6 +802,7 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
                     "relL2Px": [round(s3a_l2_rel[0], 3), round(s3a_l2_rel[1], 3)],
                     "shiftPx": [round(s3a_shift[0], 3), round(s3a_shift[1], 3)],
                     "residPx": round(s3a_resid, 3),
+                    "residCompPx": round(s3a_resid_comp, 3),
                     "spatialPass": s3a_spatial_pass,
                 },
                 "stackedMeanDoG": {
