@@ -37,6 +37,57 @@ final class StrabismusLabVideoRecorder {
         let stimulusIntensity: Float
         let stimulusCode: Double
         let stage: String?
+        let activeLightSlot: Int?
+        let activeLightOffsetXMm: Double?
+        let activeLightOffsetYMm: Double?
+
+        init(
+            hostTimeMs: Int64,
+            sourceTimestampMs: Int64?,
+            exposureSec: Double?,
+            exposureLocked: Bool,
+            distanceCm: Float,
+            rawDistanceCm: Float?,
+            fps: Float,
+            yawDeg: Float?,
+            pitchDeg: Float?,
+            rollDeg: Float?,
+            leftIrisX: Float?,
+            leftIrisY: Float?,
+            leftIrisDiameterPx: Float?,
+            rightIrisX: Float?,
+            rightIrisY: Float?,
+            rightIrisDiameterPx: Float?,
+            stimulusIntensity: Float,
+            stimulusCode: Double,
+            stage: String?,
+            activeLightSlot: Int? = nil,
+            activeLightOffsetXMm: Double? = nil,
+            activeLightOffsetYMm: Double? = nil
+        ) {
+            self.hostTimeMs = hostTimeMs
+            self.sourceTimestampMs = sourceTimestampMs
+            self.exposureSec = exposureSec
+            self.exposureLocked = exposureLocked
+            self.distanceCm = distanceCm
+            self.rawDistanceCm = rawDistanceCm
+            self.fps = fps
+            self.yawDeg = yawDeg
+            self.pitchDeg = pitchDeg
+            self.rollDeg = rollDeg
+            self.leftIrisX = leftIrisX
+            self.leftIrisY = leftIrisY
+            self.leftIrisDiameterPx = leftIrisDiameterPx
+            self.rightIrisX = rightIrisX
+            self.rightIrisY = rightIrisY
+            self.rightIrisDiameterPx = rightIrisDiameterPx
+            self.stimulusIntensity = stimulusIntensity
+            self.stimulusCode = stimulusCode
+            self.stage = stage
+            self.activeLightSlot = activeLightSlot
+            self.activeLightOffsetXMm = activeLightOffsetXMm
+            self.activeLightOffsetYMm = activeLightOffsetYMm
+        }
     }
 
     struct RecordedFrameStamp {
@@ -352,12 +403,16 @@ final class StrabismusLabVideoRecorder {
             let escaped = v.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
             return "\"\(escaped)\""
         }
+        func intOpt(_ v: Int?) -> String {
+            guard let v = v else { return "null" }
+            return "\(v)"
+        }
         var lines: [String] = []
         lines.reserveCapacity(stamps.count)
         for (idx, s) in stamps.enumerated() {
             let t = s.telemetry
             let line = """
-            {"videoFrameIndex":\(idx),"ptsMs":\(s.ptsMs),"engineFrameIndex":\(s.frameIndex),"stage":\(snum(t?.stage)),"hostTimeMs":\(inum(t?.hostTimeMs)),"sourceTimestampMs":\(inum(t?.sourceTimestampMs)),"exposureSec":\(dnum(t?.exposureSec)),"exposureLocked":\((t?.exposureLocked ?? false) ? "true" : "false"),"distanceCm":\(num(t?.distanceCm)),"rawDistanceCm":\(num(t?.rawDistanceCm)),"fps":\(num(t?.fps)),"sourceWidth":\(sourceWidth),"sourceHeight":\(sourceHeight),"videoWidth":\(videoWidth),"videoHeight":\(videoHeight),"yawDeg":\(num(t?.yawDeg)),"pitchDeg":\(num(t?.pitchDeg)),"rollDeg":\(num(t?.rollDeg)),"leftIrisX":\(num(t?.leftIrisX)),"leftIrisY":\(num(t?.leftIrisY)),"leftIrisDiameterPx":\(num(t?.leftIrisDiameterPx)),"rightIrisX":\(num(t?.rightIrisX)),"rightIrisY":\(num(t?.rightIrisY)),"rightIrisDiameterPx":\(num(t?.rightIrisDiameterPx)),"stimulusIntensity":\(num(t?.stimulusIntensity)),"stimulusCode":\(dnum(t?.stimulusCode))}
+            {"videoFrameIndex":\(idx),"ptsMs":\(s.ptsMs),"engineFrameIndex":\(s.frameIndex),"stage":\(snum(t?.stage)),"hostTimeMs":\(inum(t?.hostTimeMs)),"sourceTimestampMs":\(inum(t?.sourceTimestampMs)),"exposureSec":\(dnum(t?.exposureSec)),"exposureLocked":\((t?.exposureLocked ?? false) ? "true" : "false"),"distanceCm":\(num(t?.distanceCm)),"rawDistanceCm":\(num(t?.rawDistanceCm)),"fps":\(num(t?.fps)),"sourceWidth":\(sourceWidth),"sourceHeight":\(sourceHeight),"videoWidth":\(videoWidth),"videoHeight":\(videoHeight),"yawDeg":\(num(t?.yawDeg)),"pitchDeg":\(num(t?.pitchDeg)),"rollDeg":\(num(t?.rollDeg)),"leftIrisX":\(num(t?.leftIrisX)),"leftIrisY":\(num(t?.leftIrisY)),"leftIrisDiameterPx":\(num(t?.leftIrisDiameterPx)),"rightIrisX":\(num(t?.rightIrisX)),"rightIrisY":\(num(t?.rightIrisY)),"rightIrisDiameterPx":\(num(t?.rightIrisDiameterPx)),"stimulusIntensity":\(num(t?.stimulusIntensity)),"stimulusCode":\(dnum(t?.stimulusCode)),"activeLightSlot":\(intOpt(t?.activeLightSlot)),"activeLightOffsetXMm":\(dnum(t?.activeLightOffsetXMm)),"activeLightOffsetYMm":\(dnum(t?.activeLightOffsetYMm))}
             """
             lines.append(line)
         }

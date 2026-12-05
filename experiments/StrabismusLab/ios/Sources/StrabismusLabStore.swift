@@ -113,9 +113,16 @@ final class StrabismusLabStore: ObservableObject {
     @Published var datasetPrismBase: DatasetPrismBase = .bi
     @Published var datasetPrismPowerPd: Int = 20
     @Published var datasetDiplopiaSaveError: String? = nil
-    @Published var datasetDualPositionEnabled: Bool = false
-    @Published var datasetDualPositionLowerActive: Bool = false
+    @Published var datasetDualPositionMode: DatasetDualPositionMode = .off
+    @Published var datasetActiveLightSlot: Int = 0
     @Published var datasetPhase: DatasetCapturePhase = .arming
+
+    static let datasetPtPerMm: Double = 6.05
+    static let datasetDualPositionTargetDeltaXMm: Double = 39.0
+
+    var datasetDualPositionEnabled: Bool {
+        datasetDualPositionMode.isEnabled
+    }
 
     /// 按工作距离规范化静态白点直径（等张角原则：25 cm → 22 mm，33 cm → 32 mm）。
     static func recommendedStimulusDiameterMm(forDistanceCm cm: Float) -> Double {
@@ -128,11 +135,80 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     var datasetStimulusDiameterMm: Double {
-        Self.recommendedStimulusDiameterMm(forDistanceCm: datasetTargetDistance.cm)
+        if datasetDualPositionMode == .symHorizontal {
+            return datasetTargetDistance == .cm33 ? 24.0 : 22.0
+        }
+        return Self.recommendedStimulusDiameterMm(forDistanceCm: datasetTargetDistance.cm)
     }
 
     var datasetLightOffsetYMm: Double {
         Self.recommendedLightOffsetYMm(forDiameterMm: datasetStimulusDiameterMm)
+    }
+
+    /// 计算水平对称双位置在当前屏宽下不裁切的最大安全半偏移量（mm）。
+    func datasetHorizontalHalfShiftMm(screenWidthPt: CGFloat? = nil) -> Double {
+        let widthPt = screenWidthPt ?? UIScreen.main.bounds.width
+        let desiredHalf = Self.datasetDualPositionTargetDeltaXMm * 0.5
+        let dotRadiusPt = CGFloat(datasetStimulusDiameterMm * Self.datasetPtPerMm) * 0.5
+        let maxHalfPt = max(0.0, widthPt * 0.5 - dotRadiusPt - 4.0)
+        return min(desiredHalf, Double(maxHalfPt) / Self.datasetPtPerMm)
+    }
+
+    struct DualPositionGeometry {
+        let pos1X: Double
+        let pos1Y: Double
+        let pos2X: Double
+        let pos2Y: Double
+        let fixX: Double
+        let fixY: Double
+        let deltaX: Double
+        let deltaY: Double
+    }
+
+    /// 统一在非镜像相机物理坐标系（+x 指向相机右侧即屏幕左侧，+y 指向屏幕下方，单位 mm）返回双光源与固视锚点坐标。
+    func datasetDualPositionGeometry(screenWidthPt: CGFloat? = nil) -> DualPositionGeometry {
+        let baseX = config.lightOffsetXMm
+        let baseY = datasetLightOffsetYMm
+        switch datasetDualPositionMode {
+        case .off:
+            return DualPositionGeometry(
+                pos1X: baseX, pos1Y: baseY,
+                pos2X: baseX, pos2Y: baseY,
+                fixX: baseX, fixY: baseY,
+                deltaX: 0.0, deltaY: 0.0
+            )
+        case .symVertical:
+            let dy = Self.datasetDualPositionDeltaYMm
+            return DualPositionGeometry(
+                pos1X: baseX, pos1Y: baseY,
+                pos2X: baseX, pos2Y: baseY + dy,
+                fixX: baseX, fixY: baseY + dy * 0.5,
+                deltaX: 0.0, deltaY: dy
+            )
+        case .symHorizontal:
+            let halfX = datasetHorizontalHalfShiftMm(screenWidthPt: screenWidthPt)
+            // L1 在屏幕左侧（UI offset -halfX -> 相机 +x 增大）；L2 在屏幕右侧（UI offset +halfX -> 相机 +x 减小）
+            let p1x = baseX + halfX
+            let p2x = baseX - halfX
+            return DualPositionGeometry(
+                pos1X: p1x, pos1Y: baseY,
+                pos2X: p2x, pos2Y: baseY,
+                fixX: baseX, fixY: baseY,
+                deltaX: p2x - p1x, deltaY: 0.0
+            )
+        }
+    }
+
+    func resolveDatasetLightSlot(elapsedMs: Int64, intensity: Float) -> Int {
+        guard intensity > 0.5 else { return 0 }
+        let chip = Int(max(0, elapsedMs) / Self.datasetChipDurationMs)
+        let s = datasetDualPositionMode.activeSlot(forChip: chip)
+        if s != 0 { return s }
+        // 极端码元边界浮点舍入兜底：向相邻码元回查最近的 ON 槽位，确保亮帧绝不丢槽位
+        let prev = datasetDualPositionMode.activeSlot(forChip: max(0, chip - 1))
+        if prev != 0 { return prev }
+        let next = datasetDualPositionMode.activeSlot(forChip: chip + 1)
+        return next != 0 ? next : 1
     }
 
     var datasetPrismActive: Bool {
@@ -176,7 +252,7 @@ final class StrabismusLabStore: ObservableObject {
     private var datasetLastIntrinsicsSource: String = "UNKNOWN"
     private var datasetLastSourceSize: (Int, Int) = (0, 0)
     private var datasetRecordingStartMs: Int64 = 0
-    private var datasetDualPositionSwitchHostTimeMs: Int64? = nil
+    private var datasetCapturedGeometry: DualPositionGeometry? = nil
     private let hardwareModelId: String
     private let platformDescription: String
 
@@ -277,14 +353,13 @@ final class StrabismusLabStore: ObservableObject {
     func onDisplayTick() {
         guard destination == .capture || (destination == .datasetCapture && datasetPhase == .recording) else { return }
         let now = uptimeMs()
-        if destination == .datasetCapture && datasetPhase == .recording && datasetDualPositionEnabled && !datasetDualPositionLowerActive {
-            if now - datasetRecordingStartMs >= Self.datasetDualPositionSwitchMs {
-                datasetDualPositionLowerActive = true
-                datasetDualPositionSwitchHostTimeMs = now
-            }
-        }
         let pair = engine.recordDisplayTick(hostTimeMs: now, screenBrightness: Double(UIScreen.main.brightness))
-        renderedIntensity = pair.first?.floatValue ?? 1.0
+        let intensity = pair.first?.floatValue ?? 1.0
+        renderedIntensity = intensity
+        if destination == .datasetCapture && datasetPhase == .recording {
+            let elapsedMs = max(0, now - datasetRecordingStartMs)
+            datasetActiveLightSlot = resolveDatasetLightSlot(elapsedMs: elapsedMs, intensity: intensity)
+        }
     }
 
     func confirmStageReady() {
@@ -436,8 +511,8 @@ final class StrabismusLabStore: ObservableObject {
         datasetRestartCount = 0
         datasetLastAbortReason = nil
         datasetDiplopiaSaveError = nil
-        datasetDualPositionLowerActive = false
-        datasetDualPositionSwitchHostTimeMs = nil
+        datasetActiveLightSlot = 0
+        datasetCapturedGeometry = nil
         datasetCompletedSample = nil
         datasetDistanceSamples.removeAll(keepingCapacity: true)
         datasetActiveSampleId = ""
@@ -470,8 +545,8 @@ final class StrabismusLabStore: ObservableObject {
         live = engine.live.value as! LabLiveState
         datasetActiveSampleDir = nil
         datasetActiveSampleId = ""
-        datasetDualPositionLowerActive = false
-        datasetDualPositionSwitchHostTimeMs = nil
+        datasetActiveLightSlot = 0
+        datasetCapturedGeometry = nil
         datasetPhase = .arming
         refreshDatasetSamples()
         destination = .datasetSetup
@@ -577,18 +652,17 @@ final class StrabismusLabStore: ObservableObject {
         let prismSlug = datasetPrismActive
             ? "_p\(datasetPrismEye.shortCode)\(datasetPrismBase.rawValue)\(datasetPrismPowerPd)"
             : ""
-        let dpSlug = datasetDualPositionEnabled
-            ? "_dpV\(Int(Self.datasetDualPositionDeltaYMm.rounded()))"
-            : ""
+        let dpSlug = datasetDualPositionMode.folderSlug
         let sampleId = "\(sanitize(cleanSubject))_\(datasetTargetDistance.folderTag)_\(datasetGlasses.rawValue)\(prismSlug)\(dpSlug)_\(Self.fileTimestampSlug())"
         let dir = datasetRoot().appendingPathComponent(sampleId, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
         let dsStimulusMm = datasetStimulusDiameterMm
-        let dsOffsetYMm = datasetLightOffsetYMm
+        let geom = datasetDualPositionGeometry()
+        datasetCapturedGeometry = geom
         var noteParts: [String] = []
         if let pTag = datasetPrismSummaryTag { noteParts.append("PRISM:\(pTag)") }
-        if datasetDualPositionEnabled { noteParts.append("DUAL_POS_V\(Int(Self.datasetDualPositionDeltaYMm.rounded()))") }
+        if datasetDualPositionMode.isEnabled { noteParts.append("DUAL_POS:\(datasetDualPositionMode.rawValue)") }
         let dsConfig = LabProtocolConfig(
             subjectId: cleanSubject,
             glassesState: datasetGlasses.label,
@@ -606,8 +680,8 @@ final class StrabismusLabStore: ObservableObject {
             includeFar: false,
             includeCover: false,
             includePursuit: false,
-            lightOffsetXMm: config.lightOffsetXMm,
-            lightOffsetYMm: dsOffsetYMm,
+            lightOffsetXMm: geom.fixX,
+            lightOffsetYMm: geom.fixY,
             targetDistanceCm: datasetTargetDistance.cm,
             distanceToleranceCm: Self.datasetDistanceToleranceCm,
             autoStartWhenReady: false,
@@ -619,8 +693,7 @@ final class StrabismusLabStore: ObservableObject {
         datasetDistanceSamples.removeAll(keepingCapacity: true)
         datasetLastAbortReason = nil
         datasetRecordingStartMs = nowMs
-        datasetDualPositionLowerActive = false
-        datasetDualPositionSwitchHostTimeMs = nil
+        datasetActiveLightSlot = resolveDatasetLightSlot(elapsedMs: 0, intensity: 1.0)
         lastRemainingSec = -1
 
         _ = engine.startSession(newConfig: dsConfig, nowMs: nowMs)
@@ -648,8 +721,8 @@ final class StrabismusLabStore: ObservableObject {
         datasetDistanceSamples.removeAll(keepingCapacity: true)
         datasetRestartCount += 1
         datasetLastAbortReason = reason
-        datasetDualPositionLowerActive = false
-        datasetDualPositionSwitchHostTimeMs = nil
+        datasetActiveLightSlot = 0
+        datasetCapturedGeometry = nil
         datasetSupervisor.reset()
         datasetPhase = .arming
         datasetHoldProgress = 0.0
@@ -686,18 +759,30 @@ final class StrabismusLabStore: ObservableObject {
                 independentVdePd: nil
             )
             : nil
-        let dualPosMeta: DatasetSampleMeta.DualPositionPilotMeta? = datasetDualPositionEnabled
+        let geom = datasetCapturedGeometry ?? datasetDualPositionGeometry()
+        let dualPosMeta: DatasetSampleMeta.DualPositionPilotMeta? = datasetDualPositionMode.isEnabled
             ? DatasetSampleMeta.DualPositionPilotMeta(
                 enabled: true,
-                axis: "VERTICAL",
-                deltaYMm: Self.datasetDualPositionDeltaYMm,
-                upperOffsetYMm: report.config.lightOffsetYMm,
-                lowerOffsetYMm: report.config.lightOffsetYMm + Self.datasetDualPositionDeltaYMm,
-                switchElapsedMs: Self.datasetDualPositionSwitchMs,
-                switchHostTimeMs: datasetDualPositionSwitchHostTimeMs
+                axis: datasetDualPositionMode.axisString,
+                mode: datasetDualPositionMode.rawValue,
+                alternationScheme: "PER_ON_CHIP",
+                deltaXMm: geom.deltaX,
+                deltaYMm: geom.deltaY,
+                upperOffsetYMm: geom.pos1Y,
+                lowerOffsetYMm: geom.pos2Y,
+                pos1OffsetXMm: geom.pos1X,
+                pos1OffsetYMm: geom.pos1Y,
+                pos2OffsetXMm: geom.pos2X,
+                pos2OffsetYMm: geom.pos2Y,
+                fixationOffsetXMm: geom.fixX,
+                fixationOffsetYMm: geom.fixY,
+                chipSlotMap: DatasetDualPositionMode.perOnChipSlotMap,
+                switchElapsedMs: 0,
+                switchHostTimeMs: datasetRecordingStartMs
             )
             : nil
-        datasetDualPositionLowerActive = false
+        datasetActiveLightSlot = 0
+        datasetCapturedGeometry = nil
         let restarts = datasetRestartCount
         let distList = datasetDistanceSamples
         let intr = report.cameraIntrinsics ?? datasetLastIntrinsics ?? LabCameraIntrinsics(
@@ -1082,6 +1167,11 @@ final class StrabismusLabStore: ObservableObject {
                     let rCands = (face?.rightOptical?.reflexCandidates ?? []).map { ($0.point.x, $0.point.y) }
                     let lCenter = face?.leftEye?.irisPoints.first
                     let rCenter = face?.rightEye?.irisPoints.first
+                    let geom = datasetCapturedGeometry ?? datasetDualPositionGeometry()
+                    let frameIntensity = state?.stimulusIntensity ?? renderedIntensity
+                    let frameSlot = resolveDatasetLightSlot(elapsedMs: max(0, nowMs - datasetRecordingStartMs), intensity: frameIntensity)
+                    let activeOffsetX: Double? = frameSlot == 1 ? geom.pos1X : (frameSlot == 2 ? geom.pos2X : nil)
+                    let activeOffsetY: Double? = frameSlot == 1 ? geom.pos1Y : (frameSlot == 2 ? geom.pos2Y : nil)
                     let telemetry = StrabismusLabVideoRecorder.DatasetFrameTelemetry(
                         hostTimeMs: nowMs,
                         sourceTimestampMs: captureMeta.sourceTimestampMs?.int64Value,
@@ -1099,9 +1189,12 @@ final class StrabismusLabStore: ObservableObject {
                         rightIrisX: rCenter?.x,
                         rightIrisY: rCenter?.y,
                         rightIrisDiameterPx: face?.rightEye?.irisDiameterPx,
-                        stimulusIntensity: state?.stimulusIntensity ?? renderedIntensity,
+                        stimulusIntensity: frameIntensity,
                         stimulusCode: state?.stimulusCode ?? 0.0,
-                        stage: state?.stage.name ?? "NEAR_FIXATION"
+                        stage: state?.stage.name ?? "NEAR_FIXATION",
+                        activeLightSlot: frameSlot,
+                        activeLightOffsetXMm: activeOffsetX,
+                        activeLightOffsetYMm: activeOffsetY
                     )
                     videoRecorder.appendFrame(
                         pixelBuffer,

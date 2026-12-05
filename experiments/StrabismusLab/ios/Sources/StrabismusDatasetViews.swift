@@ -60,7 +60,7 @@ struct LabDatasetSetupView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "record.circle.fill")
                         let prismSuffix = store.datasetPrismSummaryTag.map { " · \($0)" } ?? ""
-                        let dpSuffix = store.datasetDualPositionEnabled ? " · 双位V40" : ""
+                        let dpSuffix = store.datasetDualPositionMode.shortTag.map { " · \($0)" } ?? ""
                         Text("开始 8 秒快捷采集（\(store.datasetTargetDistance.label) · \(store.datasetGlasses.label)\(prismSuffix)\(dpSuffix)）")
                             .font(LabFont.section)
                             .lineLimit(1)
@@ -214,16 +214,14 @@ struct LabDatasetSetupView: View {
                 }
             }
 
-            // 可选双位置垂直分时照明小试（前 4s 上白点 L1，后 4s 下移 40mm 白点 L2，顶部固视点不动）
+            // 可选双位置对称高频交替照明（围绕恒定中央固视点逐 ON 码元对称交替，单侧停留 ≤125 ms 抑制追视）
             HStack(spacing: 8) {
                 Text("双位置").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 52, alignment: .leading)
-                dsChoiceButton("关闭", active: !store.datasetDualPositionEnabled) {
-                    store.feedback.toggle()
-                    store.datasetDualPositionEnabled = false
-                }
-                dsChoiceButton("垂直 40mm", active: store.datasetDualPositionEnabled) {
-                    store.feedback.toggle()
-                    store.datasetDualPositionEnabled = true
+                ForEach(DatasetDualPositionMode.allCases) { mode in
+                    dsChoiceButton(mode.label, active: store.datasetDualPositionMode == mode) {
+                        store.feedback.toggle()
+                        store.datasetDualPositionMode = mode
+                    }
                 }
             }
 
@@ -358,47 +356,123 @@ struct LabDatasetCaptureView: View {
                     .onAppear { store.onDisplayTick() }
                     .onChange(of: context.date) { _ in store.onDisplayTick() }
 
-                // 顶部编码白点（按距离规范：25 cm → 22 mm / 33 cm → 32 mm；开启双位置小试时后 4s 下移 40 mm，顶部中央微固视点始终不动）
+                // 顶部编码白点层：
+                // - 关闭：单位置顶部白点（25 cm → Ø22 mm / 33 cm → Ø32 mm）；
+                // - 对称上下：围绕恒定中央蓝点（下移 20 mm）以 40 mm 基线逐 ON 码元高频对称交替；
+                // - 对称左右：围绕顶部中央蓝点以 39 mm 基线（Ø24/22 mm）逐 ON 码元高频对称交替。
                 if store.datasetPhase == .recording {
-                    let lum = Double(min(1, max(0, store.renderedIntensity)))
-                    let dotPt = CGFloat(min(220, max(28, store.datasetStimulusDiameterMm * 6.05)))
-                    let fixPt = CGFloat(min(26, max(0, store.config.fixationDotDiameterMm * 6.05)))
-                    let lowerActive = store.datasetDualPositionEnabled && store.datasetDualPositionLowerActive
-                    let shiftPt: CGFloat = lowerActive ? CGFloat(StrabismusLabStore.datasetDualPositionDeltaYMm * 6.05) : 0
-                    VStack {
-                        ZStack {
-                            // 闪烁编码白点层（L1 在顶，L2 下移 40 mm）
-                            ZStack {
-                                Circle()
-                                    .stroke(LabPalette.accent.opacity(0.45), lineWidth: 1.5)
-                                    .frame(width: dotPt + 10, height: dotPt + 10)
-                                Circle()
-                                    .fill(Color(white: lum))
-                                    .frame(width: dotPt, height: dotPt)
-                                    .transaction { $0.animation = nil }
-                            }
-                            .offset(y: shiftPt)
-                            .animation(nil, value: shiftPt)
+                    GeometryReader { geo in
+                        let lum = Double(min(1, max(0, store.renderedIntensity)))
+                        let ptPerMm = CGFloat(StrabismusLabStore.datasetPtPerMm)
+                        let dotPt = CGFloat(min(220, max(28, store.datasetStimulusDiameterMm * StrabismusLabStore.datasetPtPerMm)))
+                        let fixPt = CGFloat(min(26, max(0, store.config.fixationDotDiameterMm * StrabismusLabStore.datasetPtPerMm)))
+                        let mode = store.datasetDualPositionMode
+                        let slot = store.datasetActiveLightSlot
+                        let lum1: Double = (mode == .off) ? lum : (slot == 1 ? lum : 0.0)
+                        let lum2: Double = (mode == .off) ? 0.0 : (slot == 2 ? lum : 0.0)
+                        let vShiftPt = CGFloat(StrabismusLabStore.datasetDualPositionDeltaYMm) * ptPerMm
+                        let hHalfPt = CGFloat(store.datasetHorizontalHalfShiftMm(screenWidthPt: geo.size.width)) * ptPerMm
 
-                            // 恒定顶部中央微固视点层（全程固定在 L1 中心不动，防止双位置切换引起追视眼动）
+                        VStack {
                             ZStack {
-                                if lowerActive {
-                                    Circle()
-                                        .stroke(LabPalette.accent.opacity(0.55), lineWidth: 1.2)
-                                        .frame(width: 14, height: 14)
-                                } else if fixPt >= 4 {
-                                    Circle()
-                                        .fill(Color.black)
-                                        .frame(width: fixPt, height: fixPt)
+                                switch mode {
+                                case .off:
+                                    // 单位置顶部白点 + 中央微固视点
+                                    ZStack {
+                                        Circle()
+                                            .stroke(LabPalette.accent.opacity(0.45), lineWidth: 1.5)
+                                            .frame(width: dotPt + 10, height: dotPt + 10)
+                                        Circle()
+                                            .fill(Color(white: lum1))
+                                            .frame(width: dotPt, height: dotPt)
+                                            .transaction { $0.animation = nil }
+                                    }
+                                    ZStack {
+                                        if fixPt >= 4 {
+                                            Circle().fill(Color.black).frame(width: fixPt, height: fixPt)
+                                        }
+                                        Circle().fill(LabPalette.accent.opacity(0.65)).frame(width: 2.5, height: 2.5)
+                                    }
+
+                                case .symVertical:
+                                    // L1（顶部，offset 0）与 L2（下移 40 mm）互斥闪烁；恒定固视蓝点位于正中（下移 20 mm）
+                                    ZStack {
+                                        Circle()
+                                            .stroke(LabPalette.accent.opacity(lum1 > 0.5 ? 0.45 : 0.14), lineWidth: 1.2)
+                                            .frame(width: dotPt + 10, height: dotPt + 10)
+                                        Circle()
+                                            .fill(Color(white: lum1))
+                                            .frame(width: dotPt, height: dotPt)
+                                            .transaction { $0.animation = nil }
+                                    }
+                                    ZStack {
+                                        Circle()
+                                            .stroke(LabPalette.accent.opacity(lum2 > 0.5 ? 0.45 : 0.14), lineWidth: 1.2)
+                                            .frame(width: dotPt + 10, height: dotPt + 10)
+                                        Circle()
+                                            .fill(Color(white: lum2))
+                                            .frame(width: dotPt, height: dotPt)
+                                            .transaction { $0.animation = nil }
+                                    }
+                                    .offset(y: vShiftPt)
+
+                                    // 恒定居中固视准星（对称中心，不随白点闪烁）
+                                    ZStack {
+                                        Circle()
+                                            .fill(Color.black)
+                                            .frame(width: max(18, fixPt + 4), height: max(18, fixPt + 4))
+                                        Circle()
+                                            .stroke(LabPalette.accent.opacity(0.85), lineWidth: 1.5)
+                                            .frame(width: 16, height: 16)
+                                        Circle()
+                                            .fill(LabPalette.accent)
+                                            .frame(width: 3.5, height: 3.5)
+                                    }
+                                    .offset(y: vShiftPt * 0.5)
+
+                                case .symHorizontal:
+                                    // L1（屏左 -half）与 L2（屏右 +half）互斥闪烁；恒定固视蓝点位于正中（offset 0）
+                                    ZStack {
+                                        Circle()
+                                            .stroke(LabPalette.accent.opacity(lum1 > 0.5 ? 0.45 : 0.14), lineWidth: 1.2)
+                                            .frame(width: dotPt + 6, height: dotPt + 6)
+                                        Circle()
+                                            .fill(Color(white: lum1))
+                                            .frame(width: dotPt, height: dotPt)
+                                            .transaction { $0.animation = nil }
+                                    }
+                                    .offset(x: -hHalfPt)
+                                    ZStack {
+                                        Circle()
+                                            .stroke(LabPalette.accent.opacity(lum2 > 0.5 ? 0.45 : 0.14), lineWidth: 1.2)
+                                            .frame(width: dotPt + 6, height: dotPt + 6)
+                                        Circle()
+                                            .fill(Color(white: lum2))
+                                            .frame(width: dotPt, height: dotPt)
+                                            .transaction { $0.animation = nil }
+                                    }
+                                    .offset(x: hHalfPt)
+
+                                    // 恒定居中固视准星
+                                    ZStack {
+                                        Circle()
+                                            .fill(Color.black)
+                                            .frame(width: max(18, fixPt + 4), height: max(18, fixPt + 4))
+                                        Circle()
+                                            .stroke(LabPalette.accent.opacity(0.85), lineWidth: 1.5)
+                                            .frame(width: 16, height: 16)
+                                        Circle()
+                                            .fill(LabPalette.accent)
+                                            .frame(width: 3.5, height: 3.5)
+                                    }
                                 }
-                                Circle()
-                                    .fill(LabPalette.accent.opacity(lowerActive ? 0.85 : 0.65))
-                                    .frame(width: 2.5, height: 2.5)
                             }
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 4)
+                            .animation(nil, value: lum)
+                            .animation(nil, value: slot)
+                            Spacer()
                         }
-                        .padding(.top, 4)
-                        .animation(nil, value: lum)
-                        Spacer()
                     }
                 }
 
@@ -447,8 +521,8 @@ struct LabDatasetCaptureView: View {
                 if let pTag = store.datasetPrismSummaryTag {
                     dsTag(pTag, LabPalette.caution)
                 }
-                if store.datasetDualPositionEnabled {
-                    dsTag("双位V40", LabPalette.accent)
+                if let dpTag = store.datasetDualPositionMode.shortTag {
+                    dsTag(dpTag, LabPalette.accent)
                 }
                 Spacer()
                 if store.datasetRestartCount > 0 {
@@ -475,8 +549,13 @@ struct LabDatasetCaptureView: View {
                     .font(LabFont.section)
                     .foregroundColor(inRange ? LabPalette.verified : LabPalette.inkPrimary)
                     .multilineTextAlignment(.center)
-                if store.datasetDualPositionEnabled {
-                    Text("全程盯住顶部蓝点，后 4 秒白点下移时勿追视")
+                if store.datasetDualPositionMode == .symVertical {
+                    Text("全程盯住中间蓝圈，上下白点交替时勿追视")
+                        .font(LabFont.caption)
+                        .foregroundColor(LabPalette.accent)
+                        .multilineTextAlignment(.center)
+                } else if store.datasetDualPositionMode == .symHorizontal {
+                    Text("全程盯住顶部中间蓝圈，左右白点交替时勿追视")
                         .font(LabFont.caption)
                         .foregroundColor(LabPalette.accent)
                         .multilineTextAlignment(.center)
@@ -632,7 +711,9 @@ struct LabDatasetCaptureView: View {
                     Circle()
                         .fill(store.datasetPhase == .recording ? LabPalette.danger : LabPalette.caution)
                         .frame(width: 8, height: 8)
-                    Text(store.datasetPhase == .recording ? "采集中 · 注视顶部白点" : "对距就绪")
+                    Text(store.datasetPhase == .recording
+                        ? (store.datasetDualPositionEnabled ? "采集中 · 紧盯中央蓝圈" : "采集中 · 注视顶部白点")
+                        : "对距就绪")
                         .font(LabFont.section)
                         .foregroundColor(LabPalette.inkPrimary)
                 }
@@ -761,6 +842,8 @@ private func dsChoiceButton(_ title: String, active: Bool, action: @escaping () 
     Button(action: action) {
         Text(title)
             .font(LabFont.section)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
             .frame(maxWidth: .infinity, minHeight: 44)
             .foregroundColor(active ? LabPalette.onAccent : LabPalette.inkSecondary)
             .background(active ? LabPalette.accent : LabPalette.surfaceElevated)

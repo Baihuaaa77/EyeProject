@@ -69,6 +69,87 @@ enum DatasetPrismBase: String, CaseIterable, Identifiable, Codable {
 /// 16 档标准水平三棱镜排常用诱导度数（Δ）。
 let datasetPrismPowerPresetsPd: [Int] = [4, 6, 8, 10, 12, 14, 16, 18, 20, 25, 30, 35, 40]
 
+/// 双位置分时互斥照明模式（围绕中央恒定固视点对称高频交替，单侧停留严格 ≤125 ms 抑制追视）。
+enum DatasetDualPositionMode: String, CaseIterable, Identifiable, Codable {
+    case off = "OFF"
+    case symVertical = "SYMMETRIC_VERTICAL"
+    case symHorizontal = "SYMMETRIC_HORIZONTAL"
+
+    var id: String { rawValue }
+
+    var isEnabled: Bool { self != .off }
+
+    var label: String {
+        switch self {
+        case .off: return "关闭"
+        case .symVertical: return "对称上下"
+        case .symHorizontal: return "对称左右"
+        }
+    }
+
+    var axisString: String {
+        switch self {
+        case .off: return "NONE"
+        case .symVertical: return "VERTICAL"
+        case .symHorizontal: return "HORIZONTAL"
+        }
+    }
+
+    var shortTag: String? {
+        switch self {
+        case .off: return nil
+        case .symVertical: return "对称上下40"
+        case .symHorizontal: return "对称左右39"
+        }
+    }
+
+    var folderSlug: String {
+        switch self {
+        case .off: return ""
+        case .symVertical: return "_dpSymV40"
+        case .symHorizontal: return "_dpSymH39"
+        }
+    }
+
+    /// 64 码元 m-序列（与 KMP `StimulusCodeV8.bits` 逐位一致）的逐 ON 码元对称交替槽位表：
+    /// 0 = OFF（32 码元），1 = L1（16 码元，前后半程各 8），2 = L2（16 码元，前后半程各 8）。
+    static let perOnChipSlotMap: [Int] = {
+        var bits = [Double](repeating: 0, count: 64)
+        var state = 0x3F
+        var sum = 0.0
+        for i in 0..<63 {
+            let bit = (state & 1) == 1 ? 1.0 : -1.0
+            bits[i] = bit
+            sum += bit
+            let feedback = (state ^ (state >> 1)) & 1
+            state = (state >> 1) | (feedback << 5)
+        }
+        bits[63] = -sum
+
+        var slots = [Int](repeating: 0, count: 64)
+        var onCounter = 0
+        for i in 0..<64 {
+            if bits[i] > 0 {
+                slots[i] = (onCounter % 2 == 0) ? 1 : 2
+                onCounter += 1
+            } else {
+                slots[i] = 0
+            }
+        }
+        return slots
+    }()
+
+    /// 返回指定码元序号对应的亮灯槽位：0=灭灯，1=L1（上/左），2=L2（下/右）。
+    func activeSlot(forChip chip: Int) -> Int {
+        let idx = ((chip % 64) + 64) % 64
+        let s = Self.perOnChipSlotMap[idx]
+        if self == .off {
+            return s == 0 ? 0 : 1
+        }
+        return s
+    }
+}
+
 /// 快捷采集单次样本元数据（写入 `dataset_meta.json`，供电脑端离线批量评测使用）。
 struct DatasetSampleMeta: Codable {
     struct CameraIntrinsicsMeta: Codable {
@@ -99,13 +180,23 @@ struct DatasetSampleMeta: Codable {
         let independentVdePd: Double?
     }
 
-    /// 可选双位置垂直分时照明小试元数据（前 4s 上白点 L1、后 4s 下移 deltaYMm 白点 L2，顶部固视点恒定不动；缺省 nil 向后兼容旧档）。
+    /// 可选双位置分时互斥照明元数据（支持上下/左右对称高频交替，并向后兼容旧版 4s/4s 垂直切换归档）。
     struct DualPositionPilotMeta: Codable {
         let enabled: Bool
         let axis: String
+        let mode: String?
+        let alternationScheme: String?
+        let deltaXMm: Double?
         let deltaYMm: Double
         let upperOffsetYMm: Double
         let lowerOffsetYMm: Double
+        let pos1OffsetXMm: Double?
+        let pos1OffsetYMm: Double?
+        let pos2OffsetXMm: Double?
+        let pos2OffsetYMm: Double?
+        let fixationOffsetXMm: Double?
+        let fixationOffsetYMm: Double?
+        let chipSlotMap: [Int]?
         let switchElapsedMs: Int64
         let switchHostTimeMs: Int64?
     }
@@ -147,6 +238,13 @@ struct DatasetSampleMeta: Codable {
 
     var dualPositionShortTag: String? {
         guard let dp = dualPositionPilot, dp.enabled else { return nil }
+        if dp.mode == DatasetDualPositionMode.symHorizontal.rawValue || dp.axis == "HORIZONTAL" {
+            let dx = Int(abs(dp.deltaXMm ?? 39.0).rounded())
+            return "对称左右\(dx)"
+        }
+        if dp.mode == DatasetDualPositionMode.symVertical.rawValue || dp.alternationScheme == "PER_ON_CHIP" {
+            return "对称上下\(Int(abs(dp.deltaYMm).rounded()))"
+        }
         return "双位V\(Int(dp.deltaYMm.rounded()))"
     }
 }

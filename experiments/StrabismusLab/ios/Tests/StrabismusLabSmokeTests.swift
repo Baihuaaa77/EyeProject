@@ -96,4 +96,37 @@ final class StrabismusLabSmokeTests: XCTestCase {
         // ZIP Local File Header signature: PK\x03\x04
         XCTAssertEqual(Array(data.prefix(4)), [0x50, 0x4B, 0x03, 0x04])
     }
+
+    func testSymmetricDualPositionSlotMapMatchesKmpMSequenceAndIsBalanced() throws {
+        let slots = DatasetDualPositionMode.perOnChipSlotMap
+        XCTAssertEqual(slots.count, 64)
+        // 与共享 KMP StimulusCodeV8.bits 逐位对齐（0=OFF, 1/2=ON）
+        let kmpBits = StimulusCodeV8.shared.bits
+        for i in 0..<64 {
+            let bit = kmpBits.get(index: Int32(i))
+            if bit > 0 {
+                XCTAssertTrue(slots[i] == 1 || slots[i] == 2, "chip \(i) 应为 ON 槽位")
+            } else {
+                XCTAssertEqual(slots[i], 0, "chip \(i) 应为 OFF")
+            }
+        }
+        // 全程及前后半程均严格 16/16 与 8/8 均衡
+        XCTAssertEqual(slots.filter { $0 == 0 }.count, 32)
+        XCTAssertEqual(slots.filter { $0 == 1 }.count, 16)
+        XCTAssertEqual(slots.filter { $0 == 2 }.count, 16)
+        XCTAssertEqual(slots.prefix(32).filter { $0 == 1 }.count, 8)
+        XCTAssertEqual(slots.prefix(32).filter { $0 == 2 }.count, 8)
+        XCTAssertEqual(slots.suffix(32).filter { $0 == 1 }.count, 8)
+        XCTAssertEqual(slots.suffix(32).filter { $0 == 2 }.count, 8)
+
+        // 向后兼容旧版 4s/4s DualPositionPilotMeta JSON 解码
+        let legacyJson = """
+        {"enabled":true,"axis":"VERTICAL","deltaYMm":40.0,"upperOffsetYMm":27.0,"lowerOffsetYMm":67.0,"switchElapsedMs":4000,"switchHostTimeMs":123456}
+        """
+        let decoded = try JSONDecoder().decode(DatasetSampleMeta.DualPositionPilotMeta.self, from: Data(legacyJson.utf8))
+        XCTAssertTrue(decoded.enabled)
+        XCTAssertEqual(decoded.deltaYMm, 40.0, accuracy: 0.001)
+        XCTAssertNil(decoded.mode)
+        XCTAssertNil(decoded.chipSlotMap)
+    }
 }
