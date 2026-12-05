@@ -56,7 +56,7 @@ struct LabConsoleView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("StrabismusLab").font(LabFont.title).foregroundColor(LabPalette.inkPrimary)
-                            Text("PTMF 3D CORNEAL LAB · v1.0.1").font(LabFont.microMono).foregroundColor(LabPalette.accent)
+                            Text("PTMF 3D CORNEAL LAB · v1.0.5").font(LabFont.microMono).foregroundColor(LabPalette.accent)
                         }
                         Spacer()
                         HStack(spacing: 8) {
@@ -99,7 +99,7 @@ struct LabConsoleView: View {
 
                         ZStack {
                             if store.cameraAuthorized {
-                                LabCameraPreviewView(session: store.camera.captureSession)
+                                LabCameraPreviewView(previewLayer: store.camera.sharedPreviewLayer)
                                 if store.showPreviewOverlay {
                                     LabViewfinderOverlay(live: store.live)
                                 }

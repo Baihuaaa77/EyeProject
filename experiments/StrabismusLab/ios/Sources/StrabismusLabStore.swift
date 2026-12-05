@@ -253,6 +253,8 @@ final class StrabismusLabStore: ObservableObject {
     private var datasetLastSourceSize: (Int, Int) = (0, 0)
     private var datasetRecordingStartMs: Int64 = 0
     private var datasetCapturedGeometry: DualPositionGeometry? = nil
+    private var datasetRefreshGeneration: Int = 0
+    private var historyRefreshGeneration: Int = 0
     private let hardwareModelId: String
     private let platformDescription: String
 
@@ -451,8 +453,8 @@ final class StrabismusLabStore: ObservableObject {
 
     func openHistory() {
         feedback.tap()
-        refreshHistory()
         destination = .history
+        refreshHistory()
     }
 
     // MARK: - 快捷数据集采集流程（8s 完整 m-序列 + ±2 cm 严格距离监督 + 中断自动重来）
@@ -465,8 +467,9 @@ final class StrabismusLabStore: ObservableObject {
         engine.resetToIdle()
         live = engine.live.value as! LabLiveState
         datasetExportError = nil
-        refreshDatasetSamples()
+        // 先立即切页保证零卡顿响应，再在后台线程异步刷新样本清单
         destination = .datasetSetup
+        refreshDatasetSamples()
     }
 
     func incrementDatasetSubjectId() {
@@ -560,30 +563,39 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     func refreshDatasetSamples() {
+        datasetRefreshGeneration += 1
+        let gen = datasetRefreshGeneration
         let root = datasetRoot()
-        let fm = FileManager.default
-        let dirs = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
-        let decoder = JSONDecoder()
-        var items: [StoredDatasetSample] = []
-        for dir in dirs {
-            let metaURL = dir.appendingPathComponent("dataset_meta.json")
-            guard let data = try? Data(contentsOf: metaURL),
-                  let meta = try? decoder.decode(DatasetSampleMeta.self, from: data) else { continue }
-            let hasVideo = fm.fileExists(atPath: dir.appendingPathComponent("original.mp4").path)
-            let hasVF = fm.fileExists(atPath: dir.appendingPathComponent("video_frames.jsonl").path)
-            let hasDE = fm.fileExists(atPath: dir.appendingPathComponent("display_events.jsonl").path)
-            let bytes = Self.directoryByteSize(dir)
-            items.append(StoredDatasetSample(
-                id: meta.sampleId,
-                directory: dir,
-                meta: meta,
-                hasVideo: hasVideo,
-                hasVideoFrames: hasVF,
-                hasDisplayEvents: hasDE,
-                totalBytes: bytes
-            ))
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fm = FileManager.default
+            let dirs = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+            let decoder = JSONDecoder()
+            var items: [StoredDatasetSample] = []
+            items.reserveCapacity(dirs.count)
+            for dir in dirs {
+                let metaURL = dir.appendingPathComponent("dataset_meta.json")
+                guard let data = try? Data(contentsOf: metaURL),
+                      let meta = try? decoder.decode(DatasetSampleMeta.self, from: data) else { continue }
+                let hasVideo = fm.fileExists(atPath: dir.appendingPathComponent("original.mp4").path)
+                let hasVF = fm.fileExists(atPath: dir.appendingPathComponent("video_frames.jsonl").path)
+                let hasDE = fm.fileExists(atPath: dir.appendingPathComponent("display_events.jsonl").path)
+                let bytes = Self.directoryByteSize(dir)
+                items.append(StoredDatasetSample(
+                    id: meta.sampleId,
+                    directory: dir,
+                    meta: meta,
+                    hasVideo: hasVideo,
+                    hasVideoFrames: hasVF,
+                    hasDisplayEvents: hasDE,
+                    totalBytes: bytes
+                ))
+            }
+            let sorted = items.sorted { $0.meta.createdAtMs > $1.meta.createdAtMs }
+            Task { @MainActor [weak self] in
+                guard let self = self, self.datasetRefreshGeneration == gen else { return }
+                self.datasetSamples = sorted
+            }
         }
-        datasetSamples = items.sorted { $0.meta.createdAtMs > $1.meta.createdAtMs }
     }
 
     func exportAllDatasetZip(completion: @escaping (URL?) -> Void) {
@@ -981,7 +993,7 @@ final class StrabismusLabStore: ObservableObject {
         return df.string(from: Date())
     }
 
-    private static func directoryByteSize(_ dir: URL) -> Int64 {
+    nonisolated private static func directoryByteSize(_ dir: URL) -> Int64 {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
         var total: Int64 = 0
@@ -1356,24 +1368,34 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     func refreshHistory() {
+        historyRefreshGeneration += 1
+        let gen = historyRefreshGeneration
         let root = sessionsRoot()
-        let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        var items: [StoredSession] = []
-        for dir in dirs {
-            let file = dir.appendingPathComponent("session_summary.json")
-            guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            let report = LabSessionReport.companion.fromJson(json: text)
-            let hasAnn = FileManager.default.fileExists(atPath: dir.appendingPathComponent("annotated.mp4").path)
-            let hasOrig = FileManager.default.fileExists(atPath: dir.appendingPathComponent("original.mp4").path)
-            items.append(StoredSession(
-                id: report.sessionId,
-                directory: dir,
-                report: report,
-                hasAnnotatedVideo: hasAnn,
-                hasOriginalVideo: hasOrig
-            ))
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fm = FileManager.default
+            let dirs = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+            var items: [StoredSession] = []
+            items.reserveCapacity(dirs.count)
+            for dir in dirs {
+                let file = dir.appendingPathComponent("session_summary.json")
+                guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+                let report = LabSessionReport.companion.fromJson(json: text)
+                let hasAnn = fm.fileExists(atPath: dir.appendingPathComponent("annotated.mp4").path)
+                let hasOrig = fm.fileExists(atPath: dir.appendingPathComponent("original.mp4").path)
+                items.append(StoredSession(
+                    id: report.sessionId,
+                    directory: dir,
+                    report: report,
+                    hasAnnotatedVideo: hasAnn,
+                    hasOriginalVideo: hasOrig
+                ))
+            }
+            let sorted = items.sorted { $0.report.createdAtMs > $1.report.createdAtMs }
+            Task { @MainActor [weak self] in
+                guard let self = self, self.historyRefreshGeneration == gen else { return }
+                self.history = sorted
+            }
         }
-        history = items.sorted { $0.report.createdAtMs > $1.report.createdAtMs }
     }
 
     private func uptimeMs() -> Int64 { Int64(ProcessInfo.processInfo.systemUptime * 1000) }

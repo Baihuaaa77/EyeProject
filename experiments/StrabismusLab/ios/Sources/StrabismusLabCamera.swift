@@ -43,9 +43,18 @@ final class LabGrayFrame: NSObject, GrayImage {
 /// 独立 4K 前置相机采集管线：MediaPipe 478 关键点 + KMP ScreenPointOptics（0.80R）+ 完整相机内参矩阵提取。
 final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let captureSession = AVCaptureSession()
+    /// 全局唯一的相机预览层（在 captureSession 启动前即一次性绑定，切页时仅无锁迁移父图层，彻底消除主线程卡顿）。
+    let sharedPreviewLayer: AVCaptureVideoPreviewLayer
     /// 回调参数：关键点帧、完整相机内参 (fx,fy,cx,cy)、单调时钟 ms、单帧硬件审计元数据、原始视频帧缓冲（供无阻塞视频录制）。
     var onFrame: ((FaceLandmarkFrame, LabCameraIntrinsics, Int64, LabFrameCaptureMeta, CVPixelBuffer) -> Void)?
     var onError: ((String) -> Void)?
+
+    override init() {
+        let layer = AVCaptureVideoPreviewLayer(session: captureSession)
+        layer.videoGravity = .resizeAspectFill
+        self.sharedPreviewLayer = layer
+        super.init()
+    }
 
     private let queue = DispatchQueue(label: "com.zkyjss.strabismuslab.camera", autoreleaseFrequency: .workItem)
     private let resizeContext = CIContext(options: [.cacheIntermediates: false])
@@ -70,6 +79,7 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
     /// 退出采集或切入下一阶段准备页时恢复连续自动测光。
     func setExposureLocked(_ locked: Bool) {
         queue.async {
+            if self.exposureLockedFlag == locked { return }
             self.exposureLockedFlag = locked
             guard let dev = self.device else { return }
             do {
@@ -345,25 +355,44 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
     }
 }
 
-/// SwiftUI 原生相机预览包装器。
+/// SwiftUI 原生相机预览包装器：复用全局唯一 `sharedPreviewLayer` 无锁迁移父图层，避免跨页切换时在主线程重连 4K `AVCaptureSession`。
 struct LabCameraPreviewView: UIViewRepresentable {
-    let session: AVCaptureSession
+    let previewLayer: AVCaptureVideoPreviewLayer
 
     final class PreviewHostView: UIView {
-        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
-        var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+        weak var attachedLayer: AVCaptureVideoPreviewLayer?
+
+        func attach(_ layerToAttach: AVCaptureVideoPreviewLayer) {
+            attachedLayer = layerToAttach
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if layerToAttach.superlayer !== self.layer {
+                layerToAttach.removeFromSuperlayer()
+                self.layer.addSublayer(layerToAttach)
+            }
+            layerToAttach.frame = bounds
+            CATransaction.commit()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let attached = attachedLayer, attached.superlayer === self.layer else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            attached.frame = bounds
+            CATransaction.commit()
+        }
     }
 
     func makeUIView(context: Context) -> PreviewHostView {
         let view = PreviewHostView()
-        view.previewLayer.session = session
-        view.previewLayer.videoGravity = .resizeAspectFill
+        view.clipsToBounds = true
+        view.backgroundColor = .black
+        view.attach(previewLayer)
         return view
     }
 
     func updateUIView(_ uiView: PreviewHostView, context: Context) {
-        if uiView.previewLayer.session !== session {
-            uiView.previewLayer.session = session
-        }
+        uiView.attach(previewLayer)
     }
 }

@@ -90,7 +90,7 @@ struct LabDatasetSetupView: View {
 
         return ZStack {
             if store.cameraAuthorized {
-                LabCameraPreviewView(session: store.camera.captureSession)
+                LabCameraPreviewView(previewLayer: store.camera.sharedPreviewLayer)
                 LabViewfinderOverlay(live: store.live)
                 VStack {
                     HStack {
