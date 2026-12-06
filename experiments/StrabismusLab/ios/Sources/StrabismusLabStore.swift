@@ -115,13 +115,13 @@ final class StrabismusLabStore: ObservableObject {
     @Published var datasetDiplopiaSaveError: String? = nil
     @Published var datasetDualPositionMode: DatasetDualPositionMode = .off
     @Published var datasetActiveLightSlot: Int = 0
-    /// 中央微任务固视数字（1–9，每 900 ms 异步更换且不与前值重复；恒定低亮度，ON−OFF 差分零残留）。
-    @Published var datasetFixationDigit: Int = 5
+    /// 中央高抓力动态固视方向索引（0=上, 1=右, 2=下, 3=左；每 500 ms 异步变换并交替红/绿等灰色，零映光残留）。
+    @Published var datasetFixationCueIndex: Int = 0
     @Published var datasetPhase: DatasetCapturePhase = .arming
 
     static let datasetPtPerMm: Double = 6.05
     static let datasetDualPositionTargetDeltaXMm: Double = 39.0
-    static let datasetFixationDigitIntervalMs: Int64 = 900
+    static let datasetFixationCueIntervalMs: Int64 = 500
 
     var datasetDualPositionEnabled: Bool {
         datasetDualPositionMode.isEnabled
@@ -255,7 +255,7 @@ final class StrabismusLabStore: ObservableObject {
     private var datasetLastIntrinsicsSource: String = "UNKNOWN"
     private var datasetLastSourceSize: (Int, Int) = (0, 0)
     private var datasetRecordingStartMs: Int64 = 0
-    private var datasetFixationDigitStep: Int = -1
+    private var datasetFixationCueStep: Int = -1
     private var datasetCapturedGeometry: DualPositionGeometry? = nil
     private var datasetRefreshGeneration: Int = 0
     private var historyRefreshGeneration: Int = 0
@@ -366,19 +366,19 @@ final class StrabismusLabStore: ObservableObject {
             let elapsedMs = max(0, now - datasetRecordingStartMs)
             datasetActiveLightSlot = resolveDatasetLightSlot(elapsedMs: elapsedMs, intensity: intensity)
             if datasetDualPositionMode.isEnabled {
-                let step = Int(elapsedMs / Self.datasetFixationDigitIntervalMs)
-                if step != datasetFixationDigitStep {
-                    datasetFixationDigitStep = step
-                    datasetFixationDigit = nextDistinctFixationDigit(excluding: datasetFixationDigit)
+                let step = Int(elapsedMs / Self.datasetFixationCueIntervalMs)
+                if step != datasetFixationCueStep {
+                    datasetFixationCueStep = step
+                    datasetFixationCueIndex = nextDistinctFixationCue(excluding: datasetFixationCueIndex)
                 }
             }
         }
     }
 
-    private func nextDistinctFixationDigit(excluding current: Int) -> Int {
-        var candidate = Int.random(in: 1...9)
+    private func nextDistinctFixationCue(excluding current: Int) -> Int {
+        var candidate = Int.random(in: 0..<4)
         if candidate == current {
-            candidate = (current % 9) + 1
+            candidate = (current + 1) % 4
         }
         return candidate
     }
@@ -724,8 +724,8 @@ final class StrabismusLabStore: ObservableObject {
         datasetDistanceSamples.removeAll(keepingCapacity: true)
         datasetLastAbortReason = nil
         datasetRecordingStartMs = nowMs
-        datasetFixationDigitStep = 0
-        datasetFixationDigit = Int.random(in: 1...9)
+        datasetFixationCueStep = 0
+        datasetFixationCueIndex = Int.random(in: 0..<4)
         datasetActiveLightSlot = resolveDatasetLightSlot(elapsedMs: 0, intensity: 1.0)
         lastRemainingSec = -1
 
@@ -809,7 +809,7 @@ final class StrabismusLabStore: ObservableObject {
                 pos2OffsetYMm: geom.pos2Y,
                 fixationOffsetXMm: geom.fixX,
                 fixationOffsetYMm: geom.fixY,
-                fixationTaskType: "FOVEAL_DIGIT_900MS",
+                fixationTaskType: "DYNAMIC_RETICLE_500MS",
                 chipSlotMap: DatasetDualPositionMode.perOnChipSlotMap,
                 switchElapsedMs: 0,
                 switchHostTimeMs: datasetRecordingStartMs

@@ -56,7 +56,7 @@ struct LabConsoleView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("StrabismusLab").font(LabFont.title).foregroundColor(LabPalette.inkPrimary)
-                            Text("PTMF 3D CORNEAL LAB · v1.0.6").font(LabFont.microMono).foregroundColor(LabPalette.accent)
+                            Text("PTMF 3D CORNEAL LAB · v1.0.7").font(LabFont.microMono).foregroundColor(LabPalette.accent)
                         }
                         Spacer()
                         HStack(spacing: 8) {

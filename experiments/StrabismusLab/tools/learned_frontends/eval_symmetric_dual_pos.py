@@ -274,29 +274,98 @@ def filter_saccade_outlier_frames(
     return kept, len(frame_indices) - len(kept)
 
 
+def refine_iris_center_horizontal_limb(
+    off_mean_eye: np.ndarray,
+    init_radius_px: float,
+) -> tuple[float, float, float, float]:
+    """在极低噪声的 OFF 多帧叠加眼区均值图上，利用左右水平虹膜缘（±26° 扇区，避开上下眼睑遮挡）
+    的径向亮度梯度，精修虹膜中心与半径（与 KMP v1.0-ptmf-limb 同源，抵抗镜片单侧白雾与眼睑压迫）。
+
+    返回: (cx, cy, radius_px, confidence_score)
+    """
+    h, w = off_mean_eye.shape
+    cx0, cy0 = w * 0.5, h * 0.5
+    blur = cv2.GaussianBlur(off_mean_eye.astype(np.float32), (0, 0), 1.0)
+    gx = cv2.Sobel(blur, cv2.CV_32F, 1, 0, ksize=3) / 8.0
+    gy = cv2.Sobel(blur, cv2.CV_32F, 0, 1, ksize=3) / 8.0
+
+    angles = np.concatenate([
+        np.deg2rad(np.linspace(-26.0, 26.0, 15)),
+        np.deg2rad(np.linspace(154.0, 206.0, 15)),
+    ])
+    cos_a = np.cos(angles)
+    sin_a = np.sin(angles)
+
+    best_score = -1e9
+    best_cfg = (cx0, cy0, init_radius_px)
+    r_lo = max(10.0, init_radius_px * 0.80)
+    r_hi = min(min(w, h) * 0.45, init_radius_px * 1.12)
+    radii = np.linspace(r_lo, r_hi, 11)
+    dxs = np.linspace(-7.0, 7.0, 15)
+    dys = np.linspace(-5.0, 5.0, 11)
+
+    for r in radii:
+        for dy in dys:
+            cy = cy0 + dy
+            ys = np.rint(cy + r * sin_a).astype(np.int32)
+            if ys.min() < 1 or ys.max() >= h - 1:
+                continue
+            for dx in dxs:
+                cx = cx0 + dx
+                xs = np.rint(cx + r * cos_a).astype(np.int32)
+                if xs.min() < 1 or xs.max() >= w - 1:
+                    continue
+                # 虹膜(暗) -> 巩膜(亮) 的外向径向梯度应为正
+                rad_g = gx[ys, xs] * cos_a + gy[ys, xs] * sin_a
+                left_s = float(np.median(rad_g[15:]))
+                right_s = float(np.median(rad_g[:15]))
+                if left_s <= 0.5 or right_s <= 0.5:
+                    continue
+                # 几何平均要求左右双侧虹膜缘同时清晰，防止单侧白雾拉偏；轻微先验正则防漂远
+                sym_score = math.sqrt(left_s * right_s) - 0.12 * math.hypot(dx, dy)
+                if sym_score > best_score:
+                    best_score = sym_score
+                    best_cfg = (cx, cy, float(r))
+    return best_cfg[0], best_cfg[1], best_cfg[2], float(max(0.0, best_score))
+
+
 def curvature_matched_locate(
     dog1: np.ndarray,
     dog2: np.ndarray,
+    dog12: np.ndarray,
     cx0: float,
     cy0: float,
     radius: float,
     pred_vec: tuple[float, float],
 ) -> dict:
-    """凸面镜位移几何平均相干匹配定位（Curvature-Matched Coherent Stacking）：
-    S(p) = sqrt(max(0, dog1(p)) * max(0, dog2(p + pred_vec)))
-    - 静态环境/眼睑伪影在 OFF 差分中被削弱且位移为 0（不匹配 pred_vec）；
-    - 同码眼镜片鬼影在 L1->L2 跳移 8-35 px，在 p + pred_vec 处为 0，乘积瞬间归零；
-    - 真角膜映光在 p 和 p + pred_vec 两处同步亮峰，相干相乘脱颖而出。
+    """尺度不变方向性凸面镜相干匹配定位（Scale-Invariant Directional Cross-Ratio Surplus）。
+
+    解析性质（设 d1 = max(0, DoG(L1-OFF)), d2 = max(0, DoG(L2-OFF))）：
+    S_dir(p) = max(0, sqrt(d1(p) * d2(p + Δg)) - sqrt(d1(p + Δg) * d2(p)))
+    1. 静态环境/窗斑 -> d1 = d2 = 0 => S_dir = 0；
+    2. 任意强度比 α 的原地同码镜片漫射雾/静止眼睑边（d1 = α·d2） ->
+       sqrt(α·d2(p)·d2(p+Δg)) - sqrt(α·d2(p+Δg)·d2(p)) ≡ 0（解析恒等消去！）；
+    3. 同码眼镜片大跳移鬼影（8-35 px >> |Δg|） -> d2(p+Δg) = 0 => S_dir = 0；
+    4. 真凸面镜角膜映光（即使 L1/L2 亮度不等且仅相距 1.8 px 存在 PSF 重叠 γ<1） ->
+       S_dir(p) = (1 - γ)·sqrt(A·B) > 0，完全克服线性差分 L1-L2 在亮度不均时的误杀；
+    5. 粗配对锁定 (px, py) 后，在紧邻域 ±1.6 px 内分别对纯 dog1 / 纯 dog2 做无偏亚像素精修，
+       避免混合 dog12 引入偶极子峰斥力偏移。
     """
     h, w = dog1.shape
     du, dv = float(pred_vec[0]), float(pred_vec[1])
-    # 将 dog2 反向平移 (-du, -dv)，使 dog2_shifted(p) == dog2(p + pred_vec)
     M_back = np.float32([[1.0, 0.0, -du], [0.0, 1.0, -dv]])
-    dog2_aligned = cv2.warpAffine(dog2.astype(np.float32), M_back, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
-    # 轻微空间容忍（sigma=0.6 px）兼容 ±0.5 px 球面曲率/距离误差
-    d1_pos = np.maximum(0.0, cv2.GaussianBlur(dog1.astype(np.float32), (0, 0), 0.5))
-    d2_pos = np.maximum(0.0, cv2.GaussianBlur(dog2_aligned, (0, 0), 0.5))
-    score_map = np.sqrt(d1_pos * d2_pos)
+    # DoG 本身已含 σ=0.9 高斯带通，不再做重模糊以免 1.8px 邻近两峰人为增大 swap 重叠
+    dog1_s = np.maximum(0.0, dog1.astype(np.float32))
+    dog2_s = np.maximum(0.0, dog2.astype(np.float32))
+    dog1_at_p2 = cv2.warpAffine(dog1_s, M_back, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
+    dog2_at_p2 = cv2.warpAffine(dog2_s, M_back, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
+
+    # 尺度不变方向性盈余：S_dir = sqrt(P_true * max(0, P_true - P_swap))
+    # 性质：任意强度比 α 的原地静态边/同码漫射雾严格满足 P_true ≡ P_swap => S_dir ≡ 0，
+    # 同时保留 P_true 能量权重，防止弱单侧噪声因无重叠反超真角膜映光。
+    pair_true = np.sqrt(dog1_s * dog2_at_p2)
+    pair_swap = np.sqrt(dog1_at_p2 * dog2_s)
+    score_map = np.sqrt(pair_true * np.maximum(0.0, pair_true - pair_swap))
 
     yy, xx = np.ogrid[:h, :w]
     mask = ((xx - cx0) ** 2 + (yy - cy0) ** 2) <= (radius ** 2)
@@ -304,11 +373,15 @@ def curvature_matched_locate(
     idx = int(np.argmax(masked_score))
     py, px = divmod(idx, w)
     joint_score = float(score_map[py, px])
+    swap_score = float(pair_swap[py, px])
 
-    # 在联合峰邻域（±2.5 px）分别对原始 dog1 与 dog2 做亚像素精修
-    x1, y1, p1 = refine_dog_peak(dog1, float(px), float(py), radius=2.5)
-    x2, y2, p2 = refine_dog_peak(dog2, float(px) + du, float(py) + dv, radius=2.5)
-    # 额外检查“零位移”（静态边/假峰）竞争比：若 dog1 与 dog2 在原地直接重合比偏移后更强，说明可能是静止边残留
+    # 在纯 dog1 / 纯 dog2 上紧邻域（±1.6 px）无偏亚像素精修，彻底消除偶极子峰斥力且防跳向相邻眼睑边
+    x1, y1, _ = refine_dog_peak(dog1.astype(np.float32), float(px), float(py), radius=1.6)
+    x2, y2, _ = refine_dog_peak(dog2.astype(np.float32), float(px) + du, float(py) + dv, radius=1.6)
+    p1 = float(dog1[int(np.clip(round(y1), 0, h - 1)), int(np.clip(round(x1), 0, w - 1))])
+    p2 = float(dog2[int(np.clip(round(y2), 0, h - 1)), int(np.clip(round(x2), 0, w - 1))])
+    dip_p1 = float(dog12[int(np.clip(round(y1), 0, h - 1)), int(np.clip(round(x1), 0, w - 1))])
+    dip_p2 = float(-dog12[int(np.clip(round(y2), 0, h - 1)), int(np.clip(round(x2), 0, w - 1))])
     zero_score = float(np.sqrt(max(0.0, float(dog1[py, px])) * max(0.0, float(dog2[py, px]))))
     shift = (x2 - x1, y2 - y1)
     resid = math.hypot(shift[0] - du, shift[1] - dv)
@@ -317,7 +390,10 @@ def curvature_matched_locate(
         "xy2": (x2, y2),
         "peakGrayL1": round(p1, 2),
         "peakGrayL2": round(p2, 2),
+        "dipolePeakL1": round(dip_p1, 2),
+        "dipolePeakL2": round(dip_p2, 2),
         "jointScore": round(joint_score, 2),
+        "swapScore": round(swap_score, 2),
         "zeroShiftScore": round(zero_score, 2),
         "relL1Px": [round(x1 - cx0, 3), round(y1 - cy0, 3)],
         "relL2Px": [round(x2 - cx0, 3), round(y2 - cy0, 3)],
@@ -493,22 +569,31 @@ def code63_verify_dual_anchor(
     events: list[dict],
     mapping: list[dict],
     chip_ms: float,
+    train_off_indices: list[int] | None = None,
 ) -> dict:
-    """严格无泄漏双位置时间因果验证：
-    1. 构造对 63 个错码完全无偏的盲双点波形 s(t) = max(DoG(xy1 ± 1px), DoG(xy2 ± 1px))；
-    2. 仅用前半程（0..n/2）在半码元上界 [0, min(60 ms, 0.48*chipMs)] 内最大化 trainR 拟合 lagMs；
-    3. 冻结 lagMs 在后半程（n/2..n）计算留出 heldOutR 与全部 63 个错位码零分布。
+    """严格无泄漏双位置时间因果验证（含前半程 OFF 静态底图减除抗雾晕/眼睑亮边）：
+    1. 仅使用前半程（0..n/2）OFF 帧均值构造静态参考底图 I_off_train（零留出泄漏）；
+    2. 对每帧计算去静态底图后的带通响应 DoG(I_t - I_off_train)，并提取对 63 错码无偏的盲双点均值波形；
+    3. 仅用前半程（0..n/2）在半码元上界 [0, min(60 ms, 0.48*chipMs)] 内最大化 trainR 拟合 lagMs；
+    4. 冻结 lagMs 在后半程（n/2..n）计算留出 heldOutR 与全部 63 个错位码零分布。
     """
     n = len(mapping)
     half = n // 2
     x1, y1 = int(np.clip(round(xy1[0]), 2, WIDTH - 3)), int(np.clip(round(xy1[1]), 2, HEIGHT - 3))
     x2, y2 = int(np.clip(round(xy2[0]), 2, WIDTH - 3)), int(np.clip(round(xy2[1]), 2, HEIGHT - 3))
 
+    # 严格仅使用前半程 OFF 帧构造静态去底模板（彻底剥离紧邻瞳孔的镜片白雾带与上眼睑静亮边）
+    if train_off_indices:
+        tr_off = [i for i in train_off_indices if i < half]
+    else:
+        tr_off = []
+    bg_train = eye_stack[tr_off].astype(np.float32).mean(axis=0) if len(tr_off) >= 4 else eye_stack[:half].astype(np.float32).mean(axis=0)
+
     sig = np.empty(n, dtype=np.float64)
     for i in range(n):
-        d = dog_response(eye_stack[i].astype(np.float32))
-        v1 = float(d[y1 - 1:y1 + 2, x1 - 1:x1 + 2].max())
-        v2 = float(d[y2 - 1:y2 + 2, x2 - 1:x2 + 2].max())
+        d = dog_response(eye_stack[i].astype(np.float32) - bg_train)
+        v1 = float(d[y1 - 1:y1 + 2, x1 - 1:x1 + 2].mean())
+        v2 = float(d[y2 - 1:y2 + 2, x2 - 1:x2 + 2].mean())
         sig[i] = max(v1, v2)
 
     def winsor(arr: np.ndarray) -> np.ndarray:
@@ -565,11 +650,23 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
     sx = mapping[0]["videoWidth"] / mapping[0]["sourceWidth"]
     sy = mapping[0]["videoHeight"] / mapping[0]["sourceHeight"]
 
-    # 1. 全帧 3B 虹膜椭圆拟合（逐帧平滑跟眼 ROI）
-    patches, origins = video_crops(sample_dir / "original.mp4", mapping, frames, None, tracking_mode="smooth")
+    # 1. 全帧 3B 虹膜椭圆拟合（逐帧平滑跟眼 ROI；优先用 video_frames.jsonl 中位 MediaPipe 眼心兜底，避免戴框镜触发 OpenCV Haar 首帧漏检）
+    fb_centers = None
+    lx_vs = [r["leftIrisX"] * sx for r in mapping if r.get("leftIrisX") is not None]
+    ly_vs = [r["leftIrisY"] * sy for r in mapping if r.get("leftIrisY") is not None]
+    rx_vs = [r["rightIrisX"] * sx for r in mapping if r.get("rightIrisX") is not None]
+    ry_vs = [r["rightIrisY"] * sy for r in mapping if r.get("rightIrisY") is not None]
+    if lx_vs and ly_vs and rx_vs and ry_vs:
+        fb_centers = {
+            "left": (float(np.median(lx_vs)), float(np.median(ly_vs))),
+            "right": (float(np.median(rx_vs)), float(np.median(ry_vs))),
+        }
+    patches, origins = video_crops(sample_dir / "original.mp4", mapping, frames, fb_centers, tracking_mode="smooth")
     iris_v_interp = {}
     iris_diam_med_video = {}
     iris_valid_mask = {}
+    iris_align_source = {}
+    iris_fit_rate = {}
     with torch.inference_mode():
         for e in EYES:
             ib = torch.from_numpy(np.stack([iris_input(patches[e][i]) for i in range(n)])).to(device)
@@ -583,12 +680,51 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
                     ic_v[i, 1] = fit["xy"][1] + origins[e][i][1]
                     diams.append(float(fit["majorDiameterPx"]))
             valid = np.flatnonzero(np.isfinite(ic_v[:, 0]))
-            iris_valid_mask[e] = np.isfinite(ic_v[:, 0])
-            if len(valid) >= 2:
+            fit_rate = len(valid) / max(1, n)
+            iris_fit_rate[e] = round(fit_rate, 3)
+
+            # 同步抽取 MediaPipe 全帧眼心与直径作为强镜片雾晕下的稳健配准兜底
+            kx = "leftIrisX" if e == "left" else "rightIrisX"
+            ky = "leftIrisY" if e == "left" else "rightIrisY"
+            kd = "leftIrisDiameterPx" if e == "left" else "rightIrisDiameterPx"
+            mp_v = np.full((n, 2), np.nan, dtype=np.float64)
+            mp_diams = []
+            for i, row in enumerate(mapping):
+                if row.get(kx) is not None and row.get(ky) is not None:
+                    mp_v[i, 0] = float(row[kx]) * sx
+                    mp_v[i, 1] = float(row[ky]) * sy
+                if row.get(kd) is not None and float(row[kd]) > 0:
+                    mp_diams.append(float(row[kd]) * sx)
+            mp_valid = np.flatnonzero(np.isfinite(mp_v[:, 0]))
+            if len(mp_valid) >= 2:
+                mp_v[:, 0] = np.interp(np.arange(n), mp_valid, mp_v[mp_valid, 0])
+                mp_v[:, 1] = np.interp(np.arange(n), mp_valid, mp_v[mp_valid, 1])
+            mp_diam_med = float(np.median(mp_diams)) if mp_diams else 40.0
+            d3b_med = float(np.median(diams)) if diams else 0.0
+
+            # 稳健配准门控：当 3B 拟合率 >= 70% 且直径未因强镜片反光带异常截断（>= 0.78 * MP）时使用 3B；
+            # 否则改用 240/240 满帧稳健 MediaPipe 眼心做无丢帧叠加配准，随后在清晰 OFF 均值图上做水平虹膜缘圆心精修！
+            if fit_rate >= 0.70 and len(valid) >= 2 and d3b_med >= 0.78 * mp_diam_med:
                 ic_v[:, 0] = np.interp(np.arange(n), valid, ic_v[valid, 0])
                 ic_v[:, 1] = np.interp(np.arange(n), valid, ic_v[valid, 1])
-            iris_v_interp[e] = ic_v
-            iris_diam_med_video[e] = float(np.median(diams)) if diams else 36.0
+                iris_v_interp[e] = ic_v
+                iris_valid_mask[e] = np.isfinite(ic_v[:, 0])
+                iris_diam_med_video[e] = d3b_med
+                iris_align_source[e] = "3B_FULL"
+            elif len(mp_valid) >= 2:
+                iris_v_interp[e] = mp_v
+                iris_valid_mask[e] = np.ones(n, dtype=bool)
+                # MediaPipe 直径常系统偏大 ~10%，先以 0.90*MP 作初值，后由 OFF 水平虹膜缘精修锁定真实直径与圆心
+                iris_diam_med_video[e] = 0.90 * mp_diam_med
+                iris_align_source[e] = "MP_STACK_LIMB_REFINE"
+            else:
+                if len(valid) >= 2:
+                    ic_v[:, 0] = np.interp(np.arange(n), valid, ic_v[valid, 0])
+                    ic_v[:, 1] = np.interp(np.arange(n), valid, ic_v[valid, 1])
+                iris_v_interp[e] = ic_v
+                iris_valid_mask[e] = np.isfinite(ic_v[:, 0])
+                iris_diam_med_video[e] = d3b_med if d3b_med > 0 else 36.0
+                iris_align_source[e] = "3B_FALLBACK"
 
     # 2. 虹膜中心亚像素对齐抽取 160×96 眼区栈 + 240×180 宽视野栈
     eye_stacks, wide_stacks = extract_iris_aligned_stacks(sample_dir / "original.mp4", mapping, iris_v_interp)
@@ -680,6 +816,20 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
             diff2_eye = m_l2_eye - m_off2_eye
             dog1_eye = dog_response(diff1_eye)
             dog2_eye = dog_response(diff2_eye)
+            dog12_eye = dog_response(m_l1_eye - m_l2_eye)
+
+            # 当采用无丢帧 MediaPipe 配准兜底时，在 100 帧极低噪声 OFF 均值图上做水平虹膜缘圆心与半径精修，
+            # 彻底修正 MediaPipe 在戴镜缩像/斜雾晕下的系统偏心！
+            iris_cx_eye, iris_cy_eye = WIDTH * 0.5, HEIGHT * 0.5
+            limb_conf = None
+            if iris_align_source[e] == "MP_STACK_LIMB_REFINE":
+                m_off_all = 0.5 * (m_off1_eye + m_off2_eye)
+                rcx, rcy, rr, lconf = refine_iris_center_horizontal_limb(m_off_all, iris_r_v)
+                limb_conf = round(lconf, 2)
+                if lconf >= 1.5:
+                    iris_cx_eye, iris_cy_eye = rcx, rcy
+                    iris_r_v = rr
+                    iris_diam_med_video[e] = 2.0 * rr
 
             # 240×180 宽视野多帧均值叠加
             m_l1_wide = wide_stacks[e][valid_l1].astype(np.float32).mean(axis=0)
@@ -710,8 +860,8 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
             in_off = glint_input(np.clip(m_off1_eye, 0, 255).astype(np.uint8), np.clip(m_off1_eye, 0, 255).astype(np.uint8), np.clip(m_off1_eye, 0, 255).astype(np.uint8))
             gb = torch.from_numpy(np.stack([in1, in2, in_off])).to(device)
             gxy, gconf, _ = decode_glints(*glint_model(gb))
-            s3a_l1_rel = (float(gxy[0, 0] - WIDTH * 0.5), float(gxy[0, 1] - HEIGHT * 0.5))
-            s3a_l2_rel = (float(gxy[1, 0] - WIDTH * 0.5), float(gxy[1, 1] - HEIGHT * 0.5))
+            s3a_l1_rel = (float(gxy[0, 0] - iris_cx_eye), float(gxy[0, 1] - iris_cy_eye))
+            s3a_l2_rel = (float(gxy[1, 0] - iris_cx_eye), float(gxy[1, 1] - iris_cy_eye))
             s3a_conf = (float(gconf[0]), float(gconf[1]), float(gconf[2]))
             s3a_in_iris = (
                 math.hypot(s3a_l1_rel[0], s3a_l1_rel[1]) <= 0.80 * iris_r_v
@@ -727,26 +877,27 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
 
             # 路径 B：多帧叠加物理带通独立 argmax（对照基线）
             search_r = max(10.0, 0.80 * iris_r_v)
-            md1_x, md1_y, md1_peak = refine_dog_peak(dog1_eye, WIDTH * 0.5, HEIGHT * 0.5, search_r)
-            md2_x, md2_y, md2_peak = refine_dog_peak(dog2_eye, WIDTH * 0.5, HEIGHT * 0.5, search_r)
-            md_l1_rel = (md1_x - WIDTH * 0.5, md1_y - HEIGHT * 0.5)
-            md_l2_rel = (md2_x - WIDTH * 0.5, md2_y - HEIGHT * 0.5)
+            md1_x, md1_y, md1_peak = refine_dog_peak(dog1_eye, iris_cx_eye, iris_cy_eye, search_r)
+            md2_x, md2_y, md2_peak = refine_dog_peak(dog2_eye, iris_cx_eye, iris_cy_eye, search_r)
+            md_l1_rel = (md1_x - iris_cx_eye, md1_y - iris_cy_eye)
+            md_l2_rel = (md2_x - iris_cx_eye, md2_y - iris_cy_eye)
             md_shift = (md_l2_rel[0] - md_l1_rel[0], md_l2_rel[1] - md_l1_rel[1])
             md_resid = math.hypot(md_shift[0] - pred_vec[0], md_shift[1] - pred_vec[1])
             md_spatial_pass = (md1_peak >= 2.0 and md2_peak >= 2.0 and md_resid <= shift_gate_px)
 
-            # 路径 B+（核心新方法）：凸面镜位移几何平均相干匹配（采用眼动追视补偿后的理论位移）
-            cm = curvature_matched_locate(dog1_eye, dog2_eye, WIDTH * 0.5, HEIGHT * 0.5, search_r, pred_vec_comp)
+            # 路径 B+（核心新方法）：尺度不变方向性凸面镜相干匹配（解析消去静态边/同码原地漫射雾/大跳移鬼影）
+            cm = curvature_matched_locate(dog1_eye, dog2_eye, dog12_eye, iris_cx_eye, iris_cy_eye, search_r, pred_vec_comp)
             cm_resid_raw = math.hypot(cm["shiftPx"][0] - pred_vec[0], cm["shiftPx"][1] - pred_vec[1])
             cm["residRawPx"] = round(cm_resid_raw, 3)
             cm["residCompPx"] = cm["residPx"]
             cm_spatial_pass = (
-                cm["peakGrayL1"] >= 1.8 and cm["peakGrayL2"] >= 1.8
+                cm["peakGrayL1"] >= 1.5 and cm["peakGrayL2"] >= 1.5
+                and cm["jointScore"] >= 0.8
                 and min(cm_resid_raw, cm["residPx"]) <= shift_gate_px
             )
             cm["spatialPass"] = cm_spatial_pass
 
-            # 优先使用高置信 Stacked-3A（若通过空间门控），否则使用凸面镜相干匹配（天然屏蔽虹膜内同码鬼影与静止边）
+            # 优先使用高置信 Stacked-3A（若通过空间门控），否则使用方向性凸面镜相干匹配
             if s3a_spatial_pass:
                 chosen_l1_rel = s3a_l1_rel
                 chosen_l2_rel = s3a_l2_rel
@@ -755,21 +906,23 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
             else:
                 chosen_l1_rel = (cm["relL1Px"][0], cm["relL1Px"][1])
                 chosen_l2_rel = (cm["relL2Px"][0], cm["relL2Px"][1])
-                chosen_source = "CURVATURE_MATCHED"
+                chosen_source = "CURVATURE_DIR"
                 chosen_spatial_pass = cm_spatial_pass
 
             stacked_rel_for_3d["L1"][e] = chosen_l1_rel
             stacked_rel_for_3d["L2"][e] = chosen_l2_rel
 
-            # 路径 C：时间维双位置匹配 63 错位码零分布检验
-            xy1_eye = (WIDTH * 0.5 + chosen_l1_rel[0], HEIGHT * 0.5 + chosen_l1_rel[1])
-            xy2_eye = (WIDTH * 0.5 + chosen_l2_rel[0], HEIGHT * 0.5 + chosen_l2_rel[1])
-            code63 = code63_verify_dual_anchor(eye_stacks[e], xy1_eye, xy2_eye, events, mapping, chip_ms)
+            # 路径 C：时间维双位置去静态底图 63 错位码零分布检验（严防留出泄漏）
+            xy1_eye = (iris_cx_eye + chosen_l1_rel[0], iris_cy_eye + chosen_l1_rel[1])
+            xy2_eye = (iris_cx_eye + chosen_l2_rel[0], iris_cy_eye + chosen_l2_rel[1])
+            code63 = code63_verify_dual_anchor(
+                eye_stacks[e], xy1_eye, xy2_eye, events, mapping, chip_ms, train_off_indices=valid_off_l1
+            )
 
             # L1 / L2 各自 16 码元独立时间相关性（在各自精定位处采样）
             def slot_corr(rel_xy, target_level):
-                px = int(np.clip(round(WIDTH * 0.5 + rel_xy[0]), 2, WIDTH - 3))
-                py = int(np.clip(round(HEIGHT * 0.5 + rel_xy[1]), 2, HEIGHT - 3))
+                px = int(np.clip(round(iris_cx_eye + rel_xy[0]), 2, WIDTH - 3))
+                py = int(np.clip(round(iris_cy_eye + rel_xy[1]), 2, HEIGHT - 3))
                 sig = np.array([float(dog_response(eye_stacks[e][i].astype(np.float32))[py - 1:py + 2, px - 1:px + 2].max()) for i in range(n)])
                 r = float(pearson_r(sig, target_level))
                 return round(r, 4) if np.isfinite(r) else None
@@ -777,12 +930,18 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
             r_l1_only = slot_corr(stacked_rel_for_3d["L1"][e], level_l1)
             r_l2_only = slot_corr(stacked_rel_for_3d["L2"][e], level_l2)
 
-            # 宽视野同码眼镜片鬼影检测与位移分离比
-            c1_wide = (WIDE_W * 0.5 + stacked_rel_for_3d["L1"][e][0], WIDE_H * 0.5 + stacked_rel_for_3d["L1"][e][1])
-            c2_wide = (WIDE_W * 0.5 + stacked_rel_for_3d["L2"][e][0], WIDE_H * 0.5 + stacked_rel_for_3d["L2"][e][1])
+            # 宽视野同码眼镜片鬼影检测与位移分离比（按精修后虹膜中心平移回宽视野坐标）
+            iris_shift_x = iris_cx_eye - WIDTH * 0.5
+            iris_shift_y = iris_cy_eye - HEIGHT * 0.5
+            c1_wide = (WIDE_W * 0.5 + iris_shift_x + stacked_rel_for_3d["L1"][e][0], WIDE_H * 0.5 + iris_shift_y + stacked_rel_for_3d["L1"][e][1])
+            c2_wide = (WIDE_W * 0.5 + iris_shift_x + stacked_rel_for_3d["L2"][e][0], WIDE_H * 0.5 + iris_shift_y + stacked_rel_for_3d["L2"][e][1])
             g1, g2, ghost_shift = match_secondary_ghost_shift(diff1_wide, diff2_wide, c1_wide, c2_wide, pred_vec)
 
             eye_results[e] = {
+                "irisAlignSource": iris_align_source[e],
+                "iris3BFitRate": iris_fit_rate[e],
+                "limbRefineShiftPx": [round(iris_shift_x, 2), round(iris_shift_y, 2)],
+                "limbRefineConf": limb_conf,
                 "nStackedFrames": {"L1": len(valid_l1), "L2": len(valid_l2), "OFF": len(valid_off_l1)},
                 "saccadeFramesDropped": {"L1": dropped_l1, "L2": dropped_l2, "OFF": dropped_off1},
                 "orbitPursuit": {
@@ -827,6 +986,7 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
                 "on1": m_l1_wide,
                 "diff1": diff1_wide,
                 "diff2": diff2_wide,
+                "iris_c": (WIDE_W * 0.5 + iris_shift_x, WIDE_H * 0.5 + iris_shift_y),
                 "c1": c1_wide,
                 "c2": c2_wide,
                 "g1": g1,
@@ -834,12 +994,12 @@ def analyze_sample(sample_dir: Path, glint_model, iris_model, device: str, shift
             }
 
     # 8. 跨光源位置 3D 光学反演一致性核验（L1 独立反演 vs L2 独立反演 vs 双位融合）
-    # 以会话中位虹膜中心（原画 4K 坐标）+ 多帧叠加相对位移还原高精度双目观测
     med_iris_src = {}
     for e in EYES:
         valid = iris_valid_mask[e]
-        cx_v = float(np.median(iris_v_interp[e][valid, 0])) if valid.any() else float(np.median(iris_v_interp[e][:, 0]))
-        cy_v = float(np.median(iris_v_interp[e][valid, 1])) if valid.any() else float(np.median(iris_v_interp[e][:, 1]))
+        shx, shy = eye_results[e]["limbRefineShiftPx"]
+        cx_v = (float(np.median(iris_v_interp[e][valid, 0])) if valid.any() else float(np.median(iris_v_interp[e][:, 0]))) + shx
+        cy_v = (float(np.median(iris_v_interp[e][valid, 1])) if valid.any() else float(np.median(iris_v_interp[e][:, 1]))) + shy
         med_iris_src[e] = (cx_v / sx, cy_v / sy, iris_diam_med_video[e] / sx)
 
     optics_3d = {}
@@ -950,7 +1110,8 @@ def save_showcase_png(res: dict, vis_panels: dict, out_path: Path):
             x = margin + c_idx * (pw + 10)
             im = Image.fromarray(arr).resize((pw, ph), Image.Resampling.NEAREST).convert("RGB")
             board.paste(im, (x, y + 22))
-            icx, icy = x + WIDE_W * 0.5 * scale, y + 22 + WIDE_H * 0.5 * scale
+            ic_xy = vp.get("iris_c", (WIDE_W * 0.5, WIDE_H * 0.5))
+            icx, icy = x + ic_xy[0] * scale, y + 22 + ic_xy[1] * scale
             draw.line((icx - 6, icy, icx + 6, icy), fill="#64748B", width=1)
             draw.line((icx, icy - 6, icx, icy + 6), fill="#64748B", width=1)
             if c_idx in (0, 1, 3):

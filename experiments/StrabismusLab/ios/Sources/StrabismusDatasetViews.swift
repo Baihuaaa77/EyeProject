@@ -416,13 +416,15 @@ struct LabDatasetCaptureView: View {
                                     }
                                     .offset(y: vShiftPt)
 
-                                    // 恒定居中微任务数字固视靶（22pt 纯黑底圆 + 低亮度 13pt 青蓝数字，900ms 异步变换；
-                                    // OLED 黑底高对比清晰可读，总光通量 < 主白点 0.25% 且 DC 恒定，ON-OFF 差分零映光残留）
-                                    fovealDigitFixationTarget(digit: store.datasetFixationDigit)
-                                        .offset(y: vShiftPt * 0.5)
+                                    // 高抓力向心缩圈 + 红绿等灰动态方向靶（向心视觉汇聚拉住视线，总面积 < 主白点 0.6% 且等灰异步，ON-OFF/L1-L2 零残留）
+                                    activeFovealReticle(
+                                        cueIndex: store.datasetFixationCueIndex,
+                                        progress: Double(store.live.stageProgress)
+                                    )
+                                    .offset(y: vShiftPt * 0.5)
 
                                 case .symHorizontal:
-                                    // L1（屏左 -half）与 L2（屏右 +half）互斥闪烁；恒定固视数字靶位于正中（offset 0）
+                                    // L1（屏左 -half）与 L2（屏右 +half）互斥闪烁；恒定固视靶位于正中（offset 0）
                                     ZStack {
                                         Circle()
                                             .stroke(LabPalette.accent.opacity(lum1 > 0.5 ? 0.45 : 0.14), lineWidth: 1.2)
@@ -444,8 +446,11 @@ struct LabDatasetCaptureView: View {
                                     }
                                     .offset(x: hHalfPt)
 
-                                    // 恒定居中微任务数字固视靶
-                                    fovealDigitFixationTarget(digit: store.datasetFixationDigit)
+                                    // 高抓力向心缩圈 + 红绿等灰动态方向靶
+                                    activeFovealReticle(
+                                        cueIndex: store.datasetFixationCueIndex,
+                                        progress: Double(store.live.stageProgress)
+                                    )
                                 }
                             }
                             .frame(maxWidth: .infinity)
@@ -531,12 +536,12 @@ struct LabDatasetCaptureView: View {
                     .foregroundColor(inRange ? LabPalette.verified : LabPalette.inkPrimary)
                     .multilineTextAlignment(.center)
                 if store.datasetDualPositionMode == .symVertical {
-                    Text("默读中间蓝圈里不断变化的数字，勿看上下白点")
+                    Text("盯死中间红绿缩圈准星，默念箭头方向，忽略上下闪光")
                         .font(LabFont.caption)
                         .foregroundColor(LabPalette.accent)
                         .multilineTextAlignment(.center)
                 } else if store.datasetDualPositionMode == .symHorizontal {
-                    Text("默读顶部蓝圈里不断变化的数字，勿看左右白点")
+                    Text("盯死顶部红绿缩圈准星，默念箭头方向，忽略左右闪光")
                         .font(LabFont.caption)
                         .foregroundColor(LabPalette.accent)
                         .multilineTextAlignment(.center)
@@ -693,7 +698,7 @@ struct LabDatasetCaptureView: View {
                         .fill(store.datasetPhase == .recording ? LabPalette.danger : LabPalette.caution)
                         .frame(width: 8, height: 8)
                     Text(store.datasetPhase == .recording
-                        ? (store.datasetDualPositionEnabled ? "采集中 · 默读中央数字" : "采集中 · 注视顶部白点")
+                        ? (store.datasetDualPositionEnabled ? "采集中 · 紧盯红绿缩圈" : "采集中 · 注视顶部白点")
                         : "对距就绪")
                         .font(LabFont.section)
                         .foregroundColor(LabPalette.inkPrimary)
@@ -789,21 +794,43 @@ struct LabDatasetCaptureView: View {
 
 // MARK: - 独立样式辅助
 
-/// 防映光中央微任务固视靶：22 pt 纯黑底圆 + 低光通量青蓝数字（不随 m-序列闪烁，ON−OFF 差分零残留）。
-private func fovealDigitFixationTarget(digit: Int) -> some View {
-    ZStack {
+/// 高抓力防映光动态固视靶：
+/// - 视觉抓力：向心连续缩圈（随 8s 进度平滑收拢）+ 红/绿等灰高饱和准星（近视离焦与低龄儿童均清晰可辨）+ 500ms 快节奏方向箭头；
+/// - 光学防干扰：总面积 < 主白点 0.6%，红/绿等灰度且与 125ms m-序列异步，ON−OFF 与 L1−L2 差分中零映光残留。
+private func activeFovealReticle(cueIndex: Int, progress: Double) -> some View {
+    let clamped = min(1.0, max(0.0, progress))
+    // 随 8s 采集平滑向心收缩的外环（34 pt -> 16 pt），制造持续的向心视觉汇聚拉住中央凹注视
+    let ringDiam = CGFloat(34.0 - 18.0 * clamped)
+    // 临床验光仪经典红/绿等灰度高对比色（鲜红 #FF3B30 与翠绿 #16A34A，灰度 Y 接近且辨识度极强）
+    let isRed = (cueIndex % 2 == 0)
+    let coreColor = isRed
+        ? Color(red: 1.0, green: 0.23, blue: 0.19)
+        : Color(red: 0.09, green: 0.64, blue: 0.29)
+    let angleDeg = Double(cueIndex % 4) * 90.0
+
+    return ZStack {
         Circle()
             .fill(Color.black)
-            .frame(width: 24, height: 24)
+            .frame(width: 36, height: 36)
+        // 细微外向心缩圈（持续动效，0ms 静态空窗）
         Circle()
-            .stroke(LabPalette.accent.opacity(0.32), lineWidth: 0.9)
-            .frame(width: 22, height: 22)
-        Text("\(digit)")
-            .font(.system(size: 13, weight: .semibold, design: .monospaced))
-            .foregroundColor(LabPalette.accent.opacity(0.62))
+            .stroke(coreColor.opacity(0.65), lineWidth: 1.4)
+            .frame(width: ringDiam, height: ringDiam)
+        // 中心精确定位十字细线（指向绝对几何中心）
+        Rectangle()
+            .fill(coreColor.opacity(0.35))
+            .frame(width: 24, height: 0.9)
+        Rectangle()
+            .fill(coreColor.opacity(0.35))
+            .frame(width: 0.9, height: 24)
+        // 500ms 快节奏高对比方向指示符（不识字/轻度近视均可轻松辨识）
+        Image(systemName: "arrow.up")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundColor(coreColor.opacity(0.92))
+            .rotationEffect(.degrees(angleDeg))
             .transaction { $0.animation = nil }
     }
-    .animation(nil, value: digit)
+    .animation(nil, value: cueIndex)
 }
 
 private extension View {
