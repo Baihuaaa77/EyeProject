@@ -11,7 +11,7 @@ android {
     ndkVersion = "27.3.13750724"
 
     defaultConfig {
-        applicationId = "com.zkyjss.eyeproject"
+        applicationId = "com.zkyjss.eyeproject.game"
         versionCode = 11
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
