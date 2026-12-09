@@ -24,6 +24,11 @@ data class DryEyeTestUiState(
     val distanceCm: Float = 0f,
     val gateReady: Boolean = false,
     val headTurned: Boolean = false,
+    val faceCenterX: Float? = null,
+    val faceCenterY: Float? = null,
+    val headYawDeg: Float? = null,
+    val headPitchDeg: Float? = null,
+    val headRollDeg: Float? = null,
     val lux: Float? = null,
     val qualityWarning: String? = null,
     /**

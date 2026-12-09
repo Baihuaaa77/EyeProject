@@ -22,17 +22,34 @@ import kotlin.math.pow
 object DryEyeProtocol {
     const val TARGET_DISTANCE_CM = 40f
     const val DISTANCE_TOLERANCE_CM = 5f
-    const val PRACTICE_SECONDS = 12
-    const val NATURAL_SECONDS = 60
+    /** 缩短默认干眼测试时长（专家实测反馈原 60s+20s 偏长易疲劳）：练习 8s + 自然眨眼 30s + 4.5s 缓冲 + 坚持睁眼 15s；仍保留 3 分钟延长测试。 */
+    const val PRACTICE_SECONDS = 8
+    const val NATURAL_SECONDS = 30
     const val EXTENDED_NATURAL_SECONDS = 180
-    const val OPEN_CUE_MS = 2_200L
-    const val OPEN_SECONDS = 20
+    const val OPEN_CUE_MS = 4_500L
+    const val OPEN_SECONDS = 15
     const val REST_SECONDS = 60
-    const val TRIAL_TIMEOUT_MS = 2_000L
+    /** 放宽单题视标作答时限至 3.5 秒（专家反馈原 2 秒偏短）。 */
+    const val TRIAL_TIMEOUT_MS = 3_500L
     const val INTER_TRIAL_MS = 300L
     /** 等界面回报「已画出」的上限；超过则以发出显示的时刻起算（不再继续等）。 */
     const val PRESENT_WAIT_MS = 250L
-    const val START_LEVEL_INDEX = 5 // 0.3
+    /** 放大起始视标至 0.2（专家反馈原 0.3 起始视标偏小）。 */
+    const val START_LEVEL_INDEX = 3 // 0.2
+
+    /** 闭眼休息 1 分钟期间的分段语音干眼护眼小贴士。 */
+    val REST_TIPS = listOf(
+        "请轻闭双眼，深呼吸放松双肩，让泪膜自然润泽角膜。",
+        "护眼小贴士：用眼记住 20-20-20 法则，每用眼 20 分钟向 6 米外远眺 20 秒。",
+        "护眼小贴士：专注看屏幕时眨眼会减半，平时可刻意完整眨眼，帮助睑板腺分泌油脂锁水。",
+        "护眼小贴士：空调房空气干燥易加重眼干，适当增加环境湿度、睡前温热敷眼 10 分钟也很有帮助。",
+    )
+
+    fun restTipFor(remainingSeconds: Int): String? {
+        if (remainingSeconds <= 1) return null
+        val elapsed = (REST_SECONDS - remainingSeconds).coerceAtLeast(0)
+        return REST_TIPS[(elapsed / 15).coerceIn(0, REST_TIPS.lastIndex)]
+    }
 
     /** 小数视力档位（0.1 logMAR 间隔）。下标越大视标越小。 */
     val LEVELS = listOf(0.1f, 0.12f, 0.15f, 0.2f, 0.25f, 0.3f, 0.4f, 0.5f, 0.6f, 0.8f, 1.0f, 1.2f)
@@ -196,8 +213,10 @@ object DryEyeAssessment {
         val reasons = buildList {
             if (!session.completed) add("测试未完整完成")
             if (!blinkOnlyMode) {
-                if (natural.size < 10) add("自然眨眼阶段有效视标题数不足（${natural.size} 题）")
-                if (open.size < 4) add("睁眼阶段有效视标题数不足（${open.size} 题）")
+                val minNaturalTrials = if (session.naturalSeconds <= 35) 5 else 10
+                val minOpenTrials = if (DryEyeProtocol.OPEN_SECONDS <= 15) 3 else 4
+                if (natural.size < minNaturalTrials) add("自然眨眼阶段有效视标题数不足（${natural.size} 题）")
+                if (open.size < minOpenTrials) add("睁眼阶段有效视标题数不足（${open.size} 题）")
             }
             if (session.validFrameRatio < 0.8) add("双眼可见的有效帧不足 80%")
             if (session.distanceInRangeRatio < 0.7) add("约 40 cm 距离内的时间不足 70%")
@@ -237,13 +256,14 @@ object DryEyeAssessment {
 
         // 证据族二：看 E 时视力是否随时间变差
         val openAnswered = answered.count { it.stage == DryEyeStage.OPEN }
+        val minOpenForVisual = if (DryEyeProtocol.OPEN_SECONDS <= 15) 3 else 4
         val visualUnavailable = when {
             unansweredRatio > DryEyeProtocol.MAX_UNANSWERED_RATIO -> "有 ${unanswered.size} 题连续未作答（${pct(unansweredRatio)}），无法判断视力变化"
             fit == null -> "有效作答太少，无法判断视力变化"
             else -> null
         }
         val naturalVisual = if (visualUnavailable != null) EvidenceStatus.UNAVAILABLE else fit!!.naturalStatus
-        val openVisual = if (visualUnavailable != null || openAnswered < 4) EvidenceStatus.UNAVAILABLE else fit!!.openStatus
+        val openVisual = if (visualUnavailable != null || openAnswered < minOpenForVisual) EvidenceStatus.UNAVAILABLE else fit!!.openStatus
         val visualStatus = combineStatus(listOf(naturalVisual, openVisual))
         val visualEvidence = Evidence(
             key = "visual", title = "看 E 时视力是否变差", status = visualStatus,
@@ -265,23 +285,28 @@ object DryEyeAssessment {
             },
         )
 
-        // 证据族三：症状（问卷）
+        // 证据族三：症状（问卷）—— 修复有明显/频繁干眼症状却因单次短时客观测值正常而被判低风险的体验问题
         val symptoms = fields["干眼症状"].orEmpty().split("、").filter { it.isNotBlank() && it != DRY_EYE_NO_SYMPTOM }
-        val symptomFrequent = fields["症状频率"] in setOf("经常", "几乎总是")
+        val symptomFreq = fields["症状频率"]
+        val symptomFrequent = symptomFreq in setOf("经常", "几乎总是")
+        val symptomModerateMulti = symptoms.size >= 2 && symptomFreq in setOf("有时", "偶尔", "经常", "几乎总是")
+        val symptomSignificant = symptomFrequent || symptomModerateMulti
         val profileAnswered = fields.containsKey("干眼症状")
         val symptomEvidence = Evidence(
             key = "symptom", title = "眼部不适", status = when {
                 !profileAnswered -> EvidenceStatus.UNAVAILABLE
-                symptomFrequent -> EvidenceStatus.ABNORMAL
+                symptomSignificant -> EvidenceStatus.ABNORMAL
+                symptoms.isNotEmpty() -> EvidenceStatus.UNCERTAIN
                 else -> EvidenceStatus.NORMAL
             },
             summary = when {
                 !profileAnswered -> "未填写问卷"
                 symptoms.isEmpty() -> "没有报告眼部不适"
                 symptomFrequent -> "经常有${symptoms.first().removePrefix("眼睛")}等不适"
+                symptomModerateMulti -> "报告多项干眼不适（${symptoms.take(2).joinToString("、")}）"
                 else -> "偶尔有${symptoms.first().removePrefix("眼睛")}等不适"
             },
-            details = if (symptoms.isEmpty()) emptyList() else listOf("报告的不适：${symptoms.joinToString("、")}", "出现频率：${fields["症状频率"] ?: "—"}"),
+            details = if (symptoms.isEmpty()) emptyList() else listOf("报告的不适：${symptoms.joinToString("、")}", "出现频率：${symptomFreq ?: "—"}"),
         )
         val evidence = if (blinkOnlyMode) listOf(blinkEvidence, symptomEvidence) else listOf(blinkEvidence, visualEvidence, symptomEvidence)
 
@@ -291,8 +316,8 @@ object DryEyeAssessment {
             reasons.isNotEmpty() -> ScreeningRiskLevel.UNKNOWN
             objective.all { it == EvidenceStatus.UNAVAILABLE } -> ScreeningRiskLevel.UNKNOWN
             abnormalFamilies >= 2 || (abnormalFamilies == 1 && symptomFrequent) -> ScreeningRiskLevel.HIGH
-            abnormalFamilies == 1 -> ScreeningRiskLevel.MEDIUM
-            objective.any { it != EvidenceStatus.NORMAL } -> ScreeningRiskLevel.UNCERTAIN
+            abnormalFamilies == 1 || symptomSignificant -> ScreeningRiskLevel.MEDIUM
+            objective.any { it != EvidenceStatus.NORMAL } || symptoms.isNotEmpty() -> ScreeningRiskLevel.UNCERTAIN
             else -> ScreeningRiskLevel.LOW
         }
         val validity = if (reasons.isEmpty() && risk == ScreeningRiskLevel.UNKNOWN) {

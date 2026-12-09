@@ -332,7 +332,12 @@ struct SubjectPickerView: View {
             Button { skipped = true } label: { Text("访客测试") }
                 .buttonStyle(EyeCardButtonStyle(selected: skipped))
             if skipped {
-                Button("继续") { runtime.act("skipProfile") }.buttonStyle(EyeButtonStyle())
+                if runtime.kind == "DRY_EYE" && runtime.checkNeeded {
+                    PreTestCheckView(runtime: runtime).id("guest")
+                    Button("跳过症状直接测试") { runtime.act("skipProfile") }.buttonStyle(EyeButtonStyle(role: .secondary))
+                } else {
+                    Button("继续") { runtime.act("skipProfile") }.buttonStyle(EyeButtonStyle())
+                }
             } else if let chosenId, let chosen = store.subjects.first(where: { $0.id == chosenId }), runtime.missing(chosen).isEmpty {
                 if runtime.checkNeeded {
                     PreTestCheckView(runtime: runtime, initial: runtime.checkInitial).id(chosenId)

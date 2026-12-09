@@ -18,8 +18,9 @@ struct TestDistanceBanner: View {
     private var moving: Bool { moveTo > 0 }
     private var target: Double { runtime.number("targetDistanceCm") }
     private var tolerance: Double { runtime.number("distanceToleranceCm") }
+    private var monocularEye: String { runtime.string("monocularEye") }
     private var known: Bool {
-        distance.isFinite && distance > 0 && (runtime.bool("faceDetected") || runtime.string("phase") == "NEAR_VISION")
+        distance.isFinite && distance > 0 && (runtime.bool("faceDetected") || runtime.string("phase") == "NEAR_VISION" || runtime.string("phase") == "PUSH_UP" || runtime.string("phase") == "COVER")
     }
     private var close: Bool { known && !moving && distance < target - tolerance }
     private var far: Bool { known && !moving && distance > target + tolerance }
@@ -30,11 +31,22 @@ struct TestDistanceBanner: View {
         moving ? EyeStyle.primaryDark : !known ? EyeStyle.secondary : close ? EyeStyle.testTooClose : far ? EyeStyle.tooFar : EyeStyle.testReady
     }
     private var title: String {
-        moving ? "请移动到 \(Int(moveTo.rounded())) 厘米处" : !known ? "请正对屏幕" : close ? "太近了" : far ? "太远了" : "距离合适"
+        if moving { return "请移动到 \(Int(moveTo.rounded())) 厘米处" }
+        if !known {
+            if monocularEye == "RIGHT" { return "让右眼对准屏幕" }
+            if monocularEye == "LEFT" { return "让左眼对准屏幕" }
+            return "请正对屏幕"
+        }
+        return close ? "太近了" : far ? "太远了" : "距离合适"
+    }
+    private var unknownDetail: String {
+        if monocularEye == "RIGHT" { return "保持遮住左眼，让右眼正对前置镜头" }
+        if monocularEye == "LEFT" { return "保持遮住右眼，让左眼正对前置镜头" }
+        return "露出双眼，让摄像头看到你"
     }
     private var detail: String {
-        if moving { return known ? "当前约 \(Int(distance.rounded())) cm，到位后视标自动出现" : "露出双眼，让摄像头看到你" }
-        if !known { return "露出双眼，让摄像头看到你" }
+        if moving { return known ? "当前约 \(Int(distance.rounded())) cm，到位后视标自动出现" : unknownDetail }
+        if !known { return unknownDetail }
         if close { return "把手机往远处移约 \(max(1, Int((target - tolerance - distance).rounded()))) cm" }
         if far { return "把手机往近处移约 \(max(1, Int((distance - target - tolerance).rounded()))) cm" }
         return "约 \(Int(distance.rounded())) cm，保持住"

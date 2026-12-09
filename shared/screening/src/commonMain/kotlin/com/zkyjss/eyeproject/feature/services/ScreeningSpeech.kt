@@ -60,11 +60,20 @@ private fun spokenNumber(value: String): String {
 
 /**
  * 需要语音提醒的距离区间：与安卓横幅一致，偏离容差 1 cm 以上才提醒，避免在边缘来回播报。
- * 返回 -1 太近、1 太远、2 看不到双眼、0 合适；当前任务不要求固定距离时返回 null。
+ * 返回 -1 太近、1 太远、2 看不到双眼、3 单眼右眼未对准、4 单眼左眼未对准、0 合适；当前任务不要求固定距离时返回 null。
  */
-fun spokenDistanceZone(distanceCm: Float, faceVisible: Boolean, target: Pair<Float, Float>?): Int? = when {
+fun spokenDistanceZone(
+    distanceCm: Float,
+    faceVisible: Boolean,
+    target: Pair<Float, Float>?,
+    monocularEye: VisionEye? = null,
+): Int? = when {
     target == null -> null
-    !faceVisible || !distanceCm.isFinite() || distanceCm <= 0f -> 2
+    !faceVisible || !distanceCm.isFinite() || distanceCm <= 0f -> when (monocularEye) {
+        VisionEye.RIGHT -> 3
+        VisionEye.LEFT -> 4
+        else -> 2
+    }
     kotlin.math.abs(distanceCm - target.first) <= target.second + 1f -> 0
     distanceCm < target.first -> -1
     else -> 1
@@ -85,12 +94,14 @@ object SpokenPrompts {
     /** 回到合适距离后的肯定。 */
     const val DISTANCE_OK = "好，就保持这个距离。"
 
-    /** [zone]：-1 太近、1 太远、2 看不到双眼；[repeat] 为同一情况已提醒的次数。 */
+    /** [zone]：-1 太近、1 太远、2 看不到双眼、3 单眼右眼未对准、4 单眼左眼未对准；[repeat] 为同一情况已提醒的次数。 */
     fun distance(zone: Int, repeat: Int): String? {
         val variants = when (zone) {
             -1 -> listOf("太近了，请把手机往远处移一点。", "还是有点近，再往远一点。", "再远一些，马上就好。")
             1 -> listOf("太远了，请把手机靠近一点。", "还是有点远，再近一点。", "再近一些，马上就好。")
             2 -> listOf("请正对屏幕。", "请把脸对准屏幕，让摄像头看到双眼。", "请正对屏幕，露出双眼。")
+            3 -> listOf("保持遮住左眼，让右眼正对屏幕。", "不用移开手，把右眼对准摄像头就行。")
+            4 -> listOf("保持遮住右眼，让左眼正对屏幕。", "不用移开手，把左眼对准摄像头就行。")
             else -> return null
         }
         return variants[repeat.coerceAtLeast(0) % variants.size]

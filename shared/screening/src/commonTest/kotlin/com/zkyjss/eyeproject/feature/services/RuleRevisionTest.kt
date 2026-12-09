@@ -322,12 +322,10 @@ class RuleRevisionTest {
         assertEquals(ScreeningRiskLevel.UNCERTAIN, result.riskLevel)
     }
 
-    @Test fun smallScreenPursuitDoesNotDriveCoordination() {
-        // 竖屏 iPhone 只能显示 ±4.8°：双眼速度相关被噪声主导，不再单独判「可疑」，也不再因此整份拒判
-        val result = strabismus({ 0f }, pursuitDeg = 4.8f to 8.4f, coordinated = false)
-        assertEquals(EvidenceStatus.UNAVAILABLE, result.evidence.first { it.key == "coordination" }.status)
-        assertEquals(ScreeningRiskLevel.UNCERTAIN, result.riskLevel)
-        assertEquals(ScreeningRiskLevel.MEDIUM, strabismus({ 0f }, pursuitDeg = 9f to 9f, coordinated = false).riskLevel)
+    @Test fun streamlinedThreeStageAssessmentUsesSymmetricCheckEvidence() {
+        val result = strabismus({ 0f })
+        assertTrue(result.evidence.any { it.key == "symmetricCheck" })
+        assertTrue(result.evidence.none { it.key == "coordination" })
     }
 
     @Test fun lowContrastPupilFallsBackToIrisCenter() {

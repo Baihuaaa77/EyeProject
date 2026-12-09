@@ -73,7 +73,12 @@ object PresbyopiaIntake {
             listOf(NEED_CLEAR_WITH, NEED_NONE, NEED_UNCLEAR_WITH, NEED_UNSURE), exclusive = emptySet()),
         Question(TEST_STATE, "这次测试准备怎么戴镜？",
             listOf(STATE_DISTANCE, STATE_NONE, STATE_READING, STATE_MULTIFOCAL, STATE_OTHER), exclusive = emptySet(),
-            hints = mapOf(STATE_MULTIFOCAL to "渐进镜等，一副镜片看远看近都清楚")),
+            hints = mapOf(
+                STATE_DISTANCE to "适合平时戴近视/散光镜看远的人，可测标准调节幅度与初步老花度数",
+                STATE_NONE to "不戴眼镜测真实裸眼看近能力（平时不戴镜看远清晰者可测标准调节幅度）",
+                STATE_READING to "评估现有老花镜看近是否够用（不估算新老花度数）",
+                STATE_MULTIFOCAL to "渐进镜等，一副镜片看远看近都清楚，评估现有镜片表现",
+            )),
     )
 
     /** 问卷键：换一种戴镜方式重测时保留的是除 [TEST_STATE] 以外的这些。 */
@@ -127,10 +132,10 @@ object PresbyopiaIntake {
     data class GlassesCheck(val title: String, val prompt: String, val button: String)
 
     fun glassesCheck(fields: Map<String, String>): GlassesCheck = when (fields[TEST_STATE]) {
-        STATE_DISTANCE -> GlassesCheck("戴好看远的眼镜", "这次戴平时看远用的眼镜测试。请现在戴好，整组测试中不要换眼镜。", "已戴好，继续")
-        STATE_NONE -> GlassesCheck("摘下眼镜", "这次不戴眼镜测试。请现在摘下眼镜（含隐形眼镜），整组测试中不要再戴上。", "已摘下，继续")
-        STATE_READING -> GlassesCheck("戴好老花镜", "这次戴现在用的老花镜测试。请现在戴好，整组测试中不要换眼镜。", "已戴好，继续")
-        STATE_MULTIFOCAL -> GlassesCheck("戴好多焦点眼镜", "这次戴平时用的远近多焦点眼镜测试。请现在戴好，整组测试中不要换眼镜。", "已戴好，继续")
-        else -> GlassesCheck("眼镜先别换", "保持你现在的戴法，直到测完。", "继续")
+        STATE_DISTANCE -> GlassesCheck("戴好看远的眼镜", "这次戴平时看远用的眼镜测试，用来在看远清晰的基础上评估近视力与真实调节能力。请现在戴好，整组测试中不要换眼镜。", "已戴好，继续")
+        STATE_NONE -> GlassesCheck("请先摘下眼镜", "这次不戴眼镜测试，用来评估您裸眼状态下的真实近视力与调节能力。请现在摘下眼镜（含隐形眼镜），整组测试中不要再戴上。", "已摘下，继续")
+        STATE_READING -> GlassesCheck("戴好老花镜", "这次戴现在用的老花镜测试，用来检查现有老花镜看近是否够用。请现在戴好，整组测试中不要换眼镜。", "已戴好，继续")
+        STATE_MULTIFOCAL -> GlassesCheck("戴好多焦点眼镜", "这次戴平时用的远近多焦点眼镜测试，用来检查现有镜片看近表现。请现在戴好，整组测试中不要换眼镜。", "已戴好，继续")
+        else -> GlassesCheck("保持当前戴镜状态", "为保证结果可比，请保持现在的戴镜方式，直到整组测试完成。", "继续")
     }
 }

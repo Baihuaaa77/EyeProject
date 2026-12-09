@@ -174,21 +174,26 @@ object ResultReports {
         }
         val f = s.features
         fun status(key: String) = s.evidence.firstOrNull { it.key == key }?.status ?: EvidenceStatus.UNAVAILABLE
+        fun nearMetricValue(eye: VisionEye, value: Double?): String = when {
+            value == null -> "< 0.1"
+            eye in s.nearResolutionLimitedEyes -> "≥ ${decimalString(value, 1)}（屏限）"
+            else -> decimalString(value, 1)
+        }
         val metrics = if (strabismus) listOf(
-            ResultMetric("看近水平偏斜", f["fixation_hde_prism"]?.let { "${fmt1(kotlin.math.abs(it))} Δ" } ?: "—", status("alignment")),
-            ResultMetric("看远水平映光差", f["far_hde_prism"]?.takeIf { status("far") != EvidenceStatus.UNAVAILABLE }
+            ResultMetric("看近 3D 水平偏斜", f["fixation_hde_prism"]?.let { "${fmt1(kotlin.math.abs(it))} Δ" } ?: "—", status("alignment")),
+            ResultMetric("看远 3D 水平偏斜", f["far_hde_prism"]?.takeIf { status("far") != EvidenceStatus.UNAVAILABLE }
                 ?.let { "${fmt1(kotlin.math.abs(it))} Δ" } ?: "—", status("far")),
-            ResultMetric("遮盖后眼睛移动", f["cover_refix_median_prism"]?.let { "${fmt1(it)} Δ" } ?: "—", status("cover")),
-            ResultMetric("双眼协调", f["bsi"]?.let { decimalString(it, 2) } ?: "—", status("coordination")),
+            ResultMetric("动态遮盖复位", f["cover_refix_median_prism"]?.let { "${fmt1(it)} Δ" } ?: "—", status("cover")),
+            ResultMetric("双灯对称自检", f["near_delta_l1_l2_prism"]?.let { "Δ ${fmt1(it)} Δ" } ?: "—", status("symmetricCheck")),
         ) else if (path.standardAmplitude) listOf(
             ResultMetric("调节能力（较差眼）", f["amplitude_d"]?.let { "${fmt1(it)} D" } ?: "—", status("amplitude")),
             ResultMetric("初步 ADD", f["add_d"]?.let { if (it > 0.0) "+${decimalString(it, 2)} D" else "暂不需要" } ?: "—", EvidenceStatus.UNAVAILABLE),
-            ResultMetric("40 cm 双眼视力", f["near_both_decimal"]?.let { decimalString(it, 1) } ?: "< 0.1", status("near")),
+            ResultMetric("40 cm 双眼视力", nearMetricValue(VisionEye.BOTH, f["near_both_decimal"]), status("near")),
             ResultMetric("看清最近距离", f["near_point_cm"]?.let { "${it.toInt()} cm" } ?: "—", status("amplitude")),
         ) else listOf(
-            ResultMetric("40 cm 右眼", f["near_right_decimal"]?.let { decimalString(it, 1) } ?: "< 0.1", status("near")),
-            ResultMetric("40 cm 左眼", f["near_left_decimal"]?.let { decimalString(it, 1) } ?: "< 0.1", status("near")),
-            ResultMetric("40 cm 双眼", f["near_both_decimal"]?.let { decimalString(it, 1) } ?: "< 0.1", status("near")),
+            ResultMetric("40 cm 右眼", nearMetricValue(VisionEye.RIGHT, f["near_right_decimal"]), status("near")),
+            ResultMetric("40 cm 左眼", nearMetricValue(VisionEye.LEFT, f["near_left_decimal"]), status("near")),
+            ResultMetric("40 cm 双眼", nearMetricValue(VisionEye.BOTH, f["near_both_decimal"]), status("near")),
             ResultMetric("检查方式", "${path.code} ${path.short}", EvidenceStatus.UNAVAILABLE),
         )
         val sections = buildList {
@@ -208,17 +213,19 @@ object ResultReports {
                     ResultRow("垂直偏斜", f["far_vde_ci_half_prism"]?.let { "${fmt1(f["far_vde_prism"])} Δ（误差 ±${fmt1(it)}）" } ?: "未评估"),
                     ResultRow("有效帧 / 最长连续", "${f["far_frames"]?.toInt() ?: 0} 帧 / ${fmt1((f["far_continuous_ms"] ?: 0.0) / 1000)} 秒"),
                 )))
-                add(ResultSection("交替遮盖", listOf(
+                add(ResultSection("动态遮盖（4 步常亮）", listOf(
                     ResultRow("再注视中位偏移", "${fmt1(f["cover_refix_median_prism"])} Δ"),
                     ResultRow("可用事件", "${f["cover_refix_events"]?.toInt() ?: 0} 次"),
                     ResultRow("无遮盖时的抖动", f["cover_noise_floor_prism"]?.let { "${fmt1(it)} Δ" } ?: "—"),
                     ResultRow("相机识别动作", "${s.coverMarks.count { it.source == "CAMERA" }}/${StrabismusProtocol.COVER_SEQUENCE.size} 个动作"),
                 )))
-                add(ResultSection("跟随移动目标", listOf(
-                    ResultRow("双眼对称性指数 BSI", f["bsi"]?.let { decimalString(it, 2) } ?: "—"),
-                    ResultRow("水平 / 垂直速度相关", "${f["pursuit_r_h"]?.let { decimalString(it, 2) } ?: "—"} / ${f["pursuit_r_v"]?.let { decimalString(it, 2) } ?: "—"}"),
-                    ResultRow("屏幕可显示幅度", "水平 ±${fmt1(f["pursuit_max_x_deg"])}° · 垂直 ±${fmt1(f["pursuit_max_y_deg"])}°"),
-                )))
+                if (f["symmetric_dual_used"] == 1.0) {
+                    add(ResultSection("上下对称双灯 3D 自检", listOf(
+                        ResultRow("看近跨灯差 ΔL1–L2", f["near_delta_l1_l2_prism"]?.let { "${fmt1(it)} Δ" } ?: "—"),
+                        ResultRow("看远跨灯差 ΔL1–L2", f["far_delta_l1_l2_prism"]?.let { "${fmt1(it)} Δ" } ?: "—"),
+                        ResultRow("拟合硬件显示延迟", f["near_lag_ms"]?.let { "${fmt1(it)} ms" } ?: "—"),
+                    )))
+                }
                 add(ResultSection("数据质量", listOf(
                     ResultRow("可测阶段有效帧", pct(f["quality_rate"])),
                     ResultRow("光学测量有效帧", "${s.opticalValidFrames} 帧"),
@@ -227,13 +234,23 @@ object ResultReports {
             } else {
                 val near = s.answers.filter { it.step == ScreeningStep.NEAR_VISION }
                 add(ResultSection("40 cm 近视力", listOf(
-                    ResultRow("右眼", f["near_right_decimal"]?.let { decimalString(it, 1) } ?: "未通过最大档"),
-                    ResultRow("左眼", f["near_left_decimal"]?.let { decimalString(it, 1) } ?: "未通过最大档"),
-                    ResultRow("双眼", f["near_both_decimal"]?.let { decimalString(it, 1) } ?: "未通过最大档"),
+                    ResultRow("右眼", f["near_right_decimal"]?.let { nearMetricValue(VisionEye.RIGHT, it) } ?: "未通过最大档"),
+                    ResultRow("左眼", f["near_left_decimal"]?.let { nearMetricValue(VisionEye.LEFT, it) } ?: "未通过最大档"),
+                    ResultRow("双眼", f["near_both_decimal"]?.let { nearMetricValue(VisionEye.BOTH, it) } ?: "未通过最大档"),
                     ResultRow("作答", "${near.size} 题，答对 ${near.count { it.correct }} 题"),
                 )))
-                add(ResultSection("不同距离的视力", s.curvePoints.map { c ->
-                    ResultRow("${c.distanceCm.toInt()} cm", c.thresholdDecimal?.let { decimalString(it.toDouble(), 1) } ?: "未通过")
+                add(ResultSection("不同距离的视力（双眼）", PresbyopiaProtocol.CURVE_DISTANCES.map { cm ->
+                    if (cm in s.curveSkippedDistances) {
+                        ResultRow("${cm.toInt()} cm", "单人跳过")
+                    } else {
+                        val c = s.curvePoints.firstOrNull { it.distanceCm == cm }
+                        val text = when {
+                            c?.thresholdDecimal == null -> "未通过"
+                            c.resolutionLimited -> "≥ ${decimalString(c.thresholdDecimal.toDouble(), 1)}（屏限）"
+                            else -> decimalString(c.thresholdDecimal.toDouble(), 1)
+                        }
+                        ResultRow("${cm.toInt()} cm", text)
+                    }
                 }))
                 if (path.standardAmplitude) {
                     add(ResultSection("单眼移近法（看清最近距离）", s.nearPoints.groupBy { it.eye }.flatMap { (eye, points) ->
@@ -247,7 +264,7 @@ object ResultReports {
                         ResultRow("同龄参考", "最低 ${fmt1(f["hofstetter_min_d"])} D · 平均 ${fmt1(f["hofstetter_mean_d"])} D"),
                         ResultRow("初步 ADD", f["add_d"]?.let { "+${decimalString(it, 2)} D（仅供参考，配镜以验光为准）" } ?: "—"),
                     )))
-                    add(ResultSection("远近切换（探索性，不参与判断）", if (f["flipper_completed"] == 1.0) listOf(
+                    add(ResultSection("远近切换（探索性，受手持移动速度影响仅供参考）", if (f["flipper_completed"] == 1.0) listOf(
                         ResultRow("60 秒正确完整循环", "${f["flipper_cycles_per_min"]?.toInt() ?: 0} 个"),
                         ResultRow("答错", "${f["flipper_errors"]?.toInt() ?: 0} 题"),
                     ) else listOf(ResultRow("未完成", s.flipperIncomplete ?: "未进行"))))

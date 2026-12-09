@@ -494,7 +494,7 @@ internal fun SproutWateringAnswerPad(
             Modifier
                 .testTag("optotype-surround")
                 .fillMaxWidth()
-                .heightIn(min = maxOf(368.dp, size + 276.dp) + extra)
+                .heightIn(min = maxOf(262.dp, ringDiameter(size) + 168.dp) + extra * 0.45f)
                 .clip(EyeShapes.hero)
                 .border(if (!distanceInRange || wt < 0.95f) 1.6.dp else 1.dp, stageBorderColor, EyeShapes.hero),
         ) {
@@ -810,63 +810,12 @@ internal fun SproutWateringAnswerPad(
                     )
                 }
 
-                // 中央视标 + 紧贴四周的实心大箭头 + 右上「方向?」气泡
-                val centerBox = maxOf(78.dp, size + 20.dp)
-                Box(contentAlignment = Alignment.Center) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        SolidDirectionArrowButton(3, "向上", visible, isClean, gesture) { onAnswer(3) }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            SolidDirectionArrowButton(2, "向左", visible, isClean, gesture) { onAnswer(2) }
-                            Box(
-                                Modifier
-                                    .size(centerBox),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                // 湖景模式用柔和径向薄雾托底（无生硬方框），确保白字 E 在任何云天前高对比可读
-                                if (!isClean) {
-                                    Canvas(Modifier.fillMaxSize()) {
-                                        drawCircle(
-                                            brush = Brush.radialGradient(
-                                                0f to EyeGamePalette.Sprout.glassSurface.copy(alpha = if (visible) 0.34f else 0.16f),
-                                                0.72f to EyeGamePalette.Sprout.glassSurface.copy(alpha = if (visible) 0.14f else 0.05f),
-                                                1f to Color.Transparent,
-                                            ),
-                                        )
-                                    }
-                                }
-                                if (visible) {
-                                    TumblingE(
-                                        direction = direction,
-                                        size = size,
-                                        color = optotypeColor,
-                                        modifier = Modifier.testTag("answer-optotype"),
-                                    )
-                                } else {
-                                    EyeText("准备", style = typography.caption, color = headlineColor.copy(alpha = 0.72f))
-                                }
-                            }
-                            SolidDirectionArrowButton(0, "向右", visible, isClean, gesture) { onAnswer(0) }
-                        }
-                        SolidDirectionArrowButton(1, "向下", visible, isClean, gesture) { onAnswer(1) }
-                    }
-                    // 右上角「方向?」提示气泡（还原图 3）
-                    Box(
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 12.dp, y = 14.dp)
-                            .clip(EyeShapes.chip)
-                            .background(EyeGamePalette.Sprout.glassSurface.copy(alpha = 0.62f))
-                            .border(0.8.dp, EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.28f), EyeShapes.chip)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        EyeText("方向?", style = typography.caption, color = EyeGamePalette.Sprout.cloudWhite)
-                    }
+                // 中央视标区：按专家建议采用与标准版一致的纯白高对比留白圆环 + 黑字 E（零手指遮挡、对比度稳定）
+                Box(
+                    Modifier.padding(top = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FramedOptotype(direction = direction, size = size, visible = visible)
                 }
 
                 // 清爽模式视标下方精密临床标尺刻度（还原图 6：`||||||||| 40cm`）
@@ -874,18 +823,14 @@ internal fun SproutWateringAnswerPad(
                     CleanRulerTicks(distanceCm = targetDistanceCm)
                 }
 
-                if (belowStimulus != null) {
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) { belowStimulus() }
-                }
-
-                Spacer(Modifier.height(if (isClean) 108.dp else 124.dp))
+                Spacer(Modifier.height(if (isClean) 88.dp else 98.dp))
             }
 
             // 底部轻量状态条（稳稳贴在舞台底端）
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 10.dp, start = 12.dp, end = 12.dp)
+                    .padding(bottom = 8.dp, start = 12.dp, end = 12.dp)
                     .clip(EyeShapes.chip)
                     .background(EyeGamePalette.Sprout.cardSoilBase.copy(alpha = 0.84f))
                     .border(0.8.dp, EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.18f), EyeShapes.chip)
@@ -900,24 +845,12 @@ internal fun SproutWateringAnswerPad(
             }
         }
 
-        // 不保留底部的上下左右按钮行，仅保留次要「看不清 · 跳过」胶囊
-        Box(
-            Modifier
-                .heightIn(min = 48.dp)
-                .clip(EyeShapes.chip)
-                .background(colors.surfaceVariant.copy(alpha = if (visible) 1f else 0.45f))
-                .border(1.dp, colors.borderSubtle, EyeShapes.chip)
-                .clickable(enabled = visible, role = Role.Button) { onAnswer(-1) }
-                .padding(horizontal = 24.dp, vertical = 10.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            EyeText(
-                "看不清 · 跳过",
-                style = typography.bodySecondary,
-                color = if (visible) colors.textSecondary else colors.textTertiary,
-                fontWeight = FontWeight.SemiBold,
-            )
+        if (belowStimulus != null) {
+            Box(Modifier.fillMaxWidth()) { belowStimulus() }
         }
+
+        // 按专家建议：下方提供与标准版一致的顺手十字四方位方向键（跳过居中，手势/点击全兼容）
+        StandardCrossAnswerKeys(visible = visible, gesture = gesture, onAnswer = onAnswer)
     }
 }
 

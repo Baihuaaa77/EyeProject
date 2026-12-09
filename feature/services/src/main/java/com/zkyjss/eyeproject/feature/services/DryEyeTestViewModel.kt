@@ -30,7 +30,7 @@ class DryEyeTestViewModel @Inject constructor(
     private val explanations: ExplanationRepository,
 ) : ViewModel() {
     private val platform = AndroidScreeningPlatform(context, camera, intrinsics, records)
-    val engine = DryEyeEngine(platform, viewModelScope, theaterMode = false)
+    val engine = DryEyeEngine(platform, viewModelScope)
     val uiState get() = engine.uiState
     internal fun startGestureAnswers() {
         engine.resetGestureAnswers()
@@ -50,6 +50,8 @@ class DryEyeTestViewModel @Inject constructor(
     fun useSubject(profile: SubjectProfile) = engine.useSubject(profile)
     fun skipProfile() = engine.skipProfile()
     fun confirmCheck(answers: Map<String, String>) = engine.confirmCheck(answers)
+    fun confirmGuestCheck(answers: Map<String, String>) = engine.confirmGuestCheck(answers)
+    fun pauseForBackground() = engine.pauseForBackground()
     fun permissionDenied() = engine.permissionDenied()
     fun markTrialPresented(trialId: Int, timestampMs: Long) = engine.markTrialPresented(trialId, timestampMs)
     fun startTest() = engine.startTest()

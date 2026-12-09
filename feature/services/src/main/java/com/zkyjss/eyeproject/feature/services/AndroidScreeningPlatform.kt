@@ -17,6 +17,7 @@ import androidx.lifecycle.LifecycleOwner
 import com.zkyjss.eyeproject.core.camera.CameraController
 import com.zkyjss.eyeproject.core.camera.CameraIntrinsicsProvider
 import com.zkyjss.eyeproject.core.camera.HandGestureAnalyzer
+import com.zkyjss.eyeproject.core.camera.ScreenPointOptics
 import com.zkyjss.eyeproject.core.data.record.ScreeningRecordRepository
 import com.zkyjss.eyeproject.core.model.FaceLandmarkFrame
 import kotlinx.coroutines.Dispatchers
@@ -76,9 +77,21 @@ internal class AndroidScreeningPlatform(
         frameObserver = onFrame; errorObserver = onError
         camera.addFrameObserver(onFrame); camera.addErrorObserver(onError)
         if (opticalPrecision) camera.addImageObserver(diagnosticImages)
-        if (!camera.isRequested || opticalPrecision) generation = camera.start(lifecycleOwner, previewView = null, onFrame = {}, onError = {}, opticalPrecision = opticalPrecision)
+        if (!camera.isRequested || opticalPrecision) {
+            generation = camera.start(
+                lifecycleOwner = lifecycleOwner,
+                previewView = null,
+                onFrame = {},
+                onError = {},
+                opticalPrecision = opticalPrecision,
+                screenGlintSearchRadius = if (opticalPrecision) ScreenPointOptics.RESEARCH_SEARCH_RADIUS else 0.60f,
+            )
+        }
     }
+    override fun setExposureLocked(locked: Boolean) = camera.setExposureLocked(locked)
+    override fun latestExposureSec(): Double = camera.latestExposureSec ?: 0.016
     override fun stopCamera() {
+        camera.setExposureLocked(false)
         stopGestureAnswers()
         frameObserver?.let(camera::removeFrameObserver)
         errorObserver?.let(camera::removeErrorObserver)

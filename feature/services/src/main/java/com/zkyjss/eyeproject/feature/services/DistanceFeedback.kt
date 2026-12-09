@@ -61,6 +61,7 @@ internal data class DistanceStatus(
     val distanceCm: Float,
     val targetCm: Float,
     val toleranceCm: Float,
+    val monocularEye: VisionEye? = null,
 ) {
     /** 需要移动的距离（回到容差带边缘），取整到厘米。 */
     val moveCm: Int get() = when (zone) {
@@ -74,7 +75,11 @@ internal data class DistanceStatus(
         DistanceZone.TOO_FAR -> "太远了"
         DistanceZone.MOVE_TO -> moveToPrompt(targetCm)
         DistanceZone.OK -> "距离合适"
-        DistanceZone.UNKNOWN -> "请正对屏幕"
+        DistanceZone.UNKNOWN -> when (monocularEye) {
+            VisionEye.RIGHT -> "让右眼对准屏幕"
+            VisionEye.LEFT -> "让左眼对准屏幕"
+            else -> "请正对屏幕"
+        }
     }
 
     val detail: String get() = when (zone) {
@@ -82,22 +87,39 @@ internal data class DistanceStatus(
         DistanceZone.TOO_FAR -> "把手机往近处移约 $moveCm cm"
         DistanceZone.OK -> "约 ${distanceCm.roundToInt()} cm，保持住"
         DistanceZone.MOVE_TO -> if (distanceCm.isFinite() && distanceCm > 0f) "当前约 ${distanceCm.roundToInt()} cm，到位后视标自动出现"
-            else "露出双眼，让摄像头看到你"
-        DistanceZone.UNKNOWN -> "露出双眼，让摄像头看到你"
+            else unknownFaceDetail()
+        DistanceZone.UNKNOWN -> unknownFaceDetail()
+    }
+
+    private fun unknownFaceDetail(): String = when (monocularEye) {
+        VisionEye.RIGHT -> "保持遮住左眼，让右眼正对前置镜头"
+        VisionEye.LEFT -> "保持遮住右眼，让左眼正对前置镜头"
+        else -> "露出双眼，让摄像头看到你"
     }
 
     /** 语音提示（合适时不说话，避免打扰）；[repeat] 次重复时换一种说法。 */
     fun spoken(repeat: Int = 0): String? = if (zone == DistanceZone.MOVE_TO) moveToPrompt(targetCm) + "。" else SpokenPrompts.distance(when (zone) {
         DistanceZone.TOO_CLOSE -> -1
         DistanceZone.TOO_FAR -> 1
-        DistanceZone.UNKNOWN -> 2
+        DistanceZone.UNKNOWN -> when (monocularEye) {
+            VisionEye.RIGHT -> 3
+            VisionEye.LEFT -> 4
+            else -> 2
+        }
         DistanceZone.OK, DistanceZone.MOVE_TO -> 0
     }, repeat)
 
     val spoken: String? get() = spoken(0)
 }
 
-internal fun distanceStatus(distanceCm: Float, faceVisible: Boolean, targetCm: Float, toleranceCm: Float, moving: Boolean = false): DistanceStatus {
+internal fun distanceStatus(
+    distanceCm: Float,
+    faceVisible: Boolean,
+    targetCm: Float,
+    toleranceCm: Float,
+    moving: Boolean = false,
+    monocularEye: VisionEye? = null,
+): DistanceStatus {
     val zone = when {
         moving -> DistanceZone.MOVE_TO
         !faceVisible || !distanceCm.isFinite() || distanceCm <= 0f -> DistanceZone.UNKNOWN
@@ -105,7 +127,7 @@ internal fun distanceStatus(distanceCm: Float, faceVisible: Boolean, targetCm: F
         distanceCm > targetCm + toleranceCm -> DistanceZone.TOO_FAR
         else -> DistanceZone.OK
     }
-    return DistanceStatus(zone, distanceCm, targetCm, toleranceCm)
+    return DistanceStatus(zone, distanceCm, targetCm, toleranceCm, monocularEye)
 }
 
 /**

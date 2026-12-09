@@ -45,20 +45,20 @@ class DryEyeTimingTest {
         val first = engine.uiState.value
         assertTrue(first.trialVisible, "练习开始后出第一题")
 
-        // 界面 200 ms 后才画出：2 秒时限从画出时起算，发出后 2.15 秒仍在显示
+        // 界面 200 ms 后才画出：3.5 秒时限从画出时起算，发出后 3.65 秒仍在显示
         advanceTimeBy(200); engine.markTrialPresented(first.trialId, platform.nowMs()); runCurrent()
         engine.markTrialPresented(first.trialId - 1, platform.nowMs()) // 旧题号回报被忽略
-        advanceTimeBy(1_950); runCurrent()
+        advanceTimeBy(DryEyeProtocol.TRIAL_TIMEOUT_MS - 50L); runCurrent()
         assertEquals(first.trialId, engine.uiState.value.trialId)
         assertTrue(engine.uiState.value.trialVisible)
         advanceTimeBy(100); runCurrent()
-        assertFalse(engine.uiState.value.trialVisible && engine.uiState.value.trialId == first.trialId, "画出后满 2 秒超时")
+        assertFalse(engine.uiState.value.trialVisible && engine.uiState.value.trialId == first.trialId, "画出后满时限超时")
 
-        // 下一题界面一直不回报：仍在发出后 2 秒结束，不会无限等待
+        // 下一题界面一直不回报：仍在发出后满时限结束，不会无限等待
         advanceTimeBy(400); runCurrent()
         val second = engine.uiState.value
         assertTrue(second.trialVisible && second.trialId == first.trialId + 1)
-        advanceTimeBy(2_050); runCurrent()
+        advanceTimeBy(DryEyeProtocol.TRIAL_TIMEOUT_MS + 50L); runCurrent()
         assertFalse(engine.uiState.value.trialVisible && engine.uiState.value.trialId == second.trialId)
         engine.close()
     }
@@ -110,7 +110,7 @@ class DryEyeTimingTest {
         advanceTimeBy(8_000); runCurrent()
         assertEquals(before, engine.uiState.value, "查看说明不推进计时、题目与质量状态")
         engine.setHelpPresented(false)
-        advanceTimeBy(1_400); runCurrent()
+        advanceTimeBy(DryEyeProtocol.TRIAL_TIMEOUT_MS - 600L); runCurrent()
         assertTrue(engine.uiState.value.trialVisible && engine.uiState.value.trialId == first.trialId)
         advanceTimeBy(150); runCurrent()
         assertFalse(engine.uiState.value.trialVisible && engine.uiState.value.trialId == first.trialId)
@@ -178,9 +178,9 @@ class DryEyeTimingTest {
         advanceTimeBy(1)
         runCurrent()
         assertEquals(DryEyePhase.Open, engine.uiState.value.phase)
-        assertEquals(20, engine.uiState.value.remainingSeconds)
+        assertEquals(DryEyeProtocol.OPEN_SECONDS, engine.uiState.value.remainingSeconds)
         assertTrue(engine.uiState.value.trialVisible)
-        advanceTimeBy(19_900)
+        advanceTimeBy(DryEyeProtocol.OPEN_SECONDS * 1_000L - 100L)
         runCurrent()
         assertEquals(1, engine.uiState.value.remainingSeconds)
         advanceTimeBy(100)

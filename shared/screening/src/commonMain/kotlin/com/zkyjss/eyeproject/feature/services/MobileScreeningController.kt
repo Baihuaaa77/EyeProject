@@ -32,6 +32,7 @@ class MobileScreeningController(
     private var captureStartedMs = 0L
     private var lastCameraFaceMs = 0L
     private var observedFps = 0f
+    private var lastExposureSec = 0.016
     private val feedbackSession = ScreeningFeedbackSession()
     private val platform = object : ScreeningPlatform {
         override val display get() = this@MobileScreeningController.display
@@ -45,6 +46,8 @@ class MobileScreeningController(
             cameraFrame = onFrame; cameraError = onError; systemEvent("camera:start")
         }
         override fun stopCamera() { cameraFrame = null; cameraError = null; systemEvent("camera:stop") }
+        override fun setExposureLocked(locked: Boolean) { systemEvent(if (locked) "camera:lockExposure" else "camera:unlockExposure") }
+        override fun latestExposureSec(): Double = lastExposureSec
         override fun feedback(cue: ScreeningFeedbackCue) = feedbackSession.offer(cue)
         override fun startLight(onLux: (Float) -> Unit) = false
         override suspend fun saveRecord(name: String,json: String) { recordSaved(name,json) }
@@ -92,10 +95,14 @@ class MobileScreeningController(
     fun checkInitialJson(): String =
         if (kind == "PRESBYOPIA") RecordObject(PreTestCheck.clean(kind, screening.state.value.fields)).toString() else "{}"
 
-    /** 测前快问答完：答案写入本次记录并进入准备页。没答完或资料不全返回 false。 */
+    /** 测前快问答完：答案写入本次记录并进入准备页。干眼支持访客模式直接填问卷进入。 */
     fun confirmCheck(answersJson: String): Boolean {
         val answers = PreTestCheck.decode(answersJson)
-        val ok = if (kind == "DRY_EYE") dry.confirmCheck(answers) else screening.confirmCheck(answers)
+        val ok = if (kind == "DRY_EYE") {
+            if (dry.uiState.value.subject != null) dry.confirmCheck(answers) else dry.confirmGuestCheck(answers)
+        } else {
+            screening.confirmCheck(answers)
+        }
         return ok && proceedFromProfile()
     }
 
@@ -127,6 +134,8 @@ class MobileScreeningController(
             "guide" -> screening.confirmGuide()
             "glassesConfirmed" -> screening.confirmGlasses()
             "skipFlipper" -> screening.skipFlipper()
+            "skipCurve67" -> screening.skipCurrentCurveDistance()
+            "resumeBackground" -> if (kind == "DRY_EYE") { dry.startMonitoring(); dry.resumeFromPause() } else screening.resumeFromBackground()
             "otherGlasses" -> screening.retestWithOtherGlasses()
             "eyeReady" -> screening.readyForNearEye()
             "pushStart" -> screening.startPushTrial()
@@ -204,6 +213,13 @@ class MobileScreeningController(
     fun reflectionChip(): Int = screening.reflectionChip()
     fun reflectionLightOn(chip: Int): Boolean = screening.reflectionLightOn(chip)
     fun reportReflectionLight(chip: Int) = screening.reportReflectionLight(chip)
+    fun symmetricChip(): Int = screening.symmetricChip()
+    fun symmetricSlot(chip: Int): Int = screening.symmetricSlot(chip)
+    fun symmetricReticleDirection(): Int = screening.symmetricReticleCue().first
+    fun symmetricReticleRed(): Boolean = screening.symmetricReticleCue().second
+    fun symmetricProgress(): Float = screening.symmetricProgress()
+    fun reportSymmetricLight(chip: Int, slot: Int) = screening.reportSymmetricLight(chip, slot)
+    fun setLatestExposureSec(exposureSec: Double) { if (exposureSec.isFinite() && exposureSec > 0.0) lastExposureSec = exposureSec }
     fun feedbackJson(enabled: Boolean): String {
         val frame = when (kind) {
             "DRY_EYE" -> screeningFeedbackFrame(dry.uiState.value)
@@ -236,15 +252,25 @@ class MobileScreeningController(
         if (kind == "COLOR_VISION") return
         if (kind == "DRY_EYE") {
             val phase = dry.uiState.value.phase
-            if (phase != DryEyePhase.Profile && phase != DryEyePhase.Result) dry.backToSetup("测试已中断，请重新开始")
+            if (phase in setOf(DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.OpenCue, DryEyePhase.Open)) {
+                dry.pauseForBackground()
+            } else if (phase != DryEyePhase.Profile && phase != DryEyePhase.Result && phase != DryEyePhase.Setup) {
+                dry.backToSetup()
+            }
             dry.stopMonitoring()
-        } else screening.interruptTest()
+        } else {
+            screening.pauseForBackground()
+        }
     }
     /** 回到前台后重新挂接相机；问卷阶段尚未需要相机。 */
     fun resume() {
         if (closed || kind == "COLOR_VISION") return
-        if (kind == "DRY_EYE") { if (dry.uiState.value.phase != DryEyePhase.Profile) dry.startMonitoring() }
-        else if (screening.state.value.step == ScreeningStep.ENVIRONMENT) screening.startCamera()
+        if (kind == "DRY_EYE") {
+            if (dry.uiState.value.phase != DryEyePhase.Profile && dry.uiState.value.phase != DryEyePhase.Result) dry.startMonitoring()
+        } else {
+            val s = screening.state.value
+            if (s.step == ScreeningStep.ENVIRONMENT) screening.startCamera()
+        }
     }
     fun close() { if (!closed) { closed = true; dry.close(); screening.close(); scope.cancel() } }
     /** 当前测试的完整记录 JSON（结果页导出用）。 */
@@ -290,6 +316,9 @@ class MobileScreeningController(
                 put("subjectName",s.subject?.name)
                 put("distanceCm",s.distanceCm); put("gateReady",s.gateReady); put("warning",s.error ?: s.qualityWarning)
                 put("faceDetected",s.faceDetected)
+                put("faceCenterX",s.faceCenterX); put("faceCenterY",s.faceCenterY)
+                put("headYawDeg",s.headYawDeg); put("headPitchDeg",s.headPitchDeg); put("headRollDeg",s.headRollDeg)
+                put("restTip",if (s.phase == DryEyePhase.Rest) DryEyeProtocol.restTipFor(s.remainingSeconds) else null)
                 put("paused",s.paused); put("pauseReason",s.pauseReason)
                 val distanceSpeech = s.phase in setOf(DryEyePhase.Setup, DryEyePhase.FormalGuide, DryEyePhase.Countdown,
                     DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open)
@@ -303,18 +332,20 @@ class MobileScreeningController(
                 put("direction",s.direction); put("optotypePx",s.optotypePx); put("savedFile",s.savedFile); put("saveError",s.saveError)
                 put("risk",s.report?.riskLevel?.name); put("findings",RecordArray(s.report?.indicators.orEmpty() + s.report?.abnormal.orEmpty()))
                 put("advice",s.report?.advice)
-                put("voiceActive", s.trialVisible)
-                put("gestureActive", !s.paused && s.phase in setOf(DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open))
+                // 干眼视标每 2 秒一题：整个作答阶段持续收听，只在视标显示时开关会来不及启动识别
+                val directionTask = s.phase in setOf(DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open)
+                put("voiceActive",directionTask)
+                put("gestureActive",directionTask && !s.paused)
                 put("gestureDirection",s.gestureFeedback.direction)
                 put("gestureProgress",s.gestureFeedback.progress.toDouble())
                 put("gestureNeedsRelease",s.gestureFeedback.needsRelease)
+                put("naturalSeconds",s.naturalSeconds); put("afterRest",s.afterRest); put("canExtend",s.canExtend); put("canRest",s.canRestRetest); put("progress",s.progressFraction)
                 put("phase1BlinkCount", s.phase1BlinkCount)
                 put("phase2BlinkCount", s.phase2BlinkCount)
                 put("trialCount", s.trialCount)
                 put("correctCount", s.correctCount)
                 put("wrongCount", s.wrongCount)
                 put("lastAnswerCorrect", s.lastAnswerCorrect)
-                put("naturalSeconds",s.naturalSeconds); put("afterRest",s.afterRest); put("canExtend",s.canExtend); put("canRest",s.canRestRetest); put("progress",s.progressFraction)
                 dryEyeProgress(s).let { p -> put("overallProgress",p?.fraction); put("remainingText",p?.remainingText) }
                 ResultReports.dryEye(s)?.let { put("report",it.toRecordObject()) }
             }
@@ -335,12 +366,19 @@ class MobileScreeningController(
                 put("stabilityInterrupted",s.stabilityInterrupted); put("stabilityReason",s.stabilityReason); put("stabilityReady",s.stabilityReady)
                 put("cameraSourceWidth",s.cameraSourceWidth); put("cameraSourceHeight",s.cameraSourceHeight); put("analysisFps",s.analysisFps)
                 put("distanceCm",s.distanceCm); put("faceDetected",s.faceDetected); put("warning",s.gazeWarning ?: s.warning ?: screeningGuidance(s)?.takeUnless { it == "保持稳定" || it.startsWith("请移动到") })
+                put("faceCenterX",s.faceCenterX); put("faceCenterY",s.faceCenterY)
+                put("headYawDeg",s.headPose?.yawDeg); put("headPitchDeg",s.headPose?.pitchDeg); put("headRollDeg",s.headPose?.rollDeg)
+                put("leftEyeVisible",s.leftEyeVisible); put("rightEyeVisible",s.rightEyeVisible)
+                put("pausedForBackground",s.pausedForBackground)
+                put("canSkipCurve67",s.step == ScreeningStep.DISTANCE_CURVE && !s.guidePending && PresbyopiaProtocol.CURVE_DISTANCES.getOrNull(s.curveIndex)?.let { it >= 60f } == true)
+                val monocularEye = if ((s.step == ScreeningStep.NEAR_VISION && s.visionEye != VisionEye.BOTH) || s.step == ScreeningStep.PUSH_UP) s.visionEye else null
+                put("monocularEye",monocularEye?.name)
                 put("secondsLeft",s.secondsLeft); put("trialVisible",s.trialVisible); put("trialId",s.trialId)
                 put("targetDistanceCm",screeningDistanceTarget(s)?.first)
                 put("distanceMoveToCm",s.distanceMoveToCm)
                 // 移动到新目标距离途中由主提示播报「请移动到 xx 厘米处」，不播报太近 / 太远
-                put("distanceZone",if (s.guidePending || (s.kind != ScreeningKind.STRABISMUS && (s.gazeWarning != null || s.warning != null)) || s.distanceMoveToCm != null) null else spokenDistanceZone(s.distanceCm,
-                    s.faceDetected || (s.step in setOf(ScreeningStep.NEAR_VISION, ScreeningStep.COVER) && s.distanceCm > 0f),screeningDistanceTarget(s)))
+                put("distanceZone",if (s.guidePending || s.pausedForBackground || (s.kind != ScreeningKind.STRABISMUS && (s.gazeWarning != null || s.warning != null)) || s.distanceMoveToCm != null) null else spokenDistanceZone(s.distanceCm,
+                    s.faceDetected || (s.step in setOf(ScreeningStep.NEAR_VISION, ScreeningStep.COVER, ScreeningStep.PUSH_UP) && s.distanceCm > 0f),screeningDistanceTarget(s), monocularEye))
                 put("distanceToleranceCm",screeningDistanceTarget(s)?.second)
                 put("direction",s.direction); put("optotypePx",s.trialOptotypePx); put("eye",s.visionEye.name)
                 put("nearAwaitingEyeReady",s.nearAwaitingEyeReady); put("pushStage",s.pushStage.name)

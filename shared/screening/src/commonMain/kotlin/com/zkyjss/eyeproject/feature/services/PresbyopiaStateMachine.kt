@@ -11,13 +11,32 @@ import kotlinx.coroutines.flow.*
 
 /** 老视任务状态机：近视力、多距离、移近法与远近切换。 */
 internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
+    /** 移近法 APPROACH 阶段中明确检测到双眼同时睁开（摘开遮盖）的起始时刻；近距丢脸不重置试次。 */
+    private var approachUncoveredSinceMs: Long? = null
+
     /** 与眼位自测共用像素证据，并按当前测试眼核对遮盖方向。 */
     fun superviseCover(time: Long, face: FaceMetrics?, quality: Boolean) = with(host) {
         val s = _state.value
         val requiresCoverCheck = needsCoverCheck(s)
         val learn = !requiresCoverCheck || s.glassesCheckPending || !coverDetector.hasBaseline || s.visionEye == VisionEye.BOTH
-        coverDetector.observe(time, face, quality, learn)
-        if (!requiresCoverCheck || s.guidePending || s.glassesCheckPending) return@with
+        coverDetector.observe(time, face, quality, learn, tolerateSingleFlicker = true)
+        if (!requiresCoverCheck || s.guidePending || s.glassesCheckPending || s.pausedForBackground) return@with
+        // 移近法进行中：贴近屏幕时摄像头常仅见半脸或丢单眼，不再把丢脸误判为「遮盖中断」；
+        // 只有明确确认松手变成双眼同时睁开持续 ≥ 1.2 秒才判遮盖中断。
+        if (s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.APPROACH) {
+            val clearlyBothOpen = coverDetector.matchesCover(null, time)
+            if (clearlyBothOpen) {
+                val since = approachUncoveredSinceMs ?: time.also { approachUncoveredSinceMs = it }
+                if (time - since >= 1_200L) {
+                    approachUncoveredSinceMs = null
+                    invalidateUnsupervisedTrial()
+                }
+            } else {
+                approachUncoveredSinceMs = null
+            }
+            return@with
+        }
+        approachUncoveredSinceMs = null
         val ready = coverIsCurrent(s, time)
         val hint = when {
             ready -> null
@@ -84,8 +103,9 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             val check = PresbyopiaIntake.glassesCheck(_state.value.fields)
             _state.update { it.copy(step = ScreeningStep.NEAR_VISION, guidePending = true, visionEye = VisionEye.RIGHT,
                 nearAwaitingEyeReady = true, nearDescending = false, trialVisible = false,
-                trialIndex = 0, direction = Random.nextInt(4), visionLevel = 0.3f, glassesCheckPending = true,
-                answers = emptyList(), nearPoints = emptyList(), curvePoints = emptyList(), flipperCheck = false, flipperIncomplete = null,
+                trialIndex = 0, direction = Random.nextInt(4), visionLevel = 0.2f, glassesCheckPending = true,
+                answers = emptyList(), nearPoints = emptyList(), curvePoints = emptyList(), curveSkippedDistances = emptySet(),
+                flipperCheck = false, flipperIncomplete = null, pausedForBackground = false,
                 warning = null, instruction = check.prompt) }
         }
     }
@@ -237,7 +257,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
                 distanceTracker.clear()
                 _state.update { it.copy(visionEye = next, nearAwaitingEyeReady = true,
                     presbyopiaCoverReady = false, presbyopiaCoverHint = null,
-                nearDescending = false, trialVisible = false, trialIndex = 0, visionLevel = 0.3f,
+                nearDescending = false, trialVisible = false, trialIndex = 0, visionLevel = 0.2f,
                 direction = Random.nextInt(4), nearStopReason = null, instruction = when (next) {
                     VisionEye.LEFT -> "请轻遮右眼，露出左眼，等待相机确认。"
                     VisionEye.BOTH -> "请移开遮盖，用双眼看屏幕，等待相机确认。"
@@ -279,7 +299,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
     }
 
     fun pushInstruction(eye: VisionEye) = with(host) {
-        "${if (eye == VisionEye.RIGHT) "遮住左眼，用右眼" else "遮住右眼，用左眼"}看 E：从 45 cm 以外慢慢移近，E 模糊后停一下仍看不清就点按。这只眼做 ${PresbyopiaProtocol.PUSH_REPEATS} 次。"
+        "${if (eye == VisionEye.RIGHT) "遮住左眼，用右眼" else "遮住右眼，用左眼"}看 E：从 ${PresbyopiaProtocol.PUSH_START_MIN_CM.toInt()} cm 以外慢慢移近，E 模糊后停一下仍看不清就点按。这只眼做 ${PresbyopiaProtocol.PUSH_REPEATS} 次。"
     }
 
     fun startPushTrial() {
@@ -297,9 +317,11 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             val spec = OptotypeGeometry.calculate(platform.display, s.visionLevel, PresbyopiaProtocol.NEAR_DISTANCE_CM)
             nextTrialId++
             questionStartMs = 0L
+            approachUncoveredSinceMs = null
             _state.update { it.copy(pushStage = PushStage.APPROACH, trialVisible = true, trialId = nextTrialId,
                 trialOptotypePx = spec.sizePx, trialDistanceCm = distance, pushStartCm = distance, direction = 0, warning = null) }
             pushTrace.clear(); pushTraceStartMs = now
+            pushTrace += 0f to distance
             platform.feedback(ScreeningFeedbackCue.START)
         }
     }
@@ -309,11 +331,12 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             val s = _state.value
             if (s.step != ScreeningStep.PUSH_UP || s.pushStage != PushStage.APPROACH) return
             val now = platform.nowMs()
-            if (!coverIsCurrent(s, now)) { invalidateUnsupervisedTrial(); return }
+            if (approachUncoveredSinceMs?.let { now - it >= 1_200L } == true) { invalidateUnsupervisedTrial(); return }
             if (questionStartMs == 0L || now - questionStartMs < 1_000L) {
                 _state.update { it.copy(warning = "请先看清 E 再慢慢移近") }; return
             }
-            val distance = distanceTracker.estimate(now)?.distanceCm
+            // 近距离贴近时若末帧短暂丢脸，回退取本次轨迹里最近一次有效测距，避免白白重来
+            val distance = distanceTracker.estimate(now)?.distanceCm ?: pushTrace.lastOrNull()?.second
             if (distance == null) {
                 _state.update { it.copy(warning = "测距丢失，请保持正对屏幕后重做本次", pushStage = PushStage.READY, trialVisible = false,
                     invalidTrialCount = it.invalidTrialCount + 1) }
@@ -334,8 +357,8 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
         val s = _state.value
         if (s.step != ScreeningStep.PUSH_UP || s.pushStage != PushStage.APPROACH) return@with
         val now = platform.nowMs()
-        if (!coverIsCurrent(s, now)) { invalidateUnsupervisedTrial(); return@with }
-        val distance = distanceTracker.estimate(now)?.distanceCm ?: return@with
+        if (approachUncoveredSinceMs?.let { now - it >= 1_200L } == true) { invalidateUnsupervisedTrial(); return@with }
+        val distance = distanceTracker.estimate(now)?.distanceCm ?: pushTrace.lastOrNull()?.second ?: return@with
         if (distance !in 1f..PresbyopiaProtocol.PUSH_MIN_CM) return@with
         platform.feedback(ScreeningFeedbackCue.ANSWER)
         finishPushTrial(NearPoint(PresbyopiaProtocol.PUSH_MIN_CM, recentApproachSpeed(now), s.pushStartCm, censored = true))
@@ -371,9 +394,39 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             val start = bestBinocularLevel(_state.value.answers) ?: 0.3f
             curveResolutionLimited = false
             _state.update { it.copy(step = ScreeningStep.DISTANCE_CURVE, guidePending = true, curveIndex = 0, curvePoints = emptyList(),
+                curveSkippedDistances = emptySet(),
                 trialIndex = 0, visionLevel = start, nearDescending = false, visionEye = VisionEye.BOTH, trialVisible = false,
                 direction = Random.nextInt(4), nearStopReason = null,
-                instruction = "依次在 67、50、33 cm 停稳，视标会自动出现，点选开口方向。", warning = null) }
+                instruction = "双眼同时观看（无需遮眼），依次在 67、50、33 cm 停稳看 E 选方向。", warning = null) }
+        }
+    }
+
+    /** 单人手持够不到 67 cm 时，允许一键跳过 67 cm 直接测 50 cm 与 33 cm（保留 ≥2 个有效距离）。 */
+    fun skipCurrentCurveDistance() {
+        with(host) {
+            val s = _state.value
+            if (s.step != ScreeningStep.DISTANCE_CURVE || s.guidePending) return
+            val target = PresbyopiaProtocol.CURVE_DISTANCES.getOrNull(s.curveIndex) ?: return
+            if (target < 60f) return
+            val nextIndex = s.curveIndex + 1
+            if (nextIndex >= PresbyopiaProtocol.CURVE_DISTANCES.size) return
+            curveResolutionLimited = false
+            questionStartMs = 0L
+            platform.feedback(ScreeningFeedbackCue.PHASE)
+            _state.update {
+                it.copy(
+                    curveIndex = nextIndex,
+                    curveSkippedDistances = it.curveSkippedDistances + target,
+                    trialIndex = 0,
+                    nearDescending = false,
+                    visionLevel = bestBinocularLevel(it.answers) ?: 0.3f,
+                    direction = Random.nextInt(4),
+                    trialVisible = false,
+                    nearStopReason = null,
+                    warning = null,
+                    instruction = "已跳过 ${target.toInt()} cm，请双眼同时观看并移动到 ${PresbyopiaProtocol.CURVE_DISTANCES[nextIndex].toInt()} cm 处。",
+                )
+            }
         }
     }
 

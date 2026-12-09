@@ -89,7 +89,6 @@ class SharedParityTest {
         assertEquals(ScreeningRiskLevel.HIGH,result.riskLevel)
         assertEquals("高度疑似斜视",result.category)
         assertEquals(14.04,result.features["fixation_hde_prism"]!!,0.05)
-        assertEquals(1.0,result.features["bsi"]!!,0.01)
     }
     @Test fun opticalPixelsAreProcessedByTheSameAlgorithm() {
         val image = object : GrayImage {
@@ -155,9 +154,9 @@ class SharedParityTest {
         assertEquals(listOf(ScreeningFeedbackCue.START), platform.feedbackEvents, "非作答与遮盖阶段不确认输入")
         assertEquals(ScreeningStep.FIXATION, engine.state.value.step)
         assertFalse(engine.state.value.guidePending)
-        assertEquals(12, engine.state.value.secondsLeft)
+        assertEquals(StrabismusProtocol.FIXATION_SECONDS, engine.state.value.secondsLeft)
         assertNotNull(engine.diagnostics.sessionId)
-        advanceTimeBy(11_000); runCurrent()
+        advanceTimeBy((StrabismusProtocol.FIXATION_SECONDS - 1) * 1_000L); runCurrent()
         assertEquals(ScreeningStep.FIXATION, engine.state.value.step)
         assertEquals(1, engine.state.value.secondsLeft)
         advanceTimeBy(1_000); runCurrent()

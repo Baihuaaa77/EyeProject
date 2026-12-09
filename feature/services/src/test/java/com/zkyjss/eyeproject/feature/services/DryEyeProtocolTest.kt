@@ -9,16 +9,16 @@ class DryEyeProtocolTest {
 
     @Test fun staircaseFollowsDocumentRule() {
         val stair = DryEyeStaircase()
-        assertEquals(0.3f, stair.level)
+        assertEquals(0.2f, stair.level)
         stair.record(true)
-        assertEquals("答对一次：同大小再显示一次", 0.3f, stair.level)
+        assertEquals("答对一次：同大小再显示一次", 0.2f, stair.level)
         stair.record(true)
-        assertEquals("连续答对两次：缩小一档", 0.4f, stair.level)
+        assertEquals("连续答对两次：缩小一档", 0.25f, stair.level)
         stair.record(false)
-        assertEquals("答错或无反应：增大一档", 0.3f, stair.level)
+        assertEquals("答错或无反应：增大一档", 0.2f, stair.level)
         stair.record(true)
         stair.record(false)
-        assertEquals("答对后再错：仍增大一档", 0.25f, stair.level)
+        assertEquals("答对后再错：仍增大一档", 0.15f, stair.level)
     }
 
     @Test fun staircaseIsCappedByDisplayableSize() {
@@ -73,50 +73,6 @@ class DryEyeProtocolTest {
         assertFalse(report.valid)
         assertEquals(ScreeningRiskLevel.UNKNOWN, report.riskLevel)
         assertTrue(report.validityReasons.contains("测试未完整完成"))
-    }
-
-    @Test fun blinkOnlyTheaterSessionProducesValidReportWithoutOptotypeTrials() {
-        val normalBlinks = (1..12).map { it * 5f - 2f } + listOf(75f)
-        val normalSession = DryEyeSession(
-            naturalSeconds = 60, baselineLevel = 0.3f, trials = emptyList(),
-            blinks = normalBlinks, validFrameRatio = 0.95, distanceInRangeRatio = 0.9,
-            headTurnRatio = 0.05, resolutionLimited = false, completed = true,
-        )
-        val low = DryEyeAssessment.evaluate(normalSession, emptyMap())
-        assertTrue(low.valid)
-        assertEquals(ScreeningRiskLevel.LOW, low.riskLevel)
-        assertEquals(2, low.evidence.size)
-        assertTrue(low.indicators.none { it.contains("视标正确率") })
-
-        val abnormalBlinks = (1..25).map { it * 2.4f } + listOf(63f, 67f, 71f, 75f)
-        val abnormalSession = normalSession.copy(blinks = abnormalBlinks)
-        val medium = DryEyeAssessment.evaluate(abnormalSession, emptyMap())
-        assertTrue(medium.valid)
-        assertEquals(ScreeningRiskLevel.MEDIUM, medium.riskLevel)
-        val high = DryEyeAssessment.evaluate(abnormalSession, mapOf("干眼症状" to "眼睛发干", "症状频率" to "经常"))
-        assertEquals(ScreeningRiskLevel.HIGH, high.riskLevel)
-    }
-
-    @Test fun storyScriptCoversRegularAndExtendedDurationsWithChineseNarration() {
-        assertEquals(6, DryEyeStoryScript.totalScenesFor(DryEyeProtocol.NATURAL_SECONDS))
-        assertEquals(18, DryEyeStoryScript.totalScenesFor(DryEyeProtocol.EXTENDED_NATURAL_SECONDS))
-        assertEquals(18, DryEyeStoryScript.scenes.size)
-        val uniqueKeys = DryEyeStoryScript.scenes.take(12).map { it.sceneKey }.toSet()
-        assertEquals("前 12 幕应覆盖 12 套独立科普矢量场景", 12, uniqueKeys.size)
-        DryEyeStoryScript.scenes.forEachIndexed { idx, scene ->
-            assertEquals(idx, scene.index)
-            assertTrue("第 ${idx + 1} 幕标题不能为空", scene.title.isNotBlank())
-            assertTrue("第 ${idx + 1} 幕标签不能为空", scene.factTag.isNotBlank())
-            assertTrue("第 ${idx + 1} 幕中文讲解应有完整内容", scene.narration.length >= 20)
-        }
-        assertEquals("WATER_WORLD", DryEyeStoryScript.sceneAt(0).sceneKey)
-        assertEquals("SCREEN_VS_TALK", DryEyeStoryScript.sceneAt(25).sceneKey)
-        assertEquals("WARM_COMPRESS", DryEyeStoryScript.sceneAt(55).sceneKey)
-        assertEquals("HYDRATION_NUTRITION", DryEyeStoryScript.sceneAt(115).sceneKey)
-        assertEquals(17, DryEyeStoryScript.sceneAt(175).index)
-        val firstHalf = DryEyeStoryScript.openNarration(3)
-        val secondHalf = DryEyeStoryScript.openNarration(15)
-        assertTrue(firstHalf.isNotBlank() && secondHalf.isNotBlank() && firstHalf != secondHalf)
     }
 
     /** 原文研究内容一（1）的问卷条目，现在都在「我的」资料里（年龄由出生年份换算）。 */

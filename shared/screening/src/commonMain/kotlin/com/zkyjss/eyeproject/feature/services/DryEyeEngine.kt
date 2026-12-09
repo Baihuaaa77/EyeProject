@@ -83,6 +83,33 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         it.copy(phase = DryEyePhase.Setup, fields = emptyMap(), subject = null, profileSkipped = true, error = null)
     }
 
+    /** 访客模式填完干眼症状快问后进入准备页：保留症状字段，记录仍标记未选成员。 */
+    fun confirmGuestCheck(answers: Map<String, String>): Boolean {
+        val state = _uiState.value
+        if (state.phase != DryEyePhase.Profile || !PreTestCheck.complete("DRY_EYE", answers)) return false
+        _uiState.update {
+            it.copy(
+                phase = DryEyePhase.Setup,
+                fields = PreTestCheck.clean("DRY_EYE", answers),
+                subject = null,
+                profileSkipped = true,
+                error = null,
+            )
+        }
+        return true
+    }
+
+    /** 切后台或短暂熄屏时暂停而不是丢弃进度：保留当前已测题数、眨眼与计时，回前台点继续即可接续。 */
+    fun pauseForBackground() {
+        val phase = _uiState.value.phase
+        if (phase == DryEyePhase.Profile || phase == DryEyePhase.Result) return
+        stopMonitoring()
+        if (phase in setOf(DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open, DryEyePhase.OpenCue)) {
+            backgroundPaused = true
+            pause("已切回后台或熄屏，测试已自动暂停；回到约 40 cm 后点「继续测试」接着测")
+        }
+    }
+
     // endregion
 
     // region 相机
@@ -233,7 +260,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
     private suspend fun runPractice() {
         staircase = DryEyeStaircase()
         gateLostSinceMs = 0L
-        _uiState.update { it.copy(phase = DryEyePhase.Practice, instruction = "练习：2 秒内点选 E 的开口方向", error = null,
+        _uiState.update { it.copy(phase = DryEyePhase.Practice, instruction = "练习：3.5 秒内点选 E 的开口方向", error = null,
             progressFraction = 0f, remainingSeconds = DryEyeProtocol.PRACTICE_SECONDS,
             lastAnswerCorrect = null, trialCount = 0, correctCount = 0, wrongCount = 0) }
         val start = platform.nowMs()
@@ -254,9 +281,9 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
                 }
                 val elapsed = now - start - pausedTotal
                 if (elapsed >= DryEyeProtocol.PRACTICE_SECONDS * 1000L) break
-                val reason = anomalyPersisted()
+                val reason = if (backgroundPaused) _uiState.value.pauseReason else anomalyPersisted()
                 if (reason != null) {
-                    pausedAt = now; loop.cancel(); pause(reason)
+                    pausedAt = now; loop.cancel(); if (!backgroundPaused) pause(reason)
                     continue
                 }
                 updateTimer(elapsed, DryEyeProtocol.PRACTICE_SECONDS)
@@ -351,22 +378,36 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
                     loop = null
                     pendingAnswer?.cancel()
                     pendingPresentation = null
-                    _uiState.update { it.copy(phase = DryEyePhase.OpenCue, trialVisible = false,
-                        instruction = "现在开始尽量保持睁眼", progressFraction = 0f) }
-                    helpSession.delay(DryEyeProtocol.OPEN_CUE_MS)
+                    val cueStart = platform.nowMs()
+                    while (true) {
+                        val cueElapsed = platform.nowMs() - cueStart
+                        val leftMs = DryEyeProtocol.OPEN_CUE_MS - cueElapsed
+                        if (leftMs <= 0L) break
+                        val leftSec = ((leftMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+                        _uiState.update {
+                            it.copy(
+                                phase = DryEyePhase.OpenCue,
+                                trialVisible = false,
+                                remainingSeconds = leftSec,
+                                instruction = "先舒服眨两下眼，准备保持睁眼",
+                                progressFraction = (cueElapsed.toFloat() / DryEyeProtocol.OPEN_CUE_MS).coerceIn(0f, 1f),
+                            )
+                        }
+                        helpSession.delay(minOf(200L, leftMs))
+                    }
                     blinkEvents.clear()
                     blinkDetector.interrupt()
                     pausedTotal = platform.nowMs() - start - naturalMs
                     openStarted = true
                     _uiState.update { it.copy(phase = DryEyePhase.Open, remainingSeconds = DryEyeProtocol.OPEN_SECONDS,
-                        instruction = if (theaterMode) "稳住水膜，尽量保持睁眼 20 秒" else "尽量保持睁眼，继续看 E 选方向") }
+                        instruction = if (theaterMode) "稳住水膜，尽量保持睁眼 ${DryEyeProtocol.OPEN_SECONDS} 秒" else "尽量保持睁眼，继续看 E 选方向") }
                     if (!theaterMode) loop = launch { trialLoop(DryEyeStage.OPEN, activeSec, trials) }
                     continue
                 }
                 if (elapsed >= totalMs) { completed = true; break }
-                val reason = anomalyPersisted()
+                val reason = if (backgroundPaused) _uiState.value.pauseReason else anomalyPersisted()
                 if (reason != null) {
-                    pausedAt = now; loop?.cancel(); loop = null; pause(reason)
+                    pausedAt = now; loop?.cancel(); loop = null; if (!backgroundPaused) pause(reason)
                     continue
                 }
                 frames++
@@ -502,15 +543,21 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         }
     }
 
-    /** 距离与人脸可见性由界面的红/蓝距离横幅负责，这里只给其他质量提示。 */
-    private fun qualityWarning(): String? = when {
-        headTurned -> "请把头摆正"
-        (_uiState.value.lux ?: 100f) < 50f -> "环境偏暗，请增加光线"
-        else -> null
+    /** 距离与人脸可见性由界面的红/蓝距离横幅负责，这里只给其他质量提示（低光阈值放宽至 15 lux 兼容防窥膜）。 */
+    private fun qualityWarning(): String? {
+        val s = _uiState.value
+        val poseHint = headPoseDirectionHint(s.headYawDeg, s.headPitchDeg, s.headRollDeg, pitchLimitDeg = HEAD_LIMIT_DEG, yawLimitDeg = HEAD_LIMIT_DEG)
+        return when {
+            poseHint != null -> poseHint
+            headTurned -> "请把头摆正"
+            (s.lux ?: 100f) < 15f -> "环境偏暗，建议补光（贴防窥膜可忽略）"
+            else -> null
+        }
     }
 
     private var gateLostSinceMs = 0L
     private var resumeRequested = false
+    private var backgroundPaused = false
 
     /**
      * 异常持续片刻才暂停：看不到双眼 1 秒、或距离超出 40±5 cm 达 1.5 秒，
@@ -550,6 +597,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
     private fun takeResume(): Boolean {
         if (!resumeRequested || !_uiState.value.gateReady) return false
         resumeRequested = false
+        backgroundPaused = false
         gateLostSinceMs = 0L
         platform.feedback(ScreeningFeedbackCue.RECOVER)
         _uiState.update { it.copy(paused = false, pauseReason = null) }
@@ -604,9 +652,24 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
             if (size > 0f && abs(size - s.optotypePx) / s.optotypePx > RESIZE_STEP) _uiState.update { it.copy(optotypePx = size) }
         }
         val flipped = gate != s.gateReady || eyesDetected != s.faceDetected
-        if (flipped || now - lastGateUpdateMs >= 500) {
+        val center = face?.faceBox?.let { ((it.left + it.right) / 2f) to ((it.top + it.bottom) / 2f) }
+        val normCx = center?.first?.takeIf { frame.sourceWidth > 0 }?.let { (it / frame.sourceWidth).coerceIn(0f, 1f) }
+        val normCy = center?.second?.takeIf { frame.sourceHeight > 0 }?.let { (it / frame.sourceHeight).coerceIn(0f, 1f) }
+        if (flipped || now - lastGateUpdateMs >= 250) {
             lastGateUpdateMs = now
-            _uiState.update { it.copy(faceDetected = eyesDetected, distanceCm = distanceCm, gateReady = gate, headTurned = headTurned) }
+            _uiState.update {
+                it.copy(
+                    faceDetected = eyesDetected,
+                    distanceCm = distanceCm,
+                    gateReady = gate,
+                    headTurned = headTurned,
+                    faceCenterX = normCx,
+                    faceCenterY = normCy,
+                    headYawDeg = pose?.yawDeg,
+                    headPitchDeg = pose?.pitchDeg,
+                    headRollDeg = pose?.rollDeg,
+                )
+            }
         }
     }
 
@@ -683,7 +746,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         private const val DISTANCE_GRACE_MS = 1_500L
         /** 视标尺寸变化超过这个比例才刷新，避免随距离抖动频繁重画 */
         private const val RESIZE_STEP = 0.02f
-        private const val HEAD_LIMIT_DEG = 15f
+        private const val HEAD_LIMIT_DEG = 18f
         /** 逐帧轨迹上限（约 4 分钟 × 60 fps），防止异常情况下内存无限增长。 */
         private const val MAX_TRACE_FRAMES = 15_000
 

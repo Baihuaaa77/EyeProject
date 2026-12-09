@@ -113,7 +113,7 @@ class StrabismusStabilityTest {
         engine._state.value = engine.state.value.copy(stabilityReady = true)
         engine.restartStableStage(); runCurrent()
         assertFalse(engine.state.value.stabilityInterrupted)
-        assertEquals(12,engine.state.value.secondsLeft)
+        assertEquals(StrabismusProtocol.FIXATION_SECONDS,engine.state.value.secondsLeft)
         assertEquals(listOf(ScreeningFeedbackCue.RETRY,ScreeningFeedbackCue.START),cues)
         engine.close()
     }

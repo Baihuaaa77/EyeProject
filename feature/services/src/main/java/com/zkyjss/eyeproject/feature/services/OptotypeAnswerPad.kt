@@ -64,15 +64,25 @@ internal fun OptotypeAnswerPad(direction: Int, size: Dp, visible: Boolean, below
             contentAlignment = Alignment.Center,
         ) { FramedOptotype(direction, size, visible) }
         belowStimulus()
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(KeyGap)) {
-            DirectionButton(3, "向上", visible, gesture) { onAnswer(3) }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KeyGap)) {
-                DirectionButton(2, "向左", visible, gesture) { onAnswer(2) }
-                SkipButton(visible) { onAnswer(-1) }
-                DirectionButton(0, "向右", visible, gesture) { onAnswer(0) }
-            }
-            DirectionButton(1, "向下", visible, gesture) { onAnswer(1) }
+        StandardCrossAnswerKeys(visible = visible, gesture = gesture, onAnswer = onAnswer)
+    }
+}
+
+/** 标准版同款十字方向作答键：「跳过」居中，上下左右四枚大圆键环绕，支持点击与手势确认环。 */
+@Composable
+internal fun StandardCrossAnswerKeys(
+    visible: Boolean,
+    gesture: GestureFeedback = GestureFeedback(),
+    onAnswer: (Int) -> Unit,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(KeyGap)) {
+        DirectionButton(3, "向上", visible, gesture) { onAnswer(3) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KeyGap)) {
+            DirectionButton(2, "向左", visible, gesture) { onAnswer(2) }
+            SkipButton(visible) { onAnswer(-1) }
+            DirectionButton(0, "向右", visible, gesture) { onAnswer(0) }
         }
+        DirectionButton(1, "向下", visible, gesture) { onAnswer(1) }
     }
 }
 

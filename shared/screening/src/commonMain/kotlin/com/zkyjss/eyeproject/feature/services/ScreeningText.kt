@@ -7,9 +7,9 @@ fun stepTitle(step: ScreeningStep) = when (step) {
     ScreeningStep.PUSH_UP -> "单眼调节幅度（移近法）"
     ScreeningStep.DISTANCE_CURVE -> "多距离视力"
     ScreeningStep.FLIPPER -> "远近切换（可选）"
-    ScreeningStep.FIXATION -> "注视圆点"
-    ScreeningStep.FAR_FIXATION -> "看远处"
-    ScreeningStep.COVER -> "交替遮盖"
+    ScreeningStep.FIXATION -> "看近对称光码 · 8 秒"
+    ScreeningStep.FAR_FIXATION -> "看远越屏光码 · 8 秒"
+    ScreeningStep.COVER -> "动态遮盖 · 4 步"
     ScreeningStep.PURSUIT -> "跟随圆点"
     ScreeningStep.RESULT -> "测试结果"
 }
@@ -23,13 +23,13 @@ fun screeningGuideText(s: ScreeningState): String =
     else if (s.step == ScreeningStep.COVER) coverGuideCue(s.fields) else guideCue(s.step)
 
 fun guideCue(step: ScreeningStep) = when (step) {
-    ScreeningStep.NEAR_VISION -> "先遮左眼，用右眼看 E，点选开口方向"
-    ScreeningStep.PUSH_UP -> "遮住一只眼，从 45 cm 外看着 E，每秒移近一两厘米；E 模糊后停一下，仍看不清就点按。每只眼做 3 次"
-    ScreeningStep.DISTANCE_CURVE -> "依次在 67、50、33 cm 停稳，看 E 选方向，记录不同距离下的视力"
-    ScreeningStep.FLIPPER -> "可选，约 1 分钟：先在 50 cm 和 25 cm 各看清一次 E，再来回移动手机，停稳后点选开口方向"
-    ScreeningStep.FIXATION -> "手机放稳在眼前约 33 厘米，只转眼看九个圆点"
-    ScreeningStep.FAR_FIXATION -> "手机离双眼约 33 厘米，越过手机正上方看 6 米外的目标，头和手机保持不动"
-    ScreeningStep.COVER -> "请按提示遮眼，不要压眼球"
+    ScreeningStep.NEAR_VISION -> "先遮左眼，用右眼看 E，点选开口方向（可把手机立在桌面上，手更轻松）"
+    ScreeningStep.PUSH_UP -> "遮住一只眼，从 40 cm 外看着 E，慢慢移近；E 模糊后停一下，仍看不清就点按。每只眼做 3 次"
+    ScreeningStep.DISTANCE_CURVE -> "双眼同时观看（无需遮眼），依次在 67、50、33 cm 停稳看 E 选方向；单人够不到 67 cm 可立桌语音作答，或跳过 67 cm 直接测 50 与 33 cm"
+    ScreeningStep.FLIPPER -> "探索性可选环节（约 1 分钟）：在 50 cm 和 25 cm 间来回移动看清 E；受手持移动速度影响仅供参考，可随时跳过直接看结果"
+    ScreeningStep.FIXATION -> "手机稳在眼前约 33 厘米，盯住屏幕中央红绿动态准星，上下双灯会交替编码闪烁 8 秒，头和手机保持不动"
+    ScreeningStep.FAR_FIXATION -> "手机离双眼约 33 厘米略低于视线，越过手机正上方盯住 6 米外固定目标 8 秒，头和手机保持不动"
+    ScreeningStep.COVER -> "保持约 33 厘米看顶部常亮白点，按语音依次完成 4 步：遮右眼、移开、遮左眼、移开（不要压眼球）"
     ScreeningStep.PURSUIT -> "把手机移到约 25 厘米并固定，只用眼睛跟随圆点"
     else -> "正对屏幕，保持光线均匀"
 }
@@ -39,4 +39,4 @@ fun guideCue(step: ScreeningStep) = when (step) {
 fun usesSelfCover(fields: Map<String, String>): Boolean = true
 @Suppress("UNUSED_PARAMETER")
 fun coverGuideCue(fields: Map<String, String>): String =
-    "请等提示后再遮眼，自己完成遮盖和移开，手机保持在约 33 厘米处。"
+    "保持约 33 厘米看顶部常亮白点，按提示依次完成 4 步：遮右眼、移开、遮左眼、移开。"

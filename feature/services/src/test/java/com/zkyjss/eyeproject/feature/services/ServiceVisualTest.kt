@@ -82,7 +82,7 @@ class ServiceVisualTest {
         }
         compose.onNodeWithContentDescription("当前环节演示与说明").assertIsDisplayed().performClick()
         compose.onNodeWithText("当前环节演示").assertIsDisplayed()
-        compose.onNodeWithText("交替遮盖").assertIsDisplayed()
+        compose.onNodeWithText("动态遮盖 · 4 步").assertIsDisplayed()
         compose.onNodeWithText("看懂了，继续").assertIsDisplayed()
         capture("test-help")
         compose.onNodeWithText("看懂了，继续").performClick()
@@ -467,8 +467,8 @@ class ServiceVisualTest {
         compose.mainClock.advanceTimeBy(1_000)
         compose.onNodeWithText("把手机往远处移约 10 cm").assertIsDisplayed()
         compose.onNodeWithText("太近了").assertIsDisplayed()
-        compose.onNodeWithText("看不清 · 跳过").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithContentDescription("向下").assertIsDisplayed()
+        compose.onNodeWithText("跳过").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("向下").performScrollTo().assertIsDisplayed()
         capture("session-small-large-text")
     }
 
@@ -565,7 +565,7 @@ class ServiceVisualTest {
         compose.onNodeWithContentDescription("向下").performClick()
         compose.onNodeWithContentDescription("向左").performClick()
         compose.onNodeWithContentDescription("向右").performClick()
-        compose.onNodeWithText("看不清 · 跳过").performClick()
+        compose.onNodeWithText("跳过").performClick()
         assertEquals(listOf(3, 1, 2, 0, -1), answers)
         compose.onNodeWithText("浇水 +1").assertExists()
         capture("ppt-2-scenic-watering-anim")
@@ -664,7 +664,7 @@ class ServiceVisualTest {
             }
         }
         compose.mainClock.advanceTimeBy(200)
-        compose.onNodeWithText("双眼注视萤火虫 · 9秒").assertIsDisplayed()
+        compose.onNodeWithText("盯住中央星光小萤火虫 · 9 秒").assertIsDisplayed()
         capture("game-strabismus-firefly")
     }
 

@@ -2,6 +2,7 @@ package com.zkyjss.eyeproject.feature.services
 
 import com.zkyjss.eyeproject.core.domain.*
 import com.zkyjss.eyeproject.core.model.*
+import com.zkyjss.eyeproject.strabismuslab.SymmetricObsFrame
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.random.Random
@@ -57,11 +58,42 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             val focalPx = cachedFocalPx
             val rawDistance = if (iris.isNotEmpty()) DepthFromIris.distanceCm(iris.average().toFloat(), focalPx) else 0f
             val distance = rawDistance
+            val pushApproaching = state.step == ScreeningStep.PUSH_UP && state.pushStage == PushStage.APPROACH
             if (face != null && (!presbyopia.needsCoverCheck(state) || state.guidePending ||
-                    _state.value.presbyopiaCoverReady)) {
+                    _state.value.presbyopiaCoverReady || pushApproaching)) {
                 distanceTracker.add(time, distance)
             }
             val smoothedDistance = if (face != null) distanceTracker.estimate(time)?.distanceCm ?: 0f else 0f
+            if (_state.value.kind == ScreeningKind.STRABISMUS && !state.guidePending && !state.farWaiting &&
+                !state.stabilityInterrupted && state.step == step && time >= stepStartMs &&
+                (step == ScreeningStep.FIXATION || step == ScreeningStep.FAR_FIXATION)) {
+                val targetList = if (step == ScreeningStep.FIXATION) nearSymFrames else farSymFrames
+                if (targetList.size < 450 && face != null && (face.leftOptical?.normalizedPatch != null || face.rightOptical?.normalizedPatch != null)) {
+                    val lCenter = face.leftEye?.irisPoints?.firstOrNull()
+                    val rCenter = face.rightEye?.irisPoints?.firstOrNull()
+                    if (lCenter != null && rCenter != null) nasalSign = if (rCenter.x > lCenter.x) 1f else -1f
+                    val lOpen = face.leftEye?.let { (BlinkDetector.ear(it.earPoints) ?: 0f) >= 0.14f } == true
+                    val rOpen = face.rightEye?.let { (BlinkDetector.ear(it.earPoints) ?: 0f) >= 0.14f } == true
+                    targetList += SymmetricObsFrame(
+                        timeMs = time,
+                        distanceCm = smoothedDistance,
+                        exposureSec = platform.latestExposureSec(),
+                        nasalSign = nasalSign,
+                        imageWidth = frame.sourceWidth,
+                        imageHeight = frame.sourceHeight,
+                        leftIrisX = lCenter?.x,
+                        leftIrisY = lCenter?.y,
+                        leftIrisDiameterPx = face.leftEye?.irisDiameterPx,
+                        leftPatch = face.leftOptical?.normalizedPatch,
+                        leftOpen = lOpen,
+                        rightIrisX = rCenter?.x,
+                        rightIrisY = rCenter?.y,
+                        rightIrisDiameterPx = face.rightEye?.irisDiameterPx,
+                        rightPatch = face.rightOptical?.normalizedPatch,
+                        rightOpen = rOpen,
+                    )
+                }
+            }
             val coding = reflectionCoding(step, time)
             if (coding) reflectionCode.observe(step, time, face)
             val opticalState = _state.value
@@ -152,7 +184,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 (_state.value.kind != ScreeningKind.STRABISMUS ||
                     ((if (step == ScreeningStep.COVER) left != null || right != null else left != null && right != null) &&
                         smoothedDistance in 20f..55f && poseStable)) &&
-                (_state.value.kind == ScreeningKind.STRABISMUS || _state.value.lux == null || _state.value.lux!! >= 50f)
+                (_state.value.kind == ScreeningKind.STRABISMUS || _state.value.lux == null || _state.value.lux!! >= 15f)
             if (state.kind == ScreeningKind.STRABISMUS && step == _state.value.step &&
                 !_state.value.guidePending && !_state.value.stabilityInterrupted)
                 observeCover(time, face, coverQuality, step)
@@ -245,7 +277,13 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             }
             if (time - lastUiFrameMs >= 200) {
                 lastUiFrameMs = time
+                val normCenterX = center?.first?.takeIf { frame.sourceWidth > 0 }?.let { (it / frame.sourceWidth).coerceIn(0f, 1f) }
+                val normCenterY = center?.second?.takeIf { frame.sourceHeight > 0 }?.let { (it / frame.sourceHeight).coerceIn(0f, 1f) }
+                val leftVis = face?.leftEye?.let { (BlinkDetector.ear(it.earPoints) ?: 0f) >= 0.14f } == true
+                val rightVis = face?.rightEye?.let { (BlinkDetector.ear(it.earPoints) ?: 0f) >= 0.14f } == true
                 _state.update { it.copy(faceDetected = left != null && right != null, distanceCm = smoothedDistance,
+                    faceCenterX = normCenterX, faceCenterY = normCenterY,
+                    leftEyeVisible = leftVis, rightEyeVisible = rightVis,
                     frameCount = totalFrames, acceptedFrames = validFrames, cameraFrames = cameraFrameCount,
                     cameraSourceWidth = frame.sourceWidth,cameraSourceHeight = frame.sourceHeight,analysisFps = frame.fps,
                     cameraBrightness = frame.imageBrightness, trackingStatus = trackingStatus,

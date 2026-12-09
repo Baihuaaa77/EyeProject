@@ -121,9 +121,9 @@ class ScreeningAssessmentTest {
         assertEquals("斜视风险未排除", result.category)
     }
 
-    @Test fun coverRefixationAboveSixPrismIsSuspicious() {
-        // 0.04 × 175.5 ≈ 7Δ ≥ 6Δ
-        val result = strabismus(fixNasal = 0f, refix = 0.04f)
+    @Test fun coverRefixationAboveThresholdIsSuspicious() {
+        // 0.06 × 175.5 ≈ 10.5Δ ≥ 8.5Δ（StrabismusLab 动态遮盖显著门槛）
+        val result = strabismus(fixNasal = 0f, refix = 0.06f)
         assertEquals(ScreeningRiskLevel.MEDIUM, result.riskLevel)
         assertEquals("可疑阳性", result.category)
     }

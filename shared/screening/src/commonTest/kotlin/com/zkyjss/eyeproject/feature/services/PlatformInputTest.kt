@@ -47,10 +47,10 @@ class PlatformInputTest {
     }
 
     @Test fun coverPromptStaysSilentDuringHoldAndNamesOnlyTheNextAction() {
-        val first = CoverMark("遮右眼", 0L, null, VisionEye.RIGHT)
-        assertEquals("遮右眼", coverSpokenPrompt(ScreeningState(kind = ScreeningKind.STRABISMUS)))
+        val first = CoverMark("遮住右眼", 0L, null, VisionEye.RIGHT)
+        assertEquals("遮住右眼", coverSpokenPrompt(ScreeningState(kind = ScreeningKind.STRABISMUS)))
         val holding = ScreeningState(kind = ScreeningKind.STRABISMUS, coverMarks = listOf(first), coverHolding = true)
-        assertEquals("遮右眼", coverSpokenPrompt(holding))
+        assertEquals("遮住右眼", coverSpokenPrompt(holding))
         assertEquals("移开遮盖，双眼注视", coverSpokenPrompt(holding.copy(coverHolding = false)))
     }
 

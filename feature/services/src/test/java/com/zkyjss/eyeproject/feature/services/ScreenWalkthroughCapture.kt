@@ -207,7 +207,7 @@ class ScreenWalkthroughCapture {
             findings = assessment.findings, limitations = assessment.limitations, features = assessment.features,
             evidence = assessment.evidence, result = assessment.displayLines(), savedFile = "strabismus_demo.json")
         shot("斜视-10-结果")
-        compose.onNodeWithText("注视时眼位").performScrollTo().performClick()
+        compose.onNodeWithText("看近 3D 眼位（上下对称双灯）").performScrollTo().performClick()
         shot("斜视-11-结果-判断依据展开")
         compose.onNodeWithText("查看本次数据").performClick()
         shot("斜视-12-本次测试数据", popup = true)

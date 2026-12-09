@@ -23,6 +23,10 @@ interface ScreeningPlatform {
     suspend fun compareHistory(state: ScreeningState, assessment: ScreeningAssessment): List<String>
     /** 本机诊断事件；平台异步保存视频，不阻塞测试，也不上传原视频。 */
     fun diagnosticEvent(json: String) {}
+    /** 斜视对称双灯采集期间锁定前置相机曝光与白平衡，避免亮暗切换引发 AE 震荡。 */
+    fun setExposureLocked(locked: Boolean) {}
+    /** 前置相机最近一帧实测曝光时长（秒），用于精确曝光窗口三态分类。 */
+    fun latestExposureSec(): Double = 0.016
 }
 
 object OptotypeGeometry {

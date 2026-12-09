@@ -21,14 +21,14 @@ object PresbyopiaProtocol {
      */
     const val ANSWER_TOLERANCE_CM = DISTANCE_TOLERANCE_CM + 2f
 
-    /** 移近法：起点须在 45 cm 以外，由远向近缓慢连续移动。 */
-    const val PUSH_START_MIN_CM = 45f
+    /** 移近法：起点放宽至 40 cm 以外（专家体验反馈 45 cm 起点偏严），由远向近缓慢连续移动。 */
+    const val PUSH_START_MIN_CM = 40f
     /**
-     * 移近速度（专家 2026-11-02）：推荐 1–2 cm/秒；超过 [PUSH_SLOW_DOWN_CM_S] 提示放慢（多留 1 cm/秒给测距抖动），
-     * 确认模糊前 1 秒内的平均速度仍超过 [PUSH_MAX_SPEED_CM_S]（持续过快，易高估调节幅度）则本次无效、重新测量。
+     * 移近速度（按实测体验适度放宽）：推荐 1–3 cm/秒；超过 [PUSH_SLOW_DOWN_CM_S] 提示放慢，
+     * 确认模糊前 1 秒内的平均速度仍超过 [PUSH_MAX_SPEED_CM_S] 才作废重测。
      */
-    const val PUSH_SLOW_DOWN_CM_S = 3f
-    const val PUSH_MAX_SPEED_CM_S = 5f
+    const val PUSH_SLOW_DOWN_CM_S = 4f
+    const val PUSH_MAX_SPEED_CM_S = 8f
     /** 低于该距离仍未模糊记为「近点 < 12 cm」（虹膜测距在更近处不可靠）。 */
     const val PUSH_MIN_CM = 12f
     /** 每只眼的有效移近次数（专家：每眼 3 次有效测量，取三次调节幅度的算术平均）。 */
@@ -98,17 +98,17 @@ object StrabismusProtocol {
     const val DISTANCE_TOLERANCE_CM = 5f
     /** 距离平滑后，采样与提示统一遵守33±5厘米；持续超限中断本段。 */
     const val DISTANCE_GATE_CM = DISTANCE_TOLERANCE_CM
-    const val FIXATION_SECONDS = 12
+    /** 对齐 StrabismusLab 64 码元 × 125 ms = 8 秒对称上下双灯编码。 */
+    const val FIXATION_SECONDS = 8
     /** 较近距离在窄屏上也能提供较大的视角。 */
     const val PURSUIT_DISTANCE_CM = 25f
     const val PURSUIT_SECONDS = 22
 
     /**
-     * 看远眼位（专家 2026-10-29 建议）：缩小视标模拟看远时眼睛仍在看 33 cm 的手机，调节和集合没有放松，
-     * 看远才出现的间歇性外斜测不出来。改为手机留在眼前约 33 cm、略低于视线，受试者越过手机注视 6 米外的目标 5–10 秒，
-     * 前置相机同时记录双眼映光。前 [FAR_SETTLE_MS] 是视线转向远处、调节放松的时间，不计入。
+     * 看远眼位（对齐 StrabismusLab 精简三环节）：手机留在眼前约 33 cm、略低于视线，
+     * 受试者越过手机注视 6 米外的目标 8 秒（上下对称双灯编码照明），前 [FAR_SETTLE_MS] 为调节放松期不计入。
      */
-    const val FAR_FIXATION_SECONDS = 10
+    const val FAR_FIXATION_SECONDS = 8
     const val FAR_SETTLE_MS = 1_500L
     const val FAR_TARGET_M = 6
 
@@ -126,14 +126,15 @@ object StrabismusProtocol {
     /** 1Δ ≈ 0.573°。 */
     const val DEG_PER_PRISM = 0.5729
 
-    /** 原文判定：水平 ≥ 10Δ 或垂直 ≥ 5Δ 且注视稳定 → 高度疑似。 */
+    /** 判定门限（对齐 StrabismusLab）：水平 ≥ 10Δ，垂直防上睑误报提至 ≥ 16Δ 且孤立垂直不单判高风险。 */
     const val HIGH_H_PRISM = 10.0
-    const val HIGH_V_PRISM = 5.0
+    const val HIGH_V_PRISM = 16.0
     /** 候选：注视稳定的标准差上限（原文未给出具体数值）。 */
     const val STABLE_SD_H_PRISM = 5.0
-    const val STABLE_SD_V_PRISM = 2.5
-    /** 原文：遮盖解除后再注视偏移 ≥ 6Δ → 可疑阳性。 */
+    const val STABLE_SD_V_PRISM = 3.0
+    /** 遮盖解除后再注视显著门限（StrabismusLab 8.5Δ 下限与 6Δ 基线取较大者）。 */
     const val REFIX_PRISM = 6.0
+    const val COVER_SIGNIFICANT_MIN_PRISM = 8.5
     const val REFIX_WINDOW_MS = 500L
     /** 相机检测的解除遮盖首帧为起点；多帧确认延迟不平移事件时间。 */
     const val REFIX_SEARCH_MS = REFIX_WINDOW_MS
@@ -146,8 +147,9 @@ object StrabismusProtocol {
     /** 原文：注视点闪烁 1–2 Hz；视标直径 3–5 岁约 2.0 cm（≈3.5°），6–12 岁约 1.5 cm（≈2.6°）。 */
     const val FLASH_HZ = 1.5f
     // 屏幕同时承担照明，增大有效发光面积。看远时另找 6 米外视标。
-    /** 映光目标需要在前摄原图中形成稳定、连续的高亮区域。 */
-    fun targetDiameterMm(age: Int?) = if ((age ?: 6) <= 5) 46f else 42f
+    /** 对齐 StrabismusLab 对称上下双灯（33 cm 默认 Ø32 mm）。 */
+    @Suppress("UNUSED_PARAMETER")
+    fun targetDiameterMm(age: Int?) = 32f
 
     /** 追踪：幅度 ±10°，水平/垂直正弦周期 4 秒各 2 次，45° 斜向直线往复周期 3 秒 2 次。 */
     const val PURSUIT_AMPLITUDE_DEG = 10f
@@ -183,17 +185,12 @@ object StrabismusProtocol {
         }
     }
 
-    /** 遮盖序列（原文）：遮右 2 秒 → 去遮盖 2 秒；遮左 2 秒 → 去遮盖 2 秒；右 1 秒、左 1 秒交替两轮。 */
+    /** 精简动态遮盖 4 步（对齐 StrabismusLab 临床核心流程：遮右 1.5s → 移开 1.4s → 遮左 1.5s → 移开 1.4s，常亮白点）。 */
     val COVER_SEQUENCE = listOf(
-        CoverAction("遮右眼", covered = VisionEye.RIGHT, holdMs = 2_000L, uncovered = null),
-        CoverAction("移开遮盖，双眼注视", covered = null, holdMs = 2_000L, uncovered = VisionEye.RIGHT),
-        CoverAction("遮左眼", covered = VisionEye.LEFT, holdMs = 2_000L, uncovered = null),
-        CoverAction("移开遮盖，双眼注视", covered = null, holdMs = 2_000L, uncovered = VisionEye.LEFT),
-        CoverAction("遮右眼", covered = VisionEye.RIGHT, holdMs = 1_000L, uncovered = null),
-        CoverAction("立即换遮左眼", covered = VisionEye.LEFT, holdMs = 1_000L, uncovered = VisionEye.RIGHT),
-        CoverAction("立即换遮右眼", covered = VisionEye.RIGHT, holdMs = 1_000L, uncovered = VisionEye.LEFT),
-        CoverAction("立即换遮左眼", covered = VisionEye.LEFT, holdMs = 1_000L, uncovered = VisionEye.RIGHT),
-        CoverAction("完全移开遮盖", covered = null, holdMs = 0L, uncovered = VisionEye.LEFT),
+        CoverAction("遮住右眼", covered = VisionEye.RIGHT, holdMs = 1_500L, uncovered = null),
+        CoverAction("移开遮盖，双眼注视", covered = null, holdMs = 1_400L, uncovered = VisionEye.RIGHT),
+        CoverAction("遮住左眼", covered = VisionEye.LEFT, holdMs = 1_500L, uncovered = null),
+        CoverAction("移开遮盖，双眼注视", covered = null, holdMs = 1_400L, uncovered = VisionEye.LEFT),
     )
 }
 
