@@ -75,11 +75,13 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
         acceptCover(platform.nowMs(), platform.nowMs(), "USER_CONFIRMED")
     }
 
-    /** 动态遮盖：强制白点常亮（取消闪烁准备期，避免暗码元吞掉再注视扫视），直接进入 4 步遮盖识别。 */
+    /** 动态遮盖：同样应用上下对称双灯互斥编码，直接进入 4 步遮盖与去遮盖识别。 */
     fun monitorCover() = with(host) {
         coverMonitorJob?.cancel()
         platform.setExposureLocked(true)
-        coverStageStartMs = platform.nowMs()
+        val now = platform.nowMs()
+        stepStartMs = now
+        coverStageStartMs = now
         actionWaitStartMs = coverStageStartMs
         coverDetector.resetCandidate()
         _state.update { it.copy(reflectionPreparing = false, instruction = "下一步：${coverSequence[coverIndex].label}") }

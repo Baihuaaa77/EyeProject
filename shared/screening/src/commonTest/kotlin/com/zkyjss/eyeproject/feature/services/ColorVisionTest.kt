@@ -101,7 +101,7 @@ class ColorVisionTest {
         assertEquals(ColorVisionPhase.Result, s.phase)
         assertEquals(ScreeningRiskLevel.HIGH, s.report!!.riskLevel)
         assertEquals("PROTAN", s.report!!.type)
-        assertEquals("色觉异常可能", s.result!!.badge)
+        assertEquals("高风险", s.result!!.badge)
         val (name, json) = assertNotNull(platform.saved)
         assertTrue(name.startsWith("color_"))
         val entry = assertNotNull(LocalRecordCatalog.entry(name, json))

@@ -397,19 +397,22 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     /**
      * StrabismusLab 上下对称双灯实时槽位：
      * - `FIXATION` / `FAR_FIXATION`：按 64 码元 × 125 ms 平衡 m-序列返回 0=OFF / 1=上灯 L1 / 2=下灯 L2；
-     * - `COVER`：强制返回 1（顶部白点常亮，防止暗码元吞掉再注视扫视）。
+     * - `COVER`：遮盖与去遮盖全程同样循环应用 64 码元上下对称双灯互斥编码，保证角膜映光抗干扰一致。
      */
     fun symmetricChip(): Int {
         val s = _state.value
         if (helpSession.paused || s.guidePending || s.farWaiting || s.stabilityInterrupted) return -1
-        if (s.step != ScreeningStep.FIXATION && s.step != ScreeningStep.FAR_FIXATION) return -1
+        if (s.step != ScreeningStep.FIXATION && s.step != ScreeningStep.FAR_FIXATION && s.step != ScreeningStep.COVER) return -1
         val elapsed = platform.nowMs() - stepStartMs
-        return if (elapsed in 0L until SymmetricDualCodeProtocol.DURATION_MS) SymmetricDualCodeProtocol.chipAt(elapsed) else -1
+        if (elapsed < 0L) return -1
+        return if (s.step == ScreeningStep.COVER) {
+            SymmetricDualCodeProtocol.chipAt(elapsed % SymmetricDualCodeProtocol.DURATION_MS)
+        } else if (elapsed < SymmetricDualCodeProtocol.DURATION_MS) {
+            SymmetricDualCodeProtocol.chipAt(elapsed)
+        } else -1
     }
 
     fun symmetricSlot(chip: Int = symmetricChip()): Int {
-        val s = _state.value
-        if (s.step == ScreeningStep.COVER) return 1
         if (chip in 0 until SymmetricDualCodeProtocol.TOTAL_CHIPS) return SymmetricDualCodeProtocol.PER_ON_CHIP_SLOTS[chip]
         return 1
     }
@@ -420,12 +423,14 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         return SymmetricDualCodeProtocol.reticleCue(elapsed)
     }
 
-    /** 8 秒对称采集的平滑进度（0..1），驱动向心连续缩圈动画。 */
+    /** 8 秒对称采集的平滑进度（0..1），驱动向心连续缩圈动画（遮盖阶段按 8 秒周期循环）。 */
     fun symmetricProgress(): Float {
         val s = _state.value
-        if (s.step != ScreeningStep.FIXATION && s.step != ScreeningStep.FAR_FIXATION) return 0f
+        if (s.step != ScreeningStep.FIXATION && s.step != ScreeningStep.FAR_FIXATION && s.step != ScreeningStep.COVER) return 0f
         if (s.guidePending || s.farWaiting) return 0f
-        return ((platform.nowMs() - stepStartMs).toFloat() / SymmetricDualCodeProtocol.DURATION_MS).coerceIn(0f, 1f)
+        val elapsed = (platform.nowMs() - stepStartMs).coerceAtLeast(0L)
+        val inCycle = if (s.step == ScreeningStep.COVER) elapsed % SymmetricDualCodeProtocol.DURATION_MS else elapsed
+        return (inCycle.toFloat() / SymmetricDualCodeProtocol.DURATION_MS).coerceIn(0f, 1f)
     }
 
     /** 界面实际画出某码元槽位后上报精确单调钟，供曝光窗口硬件延迟对齐。 */

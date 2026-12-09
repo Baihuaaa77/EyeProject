@@ -189,6 +189,15 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
 
     /** 当前等待界面回报「已画出」的题号与回报通道。 */
     private var pendingPresentation: Pair<Int, CompletableDeferred<Long>>? = null
+    /** 持续睁眼前的手动确认通道：用户点击「我明白了」后才进入持续睁眼计时。 */
+    private var openCueGate: CompletableDeferred<Unit>? = null
+
+    /** 用户点击「我明白了」确认进入持续睁眼阶段。 */
+    fun confirmOpenCue() {
+        if (_uiState.value.phase != DryEyePhase.OpenCue) return
+        platform.feedback(ScreeningFeedbackCue.START)
+        openCueGate?.complete(Unit)
+    }
 
     /** 界面完成 [trialId] 题的首帧绘制后回报（安卓两次 withFrameNanos、苹果两次 CADisplayLink）；旧题号与重复回报忽略。 */
     fun markTrialPresented(trialId: Int, timestampMs: Long) {
@@ -378,22 +387,21 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
                     loop = null
                     pendingAnswer?.cancel()
                     pendingPresentation = null
-                    val cueStart = platform.nowMs()
-                    while (true) {
-                        val cueElapsed = platform.nowMs() - cueStart
-                        val leftMs = DryEyeProtocol.OPEN_CUE_MS - cueElapsed
-                        if (leftMs <= 0L) break
-                        val leftSec = ((leftMs + 999L) / 1000L).toInt().coerceAtLeast(1)
-                        _uiState.update {
-                            it.copy(
-                                phase = DryEyePhase.OpenCue,
-                                trialVisible = false,
-                                remainingSeconds = leftSec,
-                                instruction = "先舒服眨两下眼，准备保持睁眼",
-                                progressFraction = (cueElapsed.toFloat() / DryEyeProtocol.OPEN_CUE_MS).coerceIn(0f, 1f),
-                            )
-                        }
-                        helpSession.delay(minOf(200L, leftMs))
+                    val gate = CompletableDeferred<Unit>()
+                    openCueGate = gate
+                    _uiState.update {
+                        it.copy(
+                            phase = DryEyePhase.OpenCue,
+                            trialVisible = false,
+                            remainingSeconds = 0,
+                            instruction = "先舒服眨两下眼，接下来尽量保持睁眼 ${DryEyeProtocol.OPEN_SECONDS} 秒并继续看 E 给小芽浇水",
+                            progressFraction = 1f,
+                        )
+                    }
+                    try {
+                        gate.await()
+                    } finally {
+                        if (openCueGate === gate) openCueGate = null
                     }
                     blinkEvents.clear()
                     blinkDetector.interrupt()

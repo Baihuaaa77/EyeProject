@@ -29,7 +29,7 @@ fun guideCue(step: ScreeningStep) = when (step) {
     ScreeningStep.FLIPPER -> "探索性可选环节（约 1 分钟）：在 50 cm 和 25 cm 间来回移动看清 E；受手持移动速度影响仅供参考，可随时跳过直接看结果"
     ScreeningStep.FIXATION -> "手机稳在眼前约 33 厘米，盯住屏幕中央红绿动态准星，上下双灯会交替编码闪烁 8 秒，头和手机保持不动"
     ScreeningStep.FAR_FIXATION -> "手机离双眼约 33 厘米略低于视线，越过手机正上方盯住 6 米外固定目标 8 秒，头和手机保持不动"
-    ScreeningStep.COVER -> "保持约 33 厘米看顶部常亮白点，按语音依次完成 4 步：遮右眼、移开、遮左眼、移开（不要压眼球）"
+    ScreeningStep.COVER -> "保持约 33 厘米盯住中央靶点，上下双灯交替编码闪烁，按语音依次完成 4 步：遮右眼、移开、遮左眼、移开（不要压眼球）"
     ScreeningStep.PURSUIT -> "把手机移到约 25 厘米并固定，只用眼睛跟随圆点"
     else -> "正对屏幕，保持光线均匀"
 }
@@ -39,4 +39,4 @@ fun guideCue(step: ScreeningStep) = when (step) {
 fun usesSelfCover(fields: Map<String, String>): Boolean = true
 @Suppress("UNUSED_PARAMETER")
 fun coverGuideCue(fields: Map<String, String>): String =
-    "保持约 33 厘米看顶部常亮白点，按提示依次完成 4 步：遮右眼、移开、遮左眼、移开。"
+    "保持约 33 厘米盯住中央靶点，上下双灯交替编码闪烁，按提示依次完成 4 步：遮右眼、移开、遮左眼、移开。"

@@ -29,8 +29,8 @@ object DryEyeProtocol {
     const val OPEN_CUE_MS = 4_500L
     const val OPEN_SECONDS = 15
     const val REST_SECONDS = 60
-    /** 放宽单题视标作答时限至 3.5 秒（专家反馈原 2 秒偏短）。 */
-    const val TRIAL_TIMEOUT_MS = 3_500L
+    /** 单题视标作答时限 3 秒。 */
+    const val TRIAL_TIMEOUT_MS = 3_000L
     const val INTER_TRIAL_MS = 300L
     /** 等界面回报「已画出」的上限；超过则以发出显示的时刻起算（不再继续等）。 */
     const val PRESENT_WAIT_MS = 250L
@@ -229,8 +229,12 @@ object DryEyeAssessment {
         val (rateLow, rateHigh) = poissonInterval(naturalBlinks.size).let { (a, b) ->
             a * 60.0 / session.naturalSeconds to b * 60.0 / session.naturalSeconds
         }
-        val rateStatus = if (!blinkReliable) EvidenceStatus.UNAVAILABLE else
-            guardBand(blinkRate, rateLow, rateHigh, DryEyeProtocol.BLINK_RATE_MIN, DryEyeProtocol.BLINK_RATE_MAX)
+        // 看屏专注时眨眼偏少属常见现象：眨眼次数过低不判为干眼风险，仅高于上限判异常/边界低风险。
+        val rateStatus = if (!blinkReliable) EvidenceStatus.UNAVAILABLE else when {
+            blinkRate <= DryEyeProtocol.BLINK_RATE_MAX -> EvidenceStatus.NORMAL
+            rateLow > DryEyeProtocol.BLINK_RATE_MAX -> EvidenceStatus.ABNORMAL
+            else -> EvidenceStatus.UNCERTAIN
+        }
         // 眨眼时刻的误差约 2 帧，最长睁眼按此留保护带
         val openMargin = maxOf(0.3, 2.0 / (fps ?: 30.0))
         val openStatus = if (!blinkReliable) EvidenceStatus.UNAVAILABLE else
@@ -240,17 +244,16 @@ object DryEyeAssessment {
             key = "blink", title = "眨眼情况", status = blinkStatus,
             summary = when {
                 !blinkReliable -> "相机每秒只分析约 ${fps!!.toInt()} 帧，眨眼可能漏记，本次不评估眨眼"
-                rateStatus == EvidenceStatus.ABNORMAL && blinkRate < DryEyeProtocol.BLINK_RATE_MIN -> "眨眼明显偏少（每分钟约 ${blinkRate.toInt()} 次）"
                 rateStatus == EvidenceStatus.ABNORMAL -> "眨眼明显偏多（每分钟约 ${blinkRate.toInt()} 次）"
                 openStatus == EvidenceStatus.ABNORMAL -> "最多只能坚持睁眼约 ${longestOpen.toInt()} 秒"
-                blinkStatus == EvidenceStatus.UNCERTAIN -> "眨眼指标接近参考线，测试时间短、还不能确定"
-                else -> "眨眼频率与坚持睁眼时间在参考范围内"
+                blinkStatus == EvidenceStatus.UNCERTAIN -> "眨眼指标接近参考线，建议延长测试复核"
+                else -> "眨眼频率与坚持睁眼时间在健康范围内"
             },
             details = buildList {
-                add("自然眨眼 ${naturalBlinks.size} 次 / ${session.naturalSeconds} 秒 = 每分钟 ${fmt1(blinkRate)} 次（误差范围 ${fmt1(rateLow)}–${fmt1(rateHigh)}，参考 10–16）：${rateStatus.label}")
+                add("自然眨眼 ${naturalBlinks.size} 次 / ${session.naturalSeconds} 秒 = 每分钟 ${fmt1(blinkRate)} 次（误差范围 ${fmt1(rateLow)}–${fmt1(rateHigh)}，上限 ≤ 16 次/分）：${rateStatus.label}")
                 add("坚持睁眼段最长不眨眼 ${fmt1(longestOpen)} 秒（±${fmt1(openMargin)}，参考 ≥ 10 秒）：${openStatus.label}")
                 fps?.let { add("相机分析帧率约 ${fmt1(it)} 帧/秒（眨眼评估需 ≥ ${DryEyeProtocol.MIN_BLINK_FPS.toInt()}）") }
-                add("参考值来自文献，看屏任务本身会减少眨眼，仅作初筛参考")
+                add("说明：专注看屏时眨眼偏少属常见现象，眨眼次数过低不判为干眼风险")
             },
         )
 

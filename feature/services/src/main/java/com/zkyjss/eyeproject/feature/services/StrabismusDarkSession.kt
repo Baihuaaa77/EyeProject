@@ -92,12 +92,12 @@ internal fun StrabismusDarkSession(
             val vShiftPx = (SymmetricDualCodeProtocol.DELTA_Y_MM.toFloat() * ppm)
                 .coerceAtMost((size.height - l1Center.y - radius - 8.dp.toPx()).coerceAtLeast(radius * 2.1f))
             val l2Center = Offset(center.x, l1Center.y + vShiftPx)
-            val isDualStage = s.step == ScreeningStep.FIXATION || s.step == ScreeningStep.FAR_FIXATION
+            val isDualStage = s.step == ScreeningStep.FIXATION || s.step == ScreeningStep.FAR_FIXATION || s.step == ScreeningStep.COVER
             val haloTint = EyeGamePalette.Firefly.glowOuter
             val l1On = lightSlot == 1
             val l2On = isDualStage && lightSlot == 2
 
-            // 上灯 L1（纯白高对比角膜光源，弱星环轮廓标示位置）
+            // 上灯 L1（看近/看远/动态遮盖全环节应用上下对称双灯编码）
             if (l1On) drawCircle(colors.white, radius, l1Center)
             if (s.step != ScreeningStep.FAR_FIXATION) {
                 drawCircle(
@@ -110,7 +110,7 @@ internal fun StrabismusDarkSession(
             // 下灯 L2（下移 40 mm，对称双灯互斥编码）
             if (isDualStage) {
                 if (l2On) drawCircle(colors.white, radius, l2Center)
-                if (s.step == ScreeningStep.FIXATION) {
+                if (s.step != ScreeningStep.FAR_FIXATION) {
                     drawCircle(
                         color = haloTint.copy(alpha = if (l2On) 0.42f else 0.14f),
                         radius = radius + 5.dp.toPx(),
@@ -120,9 +120,9 @@ internal fun StrabismusDarkSession(
                 }
             }
 
-            // 中央注视靶：看近绘制 36 dp 纯黑隔离圆内的趣味「星光魔法小萤火虫」（发光面积 < 主白点 0.6%，零角膜干扰）
+            // 中央注视靶：看近与遮盖环节在 L1/L2 正中绘制 36 dp 纯黑隔离圆内的趣味「星光魔法小萤火虫」
             val fixationTarget = when (s.step) {
-                ScreeningStep.FIXATION -> {
+                ScreeningStep.FIXATION, ScreeningStep.COVER -> {
                     val mid = Offset(center.x, (l1Center.y + l2Center.y) * 0.5f)
                     drawMicroStarlightFireflyTarget(
                         center = mid,
@@ -133,12 +133,6 @@ internal fun StrabismusDarkSession(
                         blackBg = colors.black,
                     )
                     mid
-                }
-                ScreeningStep.COVER -> {
-                    // 动态遮盖常亮白点中央嵌纯黑微圆 + 暖金小萤火虫微核，吸引注视不干扰主白点映光
-                    drawCircle(colors.black, (1.5f * ppm).coerceIn(5.dp.toPx(), 8.dp.toPx()), l1Center)
-                    drawCircle(EyeGamePalette.Firefly.glowCore, 2.2.dp.toPx(), l1Center)
-                    l1Center
                 }
                 else -> l1Center
             }

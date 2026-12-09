@@ -79,18 +79,20 @@ struct EyeTestView: View {
         }.foregroundStyle(EyeStyle.text).tint(EyeStyle.primary)
             .overlay {
                 if phase == "OpenCue" {
-                    let sec = Int(runtime.number("secondsLeft"))
                     ZStack {
                         EyeStyle.background.ignoresSafeArea()
                         Panel {
-                            VStack(spacing: 12) {
+                            VStack(spacing: 14) {
                                 Text("持续睁眼 · 15 秒").font(EyeStyle.subtitle)
-                                Text(runtime.string("instruction")).font(EyeStyle.headline)
-                                    .foregroundStyle(EyeStyle.readableText(EyeStyle.warning)).padding(.vertical, 16)
-                                Text(sec > 0 ? "\(sec) 秒后开始计时" : "即将开始计时").font(EyeStyle.subtitle).monospacedDigit()
+                                Text(runtime.string("instruction").isEmpty ? "先舒服眨两下眼，接下来尽量保持睁眼 15 秒并继续看 E 给小芽浇水" : runtime.string("instruction"))
+                                    .font(EyeStyle.title)
+                                    .foregroundStyle(EyeStyle.text)
+                                Text("准备好后点击下方按钮开始持续睁眼计时").font(EyeStyle.body).foregroundStyle(EyeStyle.secondary)
+                                Button("我明白了") { EyeHaptics.tap(); runtime.act("confirmOpenCue") }
+                                    .buttonStyle(EyeButtonStyle())
                             }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
                         }.padding(.horizontal, 16)
-                    }.accessibilityElement(children: .combine)
+                    }
                 }
             }
             .overlay {
@@ -220,7 +222,14 @@ struct EyeTestView: View {
         }.fullScreenCover(item: $practice) { OfflineSessionCover(session: $0) }
         .animation(.easeInOut(duration: 0.28), value: isOpticTask ? "" : noticeText)
     }
-    private var noticeText: String { runtime.error ?? runtime.cameraNote ?? warningText }
+    private var coverWaitingUi: Bool {
+        (phase == "NEAR_VISION" && (runtime.bool("nearAwaitingEyeReady") || !runtime.bool("presbyopiaCoverReady"))) ||
+            (phase == "PUSH_UP" && runtime.string("pushStage") == "READY")
+    }
+    private var noticeText: String {
+        if coverWaitingUi { return "" }
+        return runtime.error ?? runtime.cameraNote ?? warningText
+    }
     /// 视标类任务：提示浮层显示，不占布局
     private var isOpticTask: Bool {
         pixelsPerMm > 0 && !runtime.bool("guidePending") && ["NEAR_VISION","PUSH_UP","DISTANCE_CURVE","FLIPPER"].contains(phase)
@@ -236,7 +245,7 @@ struct EyeTestView: View {
     }
     private var warningText: String {
         let text = runtime.string("warning")
-        if text == "慢慢移近" { return "" }
+        if text == "慢慢移近" || text.hasPrefix("保持遮住") { return "" }
         if runtime.number("targetDistanceCm") > 0 && (text.hasPrefix("太近") || text.hasPrefix("太远") || text == "请正对屏幕") { return "" }
         return text
     }
@@ -294,7 +303,7 @@ struct EyeTestView: View {
                 }.disabled(runtime.number("distanceCm") <= 0)
             }
         } else if phase == "PracticeGuide" {
-            TestGuideView(motion: .acuity, title: "热身浇水练习 · 约 8 秒", cue: "先练习一下：3.5 秒内看清 E 字方向点击下方方向键给小芽浇水；练习不计入结果") {
+            TestGuideView(motion: .acuity, title: "热身浇水练习 · 约 8 秒", cue: "先练习一下：3 秒内看清 E 字方向点击下方方向键给小芽浇水；练习不计入结果") {
                 runtime.act("practice")
             }
         } else if phase == "FormalGuide" {
@@ -304,7 +313,7 @@ struct EyeTestView: View {
                     .padding(14).background(EyeStyle.accentSoft, in: RoundedRectangle(cornerRadius: EyeStyle.radiusMedium))
             }
             TestGuideView(motion: .blink, title: "40cm 浇水挑战 · \(seconds) 秒 + 15 秒",
-                cue: "看清 E 字方向给小芽浇水。前 \(seconds) 秒自然眨眼，看到提示后尽量保持睁眼 15 秒；距离持续偏离将弹窗暂停", readyTitle: "开始浇水挑战") {
+                cue: "看清 E 字方向给小芽浇水（每题 3 秒）。前 \(seconds) 秒自然眨眼，点击确认后再尽量保持睁眼 15 秒；距离持续偏离将弹窗暂停", readyTitle: "开始浇水挑战") {
                 runtime.act("formal")
             }
         } else if runtime.bool("guidePending") && runtime.bool("glassesCheck") {
@@ -393,6 +402,7 @@ struct EyeTestView: View {
                 SproutCoverWaitCardView(hint: hint.isEmpty ? "请按提示遮眼，等待相机确认" : hint)
                 HeadAlignmentGuideView(runtime: runtime)
             } else if phase == "NEAR_VISION" && runtime.bool("nearRetryRequired") {
+                HeadAlignmentGuideView(runtime: runtime)
                 Button("重做本题") { runtime.act("retryNearQuestion") }.buttonStyle(EyeButtonStyle())
             } else if phase == "PUSH_UP" && runtime.string("pushStage") == "READY" {
                 let hint = runtime.string("presbyopiaCoverHint")
@@ -679,7 +689,7 @@ private struct GazeTargetView: View {
         GeometryReader { geometry in
             let size = geometry.size
             let phase = runtime.string("phase")
-            let isDualStage = phase == "FIXATION" || phase == "FAR_FIXATION"
+            let isDualStage = phase == "FIXATION" || phase == "FAR_FIXATION" || phase == "COVER"
             TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !["PURSUIT","FIXATION","FAR_FIXATION","COVER"].contains(phase) || runtime.bool("stabilityInterrupted"))) { timeline in
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 let wingPhase = CGFloat((t.truncatingRemainder(dividingBy: 0.52)) / 0.52)
@@ -694,14 +704,14 @@ private struct GazeTargetView: View {
                 let l1Center = CGPoint(x: size.width / 2, y: radius + 4)
                 let vShiftPt = min(CGFloat(40.0) * pointsPerMm, max(radius * 2.1, size.height - l1Center.y - radius - 8))
                 let l2Center = CGPoint(x: size.width / 2, y: l1Center.y + vShiftPt)
-                let fixationPoint = phase == "FIXATION" ? CGPoint(x: size.width / 2, y: (l1Center.y + l2Center.y) * 0.5) : l1Center
+                let fixationPoint = (phase == "FIXATION" || phase == "COVER") ? CGPoint(x: size.width / 2, y: (l1Center.y + l2Center.y) * 0.5) : l1Center
                 let l1On = symSlot == 1
                 let l2On = isDualStage && symSlot == 2
                 let haloTint = EyeStyle.Game.Firefly.glowOuter
 
                 ZStack(alignment: .topLeading) {
                     EyeStyle.reflectionBackground
-                    // 上灯 L1（看近/看远上下对称编码，动态遮盖期强制常亮）
+                    // 上灯 L1（看近/看远/动态遮盖全环节应用上下对称双灯编码）
                     Circle()
                         .fill(EyeStyle.reflectionTarget)
                         .frame(width: diameter, height: diameter)
@@ -720,22 +730,17 @@ private struct GazeTargetView: View {
                             .frame(width: diameter, height: diameter)
                             .opacity(l2On ? 1 : 0)
                             .position(l2Center)
-                        if phase == "FIXATION" {
+                        if phase != "FAR_FIXATION" {
                             Circle()
                                 .stroke(haloTint.opacity(l2On ? 0.42 : 0.14), lineWidth: 1.2)
                                 .frame(width: diameter + 10, height: diameter + 10)
                                 .position(l2Center)
                         }
                     }
-                    // 看近中央趣味「星光魔法小萤火虫」向心缩圈固视靶（发光面积 < 主白点 0.6%，零角膜干扰）
-                    if phase == "FIXATION" {
+                    // 看近与动态遮盖环节：中央趣味「星光魔法小萤火虫」向心缩圈固视靶（位于 L1/L2 几何正中）
+                    if phase == "FIXATION" || phase == "COVER" {
                         StarlightFireflyReticleView(direction: reticleDir, warmTone: reticleWarm, progress: symProgress, wingPhase: wingPhase)
                             .position(fixationPoint)
-                    } else if phase == "COVER" {
-                        ZStack {
-                            Circle().fill(EyeStyle.reflectionBackground).frame(width: 13, height: 13)
-                            Circle().fill(EyeStyle.Game.Firefly.glowCore).frame(width: 4.5, height: 4.5)
-                        }.position(l1Center)
                     }
                 }
                 .transaction { $0.animation = nil }
@@ -1281,25 +1286,21 @@ private struct SproutWateringAnswerPadView: View {
                             SproutCleanRulerTicks(distanceCm: targetCm)
                         }
 
-                        Spacer(minLength: isClean ? 88 : 96)
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 10)
+                        Spacer(minLength: isClean ? 68 : 76)
 
-                    // 贴底状态胶囊
-                    VStack {
-                        Spacer()
+                        // 贴底状态胶囊（流式置于最底端，由内容自然撑开舞台高度，彻底杜绝上下裁切）
                         Text(statusText)
                             .font(EyeStyle.caption)
                             .foregroundStyle(lastCorrect == false ? EyeStyle.Game.Sprout.daisyCenter : EyeStyle.Game.Sprout.cloudWhite)
                             .padding(.horizontal, 12).padding(.vertical, 4)
                             .background(EyeStyle.Game.Sprout.cardSoilBase.opacity(0.84), in: EyeStyle.chipShape)
                             .overlay { EyeStyle.chipShape.strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.18), lineWidth: 0.8) }
-                            .padding(.bottom, 8)
+                            .allowsHitTesting(false)
                     }
-                    .allowsHitTesting(false)
+                    .padding(.horizontal, 12).padding(.vertical, 12)
                 }
+                .frame(minHeight: max(306, ringDiameter(edge) + 204))
             }
-            .stageHeight(max(262, ringDiameter(edge) + 168))
             .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusHero, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: EyeStyle.radiusHero, style: .continuous)
@@ -2704,11 +2705,12 @@ private struct StarlightFireflyReticleView: View {
     }
 }
 
-/// 实时头位与眼位引导对准框（与安卓 HeadAlignmentGuide 同规范）：帮助用户直观摆正头位与单眼遮盖。
+/// 前置摄像头实时镜像对准视窗（与安卓 HeadAlignmentGuide 同规范）：
+/// 画面与自拍相机一致采用水平镜像，中央叠加大范围虚线圆圈提示「把双眼放到虚线圆圈内」。
 struct HeadAlignmentGuideView: View {
     @ObservedObject var runtime: EyeRuntime
-    var yawLimit: Double = 18
-    var pitchLimit: Double = 18
+    var yawLimit: Double = 20
+    var pitchLimit: Double = 20
 
     private var faceCenterX: Double? { (runtime.state["faceCenterX"] as? NSNumber)?.doubleValue }
     private var faceCenterY: Double? { (runtime.state["faceCenterY"] as? NSNumber)?.doubleValue }
@@ -2718,89 +2720,52 @@ struct HeadAlignmentGuideView: View {
     private var monocularEye: String { runtime.string("monocularEye") }
     private var coverReady: Bool { monocularEye.isEmpty || runtime.bool("presbyopiaCoverReady") }
 
-    private var guideHint: String {
-        guard let fx = faceCenterX, let fy = faceCenterY else {
-            if monocularEye == "RIGHT" { return "保持遮住左眼，让右眼进入中央框内" }
-            if monocularEye == "LEFT" { return "保持遮住右眼，让左眼进入中央框内" }
-            return "把脸移到取景框中央，正对前置镜头"
-        }
-        if !coverReady {
-            return monocularEye == "RIGHT" ? "请轻遮左眼，露出右眼" : "请轻遮右眼，露出左眼"
-        }
-        if let y = yaw, abs(y) > yawLimit { return y > 0 ? "请把头稍微向右转正" : "请把头稍微向左转正" }
-        if let p = pitch, abs(p) > pitchLimit { return p > 0 ? "请稍微低一点头" : "请稍微抬一点头" }
-        if let r = roll, abs(r) > 15 { return "请把头扶正，不要歪头" }
-        let dx = fx - 0.5, dy = fy - 0.5
-        if dx < -0.18 { return "人脸偏右，请稍微向左移动" }
-        if dx > 0.18 { return "人脸偏左，请稍微向右移动" }
-        if dy < -0.20 { return "人脸偏高，请把手机稍微抬高一点" }
-        if dy > 0.20 { return "人脸偏低，请把手机稍微放低一点" }
-        return "头位与眼位正好，保持住"
-    }
-
     private var aligned: Bool {
         guard let fx = faceCenterX, let fy = faceCenterY else { return false }
-        let centered = abs(fx - 0.5) <= 0.18 && abs(fy - 0.5) <= 0.20
-        let poseOk = abs(yaw ?? 0) <= yawLimit && abs(pitch ?? 0) <= pitchLimit && abs(roll ?? 0) <= 15
+        let centered = abs(fx - 0.5) <= 0.24 && abs(fy - 0.5) <= 0.24
+        let poseOk = abs(yaw ?? 0) <= yawLimit && abs(pitch ?? 0) <= pitchLimit && abs(roll ?? 0) <= 18
         return centered && poseOk && coverReady
     }
 
-    var body: some View {
-        let accent = aligned ? EyeStyle.testReady : EyeStyle.warning
-        let badgeBg = aligned ? EyeStyle.testReadySoft : EyeStyle.warningSoft
-        VStack(spacing: 8) {
-            HStack {
-                Text("头位与眼位引导").font(EyeStyle.caption).foregroundStyle(EyeStyle.secondary)
-                Spacer()
-                HStack(spacing: 5) {
-                    Circle().fill(accent).frame(width: 6, height: 6)
-                    Text(guideHint).font(EyeStyle.caption).foregroundStyle(accent).lineLimit(1)
-                }
-                .padding(.horizontal, 8).padding(.vertical, 3)
-                .background(badgeBg, in: EyeStyle.chipShape)
-            }
-            Canvas { context, size in
-                let frameW = size.width * 0.42
-                let frameH = size.height * 0.74
-                let rect = CGRect(x: (size.width - frameW) / 2, y: (size.height - frameH) / 2, width: frameW, height: frameH)
-                context.stroke(Path(roundedRect: rect, cornerRadius: 12), with: .color(accent.opacity(0.65)),
-                               style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
-                let cx = size.width / 2, cy = size.height / 2
-                context.stroke(Path { p in
-                    p.move(to: CGPoint(x: cx - 8, y: cy)); p.addLine(to: CGPoint(x: cx + 8, y: cy))
-                    p.move(to: CGPoint(x: cx, y: cy - 8)); p.addLine(to: CGPoint(x: cx, y: cy + 8))
-                }, with: .color(EyeStyle.borderSubtle), lineWidth: 1)
-                if let fx = faceCenterX, let fy = faceCenterY {
-                    let px = CGFloat(min(0.92, max(0.08, 1.0 - fx))) * size.width
-                    let py = CGFloat(min(0.88, max(0.12, fy))) * size.height
-                    let r = size.height * 0.24
-                    context.fill(Path(ellipseIn: CGRect(x: px - r * 1.25, y: py - r * 1.25, width: r * 2.5, height: r * 2.5)),
-                                 with: .color(accent.opacity(0.16)))
-                    context.stroke(Path(ellipseIn: CGRect(x: px - r, y: py - r, width: r * 2, height: r * 2)),
-                                   with: .color(accent), lineWidth: 2)
-                    let gap = r * 0.56, eyeY = py - r * 0.12, er: CGFloat = 4
-                    let rightPos = CGPoint(x: px - gap, y: eyeY)
-                    let leftPos = CGPoint(x: px + gap, y: eyeY)
-                    if monocularEye == "LEFT" {
-                        context.stroke(Path { p in p.move(to: CGPoint(x: rightPos.x - er, y: rightPos.y)); p.addLine(to: CGPoint(x: rightPos.x + er, y: rightPos.y)) },
-                                       with: .color(EyeStyle.tertiary), lineWidth: 2)
-                    } else {
-                        context.fill(Path(ellipseIn: CGRect(x: rightPos.x - er, y: rightPos.y - er, width: er * 2, height: er * 2)),
-                                     with: .color(runtime.bool("rightEyeVisible") || runtime.bool("faceDetected") ? accent : EyeStyle.tertiary))
-                    }
-                    if monocularEye == "RIGHT" {
-                        context.stroke(Path { p in p.move(to: CGPoint(x: leftPos.x - er, y: leftPos.y)); p.addLine(to: CGPoint(x: leftPos.x + er, y: leftPos.y)) },
-                                       with: .color(EyeStyle.tertiary), lineWidth: 2)
-                    } else {
-                        context.fill(Path(ellipseIn: CGRect(x: leftPos.x - er, y: leftPos.y - er, width: er * 2, height: er * 2)),
-                                     with: .color(runtime.bool("leftEyeVisible") || runtime.bool("faceDetected") ? accent : EyeStyle.tertiary))
-                    }
-                }
-            }
-            .frame(height: 84)
-            .background(EyeStyle.panel, in: RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous))
+    private var promptText: String {
+        if monocularEye == "RIGHT" {
+            return coverReady ? "右眼已对准，保持住" : "遮住左眼，把右眼放到虚线圆圈内"
         }
-        .padding(12)
+        if monocularEye == "LEFT" {
+            return coverReady ? "左眼已对准，保持住" : "遮住右眼，把左眼放到虚线圆圈内"
+        }
+        return aligned ? "双眼已进入圆圈内，保持住" : "把双眼放到虚线圆圈内"
+    }
+
+    var body: some View {
+        let circleColor = aligned ? EyeStyle.testReady : Color.white
+        ZStack(alignment: .bottom) {
+            LivePreview(view: runtime.previewView)
+                .frame(maxWidth: .infinity)
+                .frame(height: 188)
+
+            // 较大范围虚线圆圈引导（占视窗短边 ~82%，宽裕易对准）
+            GeometryReader { geo in
+                let diameter = min(geo.size.width, geo.size.height) * 0.82
+                Circle()
+                    .stroke(circleColor.opacity(0.92), style: StrokeStyle(lineWidth: 2.6, dash: [8, 6]))
+                    .frame(width: diameter, height: diameter)
+                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
+            }
+            .allowsHitTesting(false)
+
+            HStack(spacing: 6) {
+                Circle().fill(aligned ? EyeStyle.testReady : EyeStyle.warning).frame(width: 7, height: 7)
+                Text(promptText).font(EyeStyle.caption).foregroundStyle(Color.white).lineLimit(1)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .background(EyeStyle.ink.opacity(0.72), in: EyeStyle.chipShape)
+            .padding(.bottom, 10)
+            .allowsHitTesting(false)
+        }
+        .frame(height: 188)
+        .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous))
+        .padding(10)
         .background(EyeStyle.surfaceVariant.opacity(0.72), in: RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))
     }
 }

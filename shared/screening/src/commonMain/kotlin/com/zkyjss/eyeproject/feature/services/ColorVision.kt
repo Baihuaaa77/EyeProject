@@ -298,9 +298,10 @@ internal fun ResultReports.colorVision(report: ColorVisionReport, answers: List<
                                        subject: TestSubject?): ResultReport {
     val level = report.riskLevel
     val title = when (level) {
-        ScreeningRiskLevel.LOW -> "红绿色觉正常"
-        ScreeningRiskLevel.MEDIUM -> "色觉结果可疑"
-        ScreeningRiskLevel.HIGH -> "提示可能有红绿色觉异常"
+        ScreeningRiskLevel.LOW -> "色觉评估：健康"
+        ScreeningRiskLevel.UNCERTAIN -> "色觉评估：低风险"
+        ScreeningRiskLevel.MEDIUM -> "色觉评估：中风险"
+        ScreeningRiskLevel.HIGH -> "色觉评估：高风险"
         else -> "这次数据无效"
     }
     val metrics = listOf(
@@ -326,9 +327,10 @@ internal fun ResultReports.colorVision(report: ColorVisionReport, answers: List<
     return ResultReport(
         kind = "COLOR_VISION", level = level,
         badge = when (level) {
-            ScreeningRiskLevel.LOW -> "色觉正常"
-            ScreeningRiskLevel.MEDIUM -> "色觉可疑"
-            ScreeningRiskLevel.HIGH -> "色觉异常可能"
+            ScreeningRiskLevel.LOW -> "健康"
+            ScreeningRiskLevel.UNCERTAIN -> "低风险"
+            ScreeningRiskLevel.MEDIUM -> "中风险"
+            ScreeningRiskLevel.HIGH -> "高风险"
             else -> "需要重测"
         },
         title = title, advice = report.advice,

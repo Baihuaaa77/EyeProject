@@ -87,7 +87,7 @@ class SharedParityTest {
         val result = ScreeningAssessmentModel.strabismus(ScreeningState(kind = ScreeningKind.STRABISMUS,
             coverMarks = marks),fixation + cover + pursuit,100,90)
         assertEquals(ScreeningRiskLevel.HIGH,result.riskLevel)
-        assertEquals("高度疑似斜视",result.category)
+        assertEquals("高风险",result.category)
         assertEquals(14.04,result.features["fixation_hde_prism"]!!,0.05)
     }
     @Test fun opticalPixelsAreProcessedByTheSameAlgorithm() {

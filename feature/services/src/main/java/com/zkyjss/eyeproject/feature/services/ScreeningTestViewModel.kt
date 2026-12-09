@@ -23,12 +23,13 @@ import javax.inject.Inject
 @HiltViewModel
 class ScreeningTestViewModel @Inject constructor(
     @param:ApplicationContext context: Context,
-    camera: CameraController,
+    private val camera: CameraController,
     intrinsics: CameraIntrinsicsProvider,
     records: ScreeningRecordRepository,
     subjectRepository: SubjectRepository,
     private val explanations: ExplanationRepository,
 ) : ViewModel() {
+    val cameraController: CameraController get() = camera
     private val platform = AndroidScreeningPlatform(context, camera, intrinsics, records)
     val engine = ScreeningEngine(platform, viewModelScope)
     val state get() = engine.state

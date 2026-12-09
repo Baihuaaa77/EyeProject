@@ -96,9 +96,14 @@ class RuleRevisionTest {
     }
 
     @Test fun borderlineBlinkCountIsUncertainNotAbnormal() {
-        // 60 秒 7 次（7 次/分）：误差范围覆盖 10 次/分 → 不确定，建议延长
-        val blinks = (1..7).map { it * 8f } + listOf(75f)
-        val report = DryEyeAssessment.evaluate(session(steadyTrials(), blinks, 30.0), emptyMap())
+        // 眨眼次数过低不判为干眼风险（如 60 秒 7 次 -> NORMAL）；仅偏高频接近上限 16 次/分时为 UNCERTAIN
+        val lowBlinks = (1..7).map { it * 8f } + listOf(75f)
+        val lowReport = DryEyeAssessment.evaluate(session(steadyTrials(), lowBlinks, 30.0), emptyMap())
+        assertEquals(EvidenceStatus.NORMAL, lowReport.evidence.first { it.key == "blink" }.status)
+        assertEquals(ScreeningRiskLevel.LOW, lowReport.riskLevel)
+
+        val highBorderline = (1..18).map { it * 3.2f } + listOf(75f)
+        val report = DryEyeAssessment.evaluate(session(steadyTrials(), highBorderline, 30.0), emptyMap())
         assertEquals(EvidenceStatus.UNCERTAIN, report.evidence.first { it.key == "blink" }.status)
         assertEquals(ScreeningRiskLevel.UNCERTAIN, report.riskLevel)
         assertTrue(DryEyeTestUiState(phase = DryEyePhase.Result, report = report).canExtend)
@@ -348,7 +353,7 @@ class RuleRevisionTest {
     // region 结果页
 
     @Test fun resultReportsCarryEvidenceAndSerialize() {
-        val dry = DryEyeAssessment.evaluate(session(steadyTrials(), (1..12).map { it * 5f - 2f } + listOf(75f), 30.0), emptyMap())
+        val dry = DryEyeAssessment.evaluate(session(steadyTrials(), (1..10).map { it * 5.5f } + listOf(75f), 30.0), emptyMap())
         val dryView = assertNotNull(ResultReports.dryEye(DryEyeTestUiState(phase = DryEyePhase.Result, report = dry)))
         assertEquals(3, dryView.evidence.size)
         assertEquals(4, dryView.metrics.size)
@@ -358,7 +363,7 @@ class RuleRevisionTest {
         val state = ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.RESULT, riskLevel = assessment.riskLevel,
             category = assessment.category, findings = assessment.findings, features = assessment.features, evidence = assessment.evidence)
         val view = assertNotNull(ResultReports.screening(state))
-        assertEquals("高度疑似", view.badge)
+        assertEquals("高风险", view.badge)
         val json = Json.parseToJsonElement(view.toRecordObject().toString()).jsonObject
         assertEquals("HIGH", json["level"]!!.jsonPrimitive.content)
         // 看近、看远、遮盖、协调及置信度依据。

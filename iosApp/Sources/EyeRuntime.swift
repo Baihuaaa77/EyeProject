@@ -11,6 +11,8 @@ final class EyeRuntime: ObservableObject {
     /// 相机因发热降帧或可能暂停时的说明（优先于引擎的「未收到相机数据」显示）。
     @Published var cameraNote: String?
     let camera = EyeCamera()
+    /// 常驻前置镜像预览视图：在相机尚未启动前一次性挂接会话，离开界面仅摘下不析构，彻底避免主线程死锁。
+    let previewView = LivePreviewView()
     let voice = EyeVoice()
     let feedback = EyeFeedback()
     private var timer: Timer?
@@ -71,6 +73,8 @@ final class EyeRuntime: ObservableObject {
         // 干眼只用关键点与眨眼，不做瞳孔 / 角膜反光测量
         camera.measureOptics = kind == "STRABISMUS" || kind == "PRESBYOPIA"
         camera.opticalPrecision = kind == "STRABISMUS"
+        previewView.previewLayer.session = camera.captureSession
+        previewView.previewLayer.videoGravity = .resizeAspectFill
         if kind == "STRABISMUS" {
             controller.setDiagnosticObserver(observer: { [weak self] json in self?.diagnosticVideo?.event(json) })
             camera.onAnalyzedFrame = { [weak self] buffer, face, time in self?.diagnosticVideo?.capture(buffer, face: face, time: time) }
@@ -170,15 +174,21 @@ final class EyeRuntime: ObservableObject {
             let tip = string("restTip")
             base = Int(number("secondsLeft")) <= 1 ? "请睁开眼睛" : (tip.isEmpty ? "请闭上眼睛休息" : tip)
         } else if phase == "OpenCue" {
-            base = "先舒服眨两下眼，准备保持睁眼"
+            base = "先舒服眨两下眼，准备好后点击我明白了，进入持续睁眼阶段。"
+        } else if phase == "DISTANCE_CURVE" && !bool("guidePending") && bool("canSkipCurve67") {
+            base = "当前测六十七厘米，双眼同时观看。如果手臂够不到，可以点击下方跳过，直接测五十和三十三厘米。"
         } else if phase == "COVER" && !bool("guidePending") {
             // 与安卓同一读法：保持期间不重复播报，保持结束只读下一动作。
             base = string("coverPrompt")
         } else { base = string("instruction") }
         let zone = (state["distanceZone"] as? NSNumber)?.int32Value ?? 0
-        // 换目标距离途中：播报「请移动到 xx 厘米处」（持续未到位每 6 秒重复），到位后由提示音代替肯定
+        // 换目标距离途中：67 cm 同步播报可选跳过提示；其余距离播报「请移动到 xx 厘米处」
         let moveTo = (state["distanceMoveToCm"] as? NSNumber)?.intValue
-        let distanceText = moveTo.map { "请移动到 \($0) 厘米处。" }
+        let distanceText = moveTo.map { cm in
+            (phase == "DISTANCE_CURVE" && cm >= 60)
+                ? "请移动到 \(cm) 厘米处。如果手臂够不到，可以点击下方跳过，直接测五十和三十三厘米。"
+                : "请移动到 \(cm) 厘米处。"
+        }
             ?? (zone != 0 ? controller.distancePrompt(zone: zone, count: 0) : nil)
         let prompt = distanceText ?? base
         if !prompt.isEmpty && prompt != lastPrompt {

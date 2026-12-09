@@ -925,13 +925,13 @@ class ServiceVisualTest {
                 }
             }
         }
-        compose.onNodeWithText("调节功能较同龄人偏低").assertExists()
+        compose.onNodeWithText("老视评估：中风险").assertExists()
         compose.onNodeWithText("查看本次数据").assertExists()
         // 标准路径有调节幅度：结论卡显示「你的眼睛年龄」
         compose.onNodeWithText("约 54 岁", useUnmergedTree = true).assertExists()
         capture("report-presbyopia")
         kind = ScreeningKind.STRABISMUS
-        compose.onNodeWithText("高度疑似斜视").assertExists()
+        compose.onNodeWithText("斜视评估：高风险").assertExists()
         capture("report-strabismus")
     }
 

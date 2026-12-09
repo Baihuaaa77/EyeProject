@@ -494,7 +494,7 @@ internal fun SproutWateringAnswerPad(
             Modifier
                 .testTag("optotype-surround")
                 .fillMaxWidth()
-                .heightIn(min = maxOf(262.dp, ringDiameter(size) + 168.dp) + extra * 0.45f)
+                .heightIn(min = maxOf(296.dp, ringDiameter(size) + 190.dp) + extra * 0.4f)
                 .clip(EyeShapes.hero)
                 .border(if (!distanceInRange || wt < 0.95f) 1.6.dp else 1.dp, stageBorderColor, EyeShapes.hero),
         ) {
@@ -823,25 +823,23 @@ internal fun SproutWateringAnswerPad(
                     CleanRulerTicks(distanceCm = targetDistanceCm)
                 }
 
-                Spacer(Modifier.height(if (isClean) 88.dp else 98.dp))
-            }
+                Spacer(Modifier.height(if (isClean) 74.dp else 82.dp))
 
-            // 底部轻量状态条（稳稳贴在舞台底端）
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 8.dp, start = 12.dp, end = 12.dp)
-                    .clip(EyeShapes.chip)
-                    .background(EyeGamePalette.Sprout.cardSoilBase.copy(alpha = 0.84f))
-                    .border(0.8.dp, EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.18f), EyeShapes.chip)
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-            ) {
-                EyeText(
-                    statusText,
-                    style = typography.caption,
-                    color = if (lastAnswerCorrect == false) EyeGamePalette.Sprout.daisyCenter else EyeGamePalette.Sprout.cloudWhite,
-                    textAlign = TextAlign.Center,
-                )
+                // 底部轻量状态条（流式置于最底端，彻底杜绝上下裁切）
+                Box(
+                    Modifier
+                        .clip(EyeShapes.chip)
+                        .background(EyeGamePalette.Sprout.cardSoilBase.copy(alpha = 0.84f))
+                        .border(0.8.dp, EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.18f), EyeShapes.chip)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    EyeText(
+                        statusText,
+                        style = typography.caption,
+                        color = if (lastAnswerCorrect == false) EyeGamePalette.Sprout.daisyCenter else EyeGamePalette.Sprout.cloudWhite,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
 

@@ -152,7 +152,10 @@ class CoverDetectorTest {
         assertTrue(engine.state.value.presbyopiaCoverReady)
         assertTrue(engine.state.value.trialVisible)
         val shown = engine.state.value.trialId
+        // 短暂单帧抖动不误中断；持续明确松手露出双眼 ≥ 900 ms 才判遮盖中断。
         feedFor(session, both, 100)
+        assertTrue(engine.state.value.trialVisible)
+        feedFor(session, both, 1_500)
         assertFalse(engine.state.value.trialVisible)
         engine.answer(0)
         assertTrue(engine.state.value.answers.isEmpty())
