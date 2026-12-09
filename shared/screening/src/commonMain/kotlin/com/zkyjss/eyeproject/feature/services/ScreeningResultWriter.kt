@@ -2,6 +2,7 @@ package com.zkyjss.eyeproject.feature.services
 
 import com.zkyjss.eyeproject.core.domain.*
 import com.zkyjss.eyeproject.core.model.*
+import com.zkyjss.eyeproject.strabismuslab.*
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.random.Random
@@ -14,9 +15,40 @@ internal class ScreeningResultWriter(private val host: ScreeningEngine) {
     fun finish() {
         with(host) {
             timer?.cancel()
+            platform.setExposureLocked(false)
             val s = _state.value
+            val symIntrinsics = cachedGeometry?.takeIf { it.focalLengthPx > 10f }?.let { g ->
+                LabCameraIntrinsics(
+                    fx = g.focalLengthPx.toDouble(),
+                    fy = g.focalLengthPx.toDouble(),
+                    cx = g.imageWidth * 0.5,
+                    cy = g.imageHeight * 0.5,
+                    lightOffsetXMm = 0.0,
+                    lightOffsetYMm = SymmetricDualCodeProtocol.POS1_OFFSET_Y_MM,
+                )
+            }
+            val nearSym = if (s.kind == ScreeningKind.STRABISMUS && symIntrinsics != null) {
+                SymmetricDualCodeAnalyzer.analyzeStage(
+                    frames = nearSymFrames.toList(),
+                    ticks = nearSymTicks.toList(),
+                    stageStartMs = nearSymStartMs,
+                    intrinsics = symIntrinsics,
+                    farFixation = false,
+                )
+            } else null
+            val farSym = if (s.kind == ScreeningKind.STRABISMUS && symIntrinsics != null) {
+                SymmetricDualCodeAnalyzer.analyzeStage(
+                    frames = farSymFrames.toList(),
+                    ticks = farSymTicks.toList(),
+                    stageStartMs = farSymStartMs,
+                    intrinsics = symIntrinsics,
+                    farFixation = true,
+                    settleMs = StrabismusProtocol.FAR_SETTLE_MS,
+                    lagPriorMs = nearSym?.lagMs,
+                )
+            } else null
             val assessment = if (s.kind == ScreeningKind.PRESBYOPIA) ScreeningAssessmentModel.presbyopia(s)
-            else ScreeningAssessmentModel.strabismus(s, samples, qualityEligibleFrames, qualityEligibleValidFrames)
+            else ScreeningAssessmentModel.strabismus(s, samples, qualityEligibleFrames, qualityEligibleValidFrames, nearSym, farSym)
             val metrics = if (s.kind == ScreeningKind.PRESBYOPIA) PresbyopiaMetrics.summarize(s.answers, s.nearPoints, s.curvePoints, s.nearResolutionLimitedEyes, s.flipperIncomplete)
             else StrabismusMetrics.summarize(samples, s.coverMarks, totalFrames, validFrames,
                 qualityEligibleFrames, qualityEligibleValidFrames, s.pursuitMaxDeg)
@@ -45,11 +77,24 @@ internal class ScreeningResultWriter(private val host: ScreeningEngine) {
                     val data = RecordObject().apply {
                         put("protocolVersion", if (s.kind == ScreeningKind.STRABISMUS) 11 else 4)
                         if (s.kind == ScreeningKind.STRABISMUS) {
-                            put("stimulusSource", "brief-code-then-steady-dot-v2")
-                            put("acquisitionVersion", "completion-first-1")
-                            put("opticsAlgorithm", "screen-point-multiscale-track-60-radius-v1")
-                            // 仅表示起始短光码的双眼候选通过核查，不代表后续每帧都已验证。
+                            put("stimulusSource", "symmetric-vertical-dual-pos-v40")
+                            put("acquisitionVersion", "strabismuslab-core-3stage-1")
+                            put("opticsAlgorithm", "symmetric-dir-surplus-3d-corneal-optics")
                             put("sourceIdentityVerified", capturedReflectionCode)
+                            nearSym?.let { ns ->
+                                put("symmetricNear", RecordObject().apply {
+                                    put("hde3dPrism", ns.hde3dPrism); put("vde3dPrism", ns.vde3dPrism)
+                                    put("deltaL1L2Prism", ns.deltaL1L2Prism); put("lagMs", ns.lagMs)
+                                    put("bothCodeVerified", ns.bothCodeVerified); put("bothSpatialVerified", ns.bothSpatialVerified)
+                                })
+                            }
+                            farSym?.let { fs ->
+                                put("symmetricFar", RecordObject().apply {
+                                    put("hde3dPrism", fs.hde3dPrism); put("vde3dPrism", fs.vde3dPrism)
+                                    put("deltaL1L2Prism", fs.deltaL1L2Prism); put("lagMs", fs.lagMs)
+                                    put("bothCodeVerified", fs.bothCodeVerified); put("bothSpatialVerified", fs.bothSpatialVerified)
+                                })
+                            }
                             put("stabilityInterruptions", s.stabilityInterruptions)
                             put("stabilityEvents", RecordArray(s.stabilityEvents.map { event -> RecordObject().apply {
                                 put("step",event.step.name); put("timeMs",event.timeMs); put("reason",event.reason); put("distanceCm",event.distanceCm)

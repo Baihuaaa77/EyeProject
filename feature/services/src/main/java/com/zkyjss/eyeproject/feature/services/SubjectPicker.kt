@@ -49,6 +49,7 @@ internal fun SubjectPicker(
     nowMs: Long = System.currentTimeMillis(),
     onContinue: () -> Unit = {},
     questions: @Composable () -> Unit = {},
+    guestQuestions: (@Composable () -> Unit)? = null,
 ) {
     var practiceOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val practice = when (kind) {
@@ -88,7 +89,14 @@ internal fun SubjectPicker(
         }
         EyeButton("添加家庭成员", EyeButtonRole.SECONDARY, { onEdit(null) }, Modifier.fillMaxWidth())
         EyeOptionRow("访客测试", hint = null, selected = skipped, multiple = false) { skipped = true }
-        if (skipped) EyeButton("继续", EyeButtonRole.PRIMARY, onSkip, Modifier.fillMaxWidth())
+        if (skipped) {
+            if (guestQuestions != null) {
+                guestQuestions()
+                EyeButton("跳过症状直接测试", EyeButtonRole.SECONDARY, onSkip, Modifier.fillMaxWidth())
+            } else {
+                EyeButton("继续", EyeButtonRole.PRIMARY, onSkip, Modifier.fillMaxWidth())
+            }
+        }
         else if (selectedId != null) {
             val profile = subjects.firstOrNull { it.id == selectedId }
             if (profile != null && SubjectProfiles.missing(kind,profile,nowMs).isEmpty()) {

@@ -85,6 +85,7 @@ struct CameraStats {
 final class EyeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     /// 相机队列上已算好的一帧：关键点几何与光学测量、图像宽高、焦距、单调时间、亮度。
     var onFrame: ((FaceMetrics?, Int32, Int32, Float, Int64, Float) -> Void)?
+    var onExposure: ((Double) -> Void)?
     var onError: ((String) -> Void)?
     /// 系统压力（发热、耗电）提示：降帧时给一句说明，恢复后为 nil。在相机队列回调。
     var onPressure: ((String?) -> Void)?
@@ -116,6 +117,24 @@ final class EyeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
     func setHandAnalyzer(_ analyzer: HandGestureAnalyzer?) {
         queue.async { self.handAnalyzer = analyzer }
+    }
+
+    /// 斜视对称双灯采集期间锁定前置相机自动曝光与白平衡，避免亮暗切换引发画面增益震荡。
+    func setExposureLocked(_ locked: Bool) {
+        queue.async {
+            guard let dev = self.device else { return }
+            do {
+                try dev.lockForConfiguration()
+                if locked {
+                    if dev.isExposureModeSupported(.locked) { dev.exposureMode = .locked }
+                    if dev.isWhiteBalanceModeSupported(.locked) { dev.whiteBalanceMode = .locked }
+                } else {
+                    if dev.isExposureModeSupported(.continuousAutoExposure) { dev.exposureMode = .continuousAutoExposure }
+                    if dev.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { dev.whiteBalanceMode = .continuousAutoWhiteBalance }
+                }
+                dev.unlockForConfiguration()
+            } catch {}
+        }
     }
     private var device: AVCaptureDevice?
     private var lastTime: Int64 = 0
@@ -372,8 +391,12 @@ final class EyeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             }
             focal *= distanceScale
             // 关键点几何与光学测量在相机队列完成，主线程只接收结果。
+            if let dev = device {
+                let expSec = dev.exposureDuration.seconds
+                if expSec.isFinite && expSec > 0 { onExposure?(expSec) }
+            }
             let face = points.isEmpty ? nil : opticalPrecision
-                ? ScreenPointOptics.shared.face(points: array, matrix: transform, image: frame)
+                ? ScreenPointOptics.shared.face(points: array, matrix: transform, image: frame, searchRadiusFraction: ScreenPointOptics.shared.RESEARCH_SEARCH_RADIUS)
                 : LandmarkGeometry.shared.face(points: array, matrix: transform, image: frame, optics: measureOptics)
             onAnalyzedFrame?(buffer, face, time)
             onFrame?(face, frame.width, frame.height, focal, time, frame.brightness())

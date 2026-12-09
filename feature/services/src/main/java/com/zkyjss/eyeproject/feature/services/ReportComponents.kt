@@ -248,7 +248,7 @@ private fun EvidenceCard(evidence: List<Evidence>) {
 
 @Composable
 private fun EvidenceRow(item: Evidence) {
-    var expanded by rememberSaveable(item.key) { mutableStateOf(false) }
+    var expanded by rememberSaveable(item.key) { mutableStateOf(true) }
     val colors = LocalEyeColors.current
     val typography = LocalEyeTypography.current
     val (strong, soft) = colors.toneFor(item.status)

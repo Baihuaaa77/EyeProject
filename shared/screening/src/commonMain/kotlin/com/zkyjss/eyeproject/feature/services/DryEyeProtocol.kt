@@ -22,17 +22,30 @@ import kotlin.math.pow
 object DryEyeProtocol {
     const val TARGET_DISTANCE_CM = 40f
     const val DISTANCE_TOLERANCE_CM = 5f
-    const val PRACTICE_SECONDS = 12
-    const val NATURAL_SECONDS = 60
+    /** 经临床体验反馈优化：缩短单次时长减轻疲劳、放宽单题时限与转段缓冲、放大起始视标。 */
+    const val PRACTICE_SECONDS = 8
+    const val NATURAL_SECONDS = 30
     const val EXTENDED_NATURAL_SECONDS = 180
-    const val OPEN_CUE_MS = 2_200L
-    const val OPEN_SECONDS = 20
+    const val OPEN_CUE_MS = 4_500L
+    const val OPEN_SECONDS = 15
     const val REST_SECONDS = 60
-    const val TRIAL_TIMEOUT_MS = 2_000L
+    const val TRIAL_TIMEOUT_MS = 3_500L
     const val INTER_TRIAL_MS = 300L
     /** 等界面回报「已画出」的上限；超过则以发出显示的时刻起算（不再继续等）。 */
     const val PRESENT_WAIT_MS = 250L
-    const val START_LEVEL_INDEX = 5 // 0.3
+    const val START_LEVEL_INDEX = 3 // 0.2（适当放大起始视标，减少看不清压力）
+
+    /** 闭眼休息期间的分段护眼语音小贴士（按剩余秒数触发，两端共用）。 */
+    val REST_TIPS: List<Pair<Int, String>> = listOf(
+        56 to "请轻轻闭上眼睛放松，闭眼时泪膜正在均匀覆盖角膜，帮助眼表锁住水分。",
+        41 to "干眼小贴士：平时看屏幕记得每 20 分钟向 6 米外远眺 20 秒，让睫状肌和眼表都歇一歇。",
+        25 to "专注看手机时眨眼次数会减少一半以上，日常可以有意识地多做完整眨眼，不要只眨一半。",
+        10 to "空调房或干燥环境会加速泪液蒸发，可以适当增加室内湿度，或遵医嘱使用不含防腐剂的人工泪液。",
+    )
+
+    /** 根据剩余秒数返回当前应播报/展示的休息护眼贴士。 */
+    fun restTipFor(remainingSeconds: Int): String? =
+        REST_TIPS.firstOrNull { (sec, _) -> remainingSeconds in (sec - 12)..sec }?.second
 
     /** 小数视力档位（0.1 logMAR 间隔）。下标越大视标越小。 */
     val LEVELS = listOf(0.1f, 0.12f, 0.15f, 0.2f, 0.25f, 0.3f, 0.4f, 0.5f, 0.6f, 0.8f, 1.0f, 1.2f)
@@ -191,10 +204,11 @@ object DryEyeAssessment {
         val fit = VisualStability.fit(answered.map { VisualStability.Response(it.onsetSec.toDouble(), it.level.toDouble(), it.correct) },
             session.naturalSeconds.toDouble())
 
+        val minNaturalTrials = maxOf(4, session.naturalSeconds / 6)
         val reasons = buildList {
             if (!session.completed) add("测试未完整完成")
-            if (natural.size < 10) add("自然眨眼阶段有效视标题数不足（${natural.size} 题）")
-            if (open.size < 4) add("睁眼阶段有效视标题数不足（${open.size} 题）")
+            if (natural.size < minNaturalTrials) add("自然眨眼阶段有效视标题数不足（${natural.size} 题）")
+            if (open.size < 3) add("睁眼阶段有效视标题数不足（${open.size} 题）")
             if (session.validFrameRatio < 0.8) add("双眼可见的有效帧不足 80%")
             if (session.distanceInRangeRatio < 0.7) add("约 40 cm 距离内的时间不足 70%")
             if (session.headTurnRatio > 0.3) add("头部明显偏转的时间超过 30%")
@@ -263,21 +277,30 @@ object DryEyeAssessment {
 
         // 证据族三：症状（问卷）
         val symptoms = fields["干眼症状"].orEmpty().split("、").filter { it.isNotBlank() && it != DRY_EYE_NO_SYMPTOM }
-        val symptomFrequent = fields["症状频率"] in setOf("经常", "几乎总是")
+        val freq = fields["症状频率"].orEmpty()
+        val symptomFrequent = freq in setOf("经常", "几乎总是")
+        val symptomModerate = symptoms.size >= 3 && freq == "有时"
+        val symptomSignificant = symptomFrequent || symptomModerate
         val profileAnswered = fields.containsKey("干眼症状")
         val symptomEvidence = Evidence(
-            key = "symptom", title = "眼部不适", status = when {
+            key = "symptom", title = "眼部不适症状", status = when {
                 !profileAnswered -> EvidenceStatus.UNAVAILABLE
-                symptomFrequent -> EvidenceStatus.ABNORMAL
+                symptomSignificant -> EvidenceStatus.ABNORMAL
+                symptoms.isNotEmpty() -> EvidenceStatus.UNCERTAIN
                 else -> EvidenceStatus.NORMAL
             },
             summary = when {
-                !profileAnswered -> "未填写问卷"
+                !profileAnswered -> "未填写干眼问卷"
                 symptoms.isEmpty() -> "没有报告眼部不适"
-                symptomFrequent -> "经常有${symptoms.first().removePrefix("眼睛")}等不适"
+                symptomFrequent -> "经常有${symptoms.first().removePrefix("眼睛")}等 ${symptoms.size} 项不适"
+                symptomModerate -> "有时出现多项干眼不适（${symptoms.size} 项）"
                 else -> "偶尔有${symptoms.first().removePrefix("眼睛")}等不适"
             },
-            details = if (symptoms.isEmpty()) emptyList() else listOf("报告的不适：${symptoms.joinToString("、")}", "出现频率：${fields["症状频率"] ?: "—"}"),
+            details = if (symptoms.isEmpty()) emptyList() else listOf(
+                "报告的不适：${symptoms.joinToString("、")}",
+                "出现频率：${freq.ifBlank { "—" }}",
+                "说明：明显或频繁的主观干眼症状会纳入综合风险判定，不会仅凭短时测试判为低风险",
+            ),
         )
         val evidence = listOf(blinkEvidence, visualEvidence, symptomEvidence)
 
@@ -287,21 +310,24 @@ object DryEyeAssessment {
             reasons.isNotEmpty() -> ScreeningRiskLevel.UNKNOWN
             objective.all { it == EvidenceStatus.UNAVAILABLE } -> ScreeningRiskLevel.UNKNOWN
             abnormalFamilies >= 2 || (abnormalFamilies == 1 && symptomFrequent) -> ScreeningRiskLevel.HIGH
-            abnormalFamilies == 1 -> ScreeningRiskLevel.MEDIUM
-            objective.any { it != EvidenceStatus.NORMAL } -> ScreeningRiskLevel.UNCERTAIN
+            abnormalFamilies == 1 || symptomSignificant -> ScreeningRiskLevel.MEDIUM
+            objective.any { it != EvidenceStatus.NORMAL } || symptoms.isNotEmpty() -> ScreeningRiskLevel.UNCERTAIN
             else -> ScreeningRiskLevel.LOW
         }
         val validity = if (reasons.isEmpty() && risk == ScreeningRiskLevel.UNKNOWN)
             listOf(blinkEvidence.summary, visualEvidence.summary) else reasons
-        val abnormal = evidence.filter { it.status == EvidenceStatus.ABNORMAL && it.key != "symptom" }.map { it.summary }
+        val abnormal = evidence.filter { it.status == EvidenceStatus.ABNORMAL }.map { it.summary }
         val borderline = risk != ScreeningRiskLevel.UNKNOWN && objective.any { it == EvidenceStatus.UNCERTAIN }
         val advice = when (risk) {
             ScreeningRiskLevel.HIGH -> "多项指标提示泪膜稳定性可能不足，建议到眼科做泪膜破裂时间、泪液分泌及睑板腺等检查。"
-            ScreeningRiskLevel.MEDIUM -> if (borderline) "有一项指标异常，另一项接近参考线；建议延长测试或闭眼休息后复测，症状持续请就诊。"
-                else "有一项指标异常，建议注意用眼休息；症状持续或加重请到眼科检查。"
-            ScreeningRiskLevel.UNCERTAIN -> "这次数据还不足以下结论，建议延长测试到 3 分钟或闭眼休息后复测。"
-            ScreeningRiskLevel.LOW -> if (symptoms.isNotEmpty()) "本次未见明显异常，但你报告了眼部不适，建议到眼科评估。"
-                else "本次未见明显异常，保持良好用眼习惯。"
+            ScreeningRiskLevel.MEDIUM -> when {
+                abnormalFamilies == 0 && symptomSignificant -> "您报告了较明显或频繁的干眼不适症状，即使短时测试中眨眼与视力暂稳，仍存在干眼风险；建议日常规律润眼，症状持续请到眼科做泪膜检查。"
+                borderline -> "有一项指标异常，另一项接近参考线；建议延长测试或闭眼休息后复测，症状持续请就诊。"
+                else -> "有一项指标异常，建议注意用眼休息；症状持续或加重请到眼科检查。"
+            }
+            ScreeningRiskLevel.UNCERTAIN -> if (symptoms.isNotEmpty()) "您报告了偶发眼部不适，短时测试尚不足以完全排除干眼，建议延长测试到 3 分钟或闭眼休息后复测。"
+                else "这次数据还不足以下结论，建议延长测试到 3 分钟或闭眼休息后复测。"
+            ScreeningRiskLevel.LOW -> "本次未见明显异常，保持良好用眼习惯。"
             ScreeningRiskLevel.UNKNOWN -> "检测数据无效，请按提示调整距离、光线和姿势后重新测试。"
         }
 

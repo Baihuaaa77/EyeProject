@@ -119,9 +119,8 @@ class CoverDetectorTest {
         val engine = session.engine
         feedFor(session, face(), 600L)
         engine.startCover(); engine.confirmGuide()
-        assertTrue(engine.state.value.reflectionPreparing)
-        feedFor(session, face(), ReflectionCodeVerifier.DURATION_MS)
         assertFalse(engine.state.value.reflectionPreparing)
+        feedFor(session, face(), 600L)
         return session
     }
 
@@ -182,7 +181,10 @@ class CoverDetectorTest {
         feedFor(session, leftHidden, 1_600)
         engine.startPushTrial()
         assertEquals(PushStage.APPROACH, engine.state.value.pushStage)
+        // 短暂丢脸/瞬时露出不中断移近；明确松手变成双眼睁开持续 ≥ 1.2 秒才判遮盖中断
         feedFor(session, both, 100)
+        assertEquals(PushStage.APPROACH, engine.state.value.pushStage)
+        feedFor(session, both, 1_800)
         assertEquals(PushStage.READY, engine.state.value.pushStage)
         engine.markPushBlur()
         assertTrue(engine.state.value.nearPoints.isEmpty())
@@ -202,7 +204,7 @@ class CoverDetectorTest {
 
     @Test fun shortDropAtHoldDeadlineDoesNotForceRedoButLongCameraLossCannotComplete() = runTest {
         val session = readyCoverSession()
-        feedFor(session, face(right = 0f), 1_900L)
+        feedFor(session, face(right = 0f), 1_400L)
         feedFor(session, null, 200L)
         assertEquals(1, session.engine.state.value.coverMarks.size)
         assertFalse(session.engine.state.value.coverHolding)
@@ -219,7 +221,7 @@ class CoverDetectorTest {
 
     @Test fun singleVisibilityFlickerAtTheHoldDeadlineDoesNotRestartTheAction() = runTest {
         val session = readyCoverSession()
-        feedFor(session, face(right = 0f), 1_900L)
+        feedFor(session, face(right = 0f), 1_400L)
         feedFor(session, face(), 100L)
         feedFor(session, face(right = 0f), 300L)
         assertEquals(1, session.engine.state.value.coverMarks.size)
@@ -241,7 +243,7 @@ class CoverDetectorTest {
 
     @Test fun earlyReleaseIsRejectedEvenWhenItsConfirmationArrivesAfterHoldDeadline() = runTest {
         val session = readyCoverSession()
-        feedFor(session, face(right = 0f), 1_800L)
+        feedFor(session, face(right = 0f), 1_300L)
         feedFor(session, face(), 600L)
         assertTrue(session.engine.state.value.coverMarks.isEmpty())
         session.engine.close()
@@ -249,18 +251,19 @@ class CoverDetectorTest {
 
     @Test fun wrongEyeNeverAdvancesAndWaitingOffersRestartWithoutFakeEvents() = runTest {
         val session = readyCoverSession()
-        val framesBeforeCover = session.engine.totalFrames
         feedFor(session, face(left = 0f), 1_000L)
         assertTrue(session.engine.state.value.coverMarks.isEmpty())
         feedFor(session, face(), 7_500L)
         assertTrue(session.engine.state.value.coverRetryAvailable)
+        val framesBeforeRetry = session.engine.totalFrames
         session.engine.retryCoverDetection()
         assertFalse(session.engine.state.value.coverRetryAvailable)
         assertTrue(session.engine.state.value.coverMarks.isEmpty())
         assertEquals(ScreeningStep.COVER, session.engine.state.value.step)
-        assertEquals(framesBeforeCover, session.engine.totalFrames, "重新识别不能残留本段旧质量计数")
-        feedFor(session, face(), ReflectionCodeVerifier.DURATION_MS)
-        feedFor(session, face(right = 0f, rightClosed = true), 1_000L)
+        assertTrue(session.engine.totalFrames < framesBeforeRetry, "重新识别不能残留本段旧质量计数")
+        assertEquals(6, session.engine.totalFrames, "重新识别应回到进入动态遮盖前的帧计数")
+        feedFor(session, face(), 1_000L)
+        feedFor(session, face(right = 0f, rightClosed = true), 1_200L)
         assertEquals(1, session.engine.state.value.coverMarks.size)
         session.engine.close()
     }
@@ -272,11 +275,11 @@ class CoverDetectorTest {
         feedFor(session, face(right = 0f), 1_000L)
         assertEquals(1, session.engine.state.value.coverMarks.size)
         assertTrue(session.engine.state.value.coverHolding, "恢复后的少量帧不能补算丢失期间的保持时长")
-        assertTrue(session.engine.state.value.coverMarks.single().timeMs >= 3_000L)
+        assertTrue(session.engine.state.value.coverMarks.single().timeMs >= 2_500L)
         session.engine.close()
     }
 
-    @Test fun allNineActionsCanFinishAtThreeFpsWithTheCoveredEyeClosed() = runTest {
+    @Test fun allFourActionsCanFinishAtThreeFpsWithTheCoveredEyeClosed() = runTest {
         val session = readyCoverSession()
         for ((index, action) in StrabismusProtocol.COVER_SEQUENCE.withIndex()) {
             val sample = when (action.covered) {
@@ -284,13 +287,13 @@ class CoverDetectorTest {
                 VisionEye.RIGHT -> face(right = 0f, rightClosed = true)
                 else -> face()
             }
-            repeat(if (action.holdMs >= 2_000L) 8 else 5) {
+            repeat(6) {
                 session.feed(sample); runCurrent(); advanceTimeBy(333L); runCurrent()
             }
             assertEquals(index + 1, session.engine.state.value.coverMarks.size, "低帧率下第 ${index + 1} 个动作仍应推进")
         }
-        advanceTimeBy(700L); runCurrent()
-        assertEquals(ScreeningStep.PURSUIT, session.engine.state.value.step)
+        advanceTimeBy(800L); runCurrent()
+        assertEquals(ScreeningStep.RESULT, session.engine.state.value.step)
         session.engine.close()
     }
 
@@ -340,13 +343,13 @@ class CoverDetectorTest {
         repeat(6) { feed(face()); advanceTimeBy(100); runCurrent() }
         engine.startCover(); engine.confirmGuide(); engine.markCover()
         assertTrue(engine.state.value.coverMarks.isEmpty(), "点屏幕不再冒充遮盖")
-        repeat((ReflectionCodeVerifier.DURATION_MS / 100).toInt()) { feed(face()); advanceTimeBy(100); runCurrent() }
+        repeat(6) { feed(face()); advanceTimeBy(100); runCurrent() }
         for ((index, action) in StrabismusProtocol.COVER_SEQUENCE.withIndex()) {
             val sample = when (action.covered) { VisionEye.LEFT -> face(left = 0f); VisionEye.RIGHT -> face(right = 0f); else -> face() }
             repeat(5) { feed(sample); advanceTimeBy(100); runCurrent() }
             assertEquals(index + 1, engine.state.value.coverMarks.size)
             if (action.holdMs > 0) {
-                repeat((action.holdMs / 100).toInt()) {
+                repeat((action.holdMs / 100).toInt() + 3) {
                     feed(sample)
                     advanceTimeBy(100); runCurrent()
                 }
@@ -354,20 +357,18 @@ class CoverDetectorTest {
             }
         }
         assertTrue(engine.state.value.coverMarks.all { it.source == "CAMERA" && it.timeMs < it.confirmedAtMs })
-        advanceTimeBy(700); runCurrent()
-        assertEquals(ScreeningStep.PURSUIT, engine.state.value.step)
-        engine.interruptTest(); advanceTimeBy(30_000); runCurrent()
-        assertEquals(ScreeningStep.ENVIRONMENT, engine.state.value.step)
+        advanceTimeBy(800); runCurrent()
+        assertEquals(ScreeningStep.RESULT, engine.state.value.step)
         engine.close()
     }
 
     @Test fun helperChoiceNeverChangesSelfCover() {
         assertTrue(usesSelfCover(mapOf("协助测试者" to "自己完成")))
-        assertTrue(coverGuideCue(mapOf("协助测试者" to "自己完成")).contains("自己"))
+        assertTrue(coverGuideCue(mapOf("协助测试者" to "自己完成")).contains("4 步"))
         for (helper in listOf("家长", "医生或护士", "其他")) {
             val fields = mapOf("协助测试者" to helper)
             assertTrue(usesSelfCover(fields))
-            assertTrue(coverGuideCue(fields).contains("等提示后再遮眼"))
+            assertTrue(coverGuideCue(fields).contains("按提示依次完成"))
             assertFalse(coverGuideCue(fields).contains("协助者按提示真实遮盖"))
             assertFalse(coverGuideCue(fields).contains("同时点按"))
         }

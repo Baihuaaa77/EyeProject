@@ -82,7 +82,7 @@ class ServiceVisualTest {
         }
         compose.onNodeWithContentDescription("当前环节演示与说明").assertIsDisplayed().performClick()
         compose.onNodeWithText("当前环节演示").assertIsDisplayed()
-        compose.onNodeWithText("交替遮盖").assertIsDisplayed()
+        compose.onNodeWithText("动态遮盖 · 4 步").assertIsDisplayed()
         compose.onNodeWithText("看懂了，继续").assertIsDisplayed()
         capture("test-help")
         compose.onNodeWithText("看懂了，继续").performClick()

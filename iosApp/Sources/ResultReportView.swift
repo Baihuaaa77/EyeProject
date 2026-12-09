@@ -243,7 +243,7 @@ private struct EvidenceCard: View {
 
 private struct EvidenceRow: View {
     let item: ReportModel.Evidence
-    @State private var expanded = false
+    @State private var expanded = true
     var body: some View {
         let tone = ReportTone.status(item.status)
         VStack(alignment: .leading, spacing: 10) {

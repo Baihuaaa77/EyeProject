@@ -21,26 +21,27 @@ class TestProgressTest {
             DryEyeTestUiState(phase = DryEyePhase.Open, progressFraction = 0.9f),
         ).map { assertNotNull(dryEyeProgress(it)) }
         assertEquals(0f, steps.first().fraction)
-        assertEquals(12 + 3 + 60 + 20, steps.first().remainingSeconds)
+        assertEquals(DryEyeProtocol.PRACTICE_SECONDS + 3 + DryEyeProtocol.NATURAL_SECONDS + DryEyeProtocol.OPEN_SECONDS, steps.first().remainingSeconds)
         steps.zipWithNext().forEach { (a, b) -> assertTrue(b.fraction >= a.fraction && b.remainingSeconds <= a.remainingSeconds) }
         assertEquals(2, steps.last().remainingSeconds)
     }
 
     @Test fun dryEyeFollowUpsUseTheirOwnLength() {
         val extended = dryEyeProgress(DryEyeTestUiState(phase = DryEyePhase.FormalGuide, naturalSeconds = DryEyeProtocol.EXTENDED_NATURAL_SECONDS))!!
-        assertEquals(3 + 180 + 20, extended.remainingSeconds, "延长测试不重复练习")
+        assertEquals(3 + DryEyeProtocol.EXTENDED_NATURAL_SECONDS + DryEyeProtocol.OPEN_SECONDS, extended.remainingSeconds, "延长测试不重复练习")
         val rest = dryEyeProgress(DryEyeTestUiState(phase = DryEyePhase.Rest, afterRest = true))!!
-        assertEquals(60 + 3 + 60 + 20, rest.remainingSeconds, "休息复测包含休息时长")
+        assertEquals(DryEyeProtocol.REST_SECONDS + 3 + DryEyeProtocol.NATURAL_SECONDS + DryEyeProtocol.OPEN_SECONDS, rest.remainingSeconds, "休息复测包含休息时长")
     }
 
     @Test fun strabismusStepsFollowTheTaskOrder() {
         val guide = screeningProgress(ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.FIXATION, guidePending = true))!!
         val fixation = screeningProgress(ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.FIXATION,
-            secondsLeft = 6))!!
-        val pursuit = screeningProgress(ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.PURSUIT, secondsLeft = 2))!!
+            secondsLeft = 4))!!
+        val cover = screeningProgress(ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.COVER,
+            coverMarks = listOf(CoverMark("遮住右眼", 1000L), CoverMark("移开遮盖，双眼注视", 2500L))))!!
         assertEquals(0f, guide.fraction)
-        assertTrue(guide.fraction < fixation.fraction && fixation.fraction < pursuit.fraction)
-        assertEquals(2, pursuit.remainingSeconds)
+        assertTrue(guide.fraction < fixation.fraction && fixation.fraction < cover.fraction)
+        assertTrue(cover.remainingSeconds < fixation.remainingSeconds)
     }
 
     @Test fun presbyopiaEstimatesVariableStepsWithoutGoingBackwards() {

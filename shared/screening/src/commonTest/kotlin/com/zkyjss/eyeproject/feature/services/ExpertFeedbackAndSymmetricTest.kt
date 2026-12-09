@@ -1,0 +1,114 @@
+package com.zkyjss.eyeproject.feature.services
+
+import com.zkyjss.eyeproject.strabismuslab.SymmetricDualCodeProtocol
+import kotlin.test.*
+
+/** 覆盖本次眼科专家体验反馈与 StrabismusLab 上下对称编码精简三环节的核心回归单测。 */
+class ExpertFeedbackAndSymmetricTest {
+
+    @Test fun dryEyeSymptomaticUserIsNeverRatedLowRisk() {
+        val trials = List(20) { i ->
+            DryEyeTrial(
+                stage = if (i < 14) DryEyeStage.NATURAL else DryEyeStage.OPEN,
+                onsetSec = i * 2f,
+                level = 0.5f,
+                direction = 0,
+                answer = 0,
+                rtMs = 900L,
+                distanceCm = 40f,
+                optotypePx = 18f,
+            )
+        }
+        val session = DryEyeSession(
+            naturalSeconds = DryEyeProtocol.NATURAL_SECONDS,
+            baselineLevel = 0.5f,
+            trials = trials,
+            blinks = listOf(4f, 9f, 15f, 21f, 27f),
+            validFrameRatio = 0.95,
+            distanceInRangeRatio = 0.95,
+            headTurnRatio = 0.02,
+            resolutionLimited = false,
+            completed = true,
+            afterRest = false,
+            analysisFps = 30.0,
+        )
+        val frequentSymptoms = mapOf(
+            "干眼症状" to "眼干、异物感",
+            "症状频率" to "经常",
+        )
+        val report = DryEyeAssessment.evaluate(session, frequentSymptoms)
+        assertTrue(report.riskLevel == ScreeningRiskLevel.MEDIUM || report.riskLevel == ScreeningRiskLevel.HIGH,
+            "有频繁或多项明显干眼症状时不应判为正常/低风险，实际：${report.riskLevel}")
+    }
+
+    @Test fun monocularSpokenAndGuidanceNeverMentionBothEyes() {
+        val rightZone = spokenDistanceZone(0f, false, 40f to 4f, monocularEye = VisionEye.RIGHT)
+        val leftZone = spokenDistanceZone(0f, false, 40f to 4f, monocularEye = VisionEye.LEFT)
+        assertEquals(3, rightZone)
+        assertEquals(4, leftZone)
+        for (rep in 0..3) {
+            val rText = SpokenPrompts.distance(rightZone!!, rep)!!
+            val lText = SpokenPrompts.distance(leftZone!!, rep)!!
+            assertFalse("双眼" in rText, "右眼单眼提示不应提双眼：$rText")
+            assertFalse("双眼" in lText, "左眼单眼提示不应提双眼：$lText")
+        }
+        val state = ScreeningState(
+            kind = ScreeningKind.PRESBYOPIA,
+            step = ScreeningStep.NEAR_VISION,
+            visionEye = VisionEye.RIGHT,
+            faceDetected = false,
+            distanceCm = 0f,
+        )
+        val guide = screeningGuidance(state)!!
+        assertFalse("双眼" in guide, "单眼缺距引导不应提双眼：$guide")
+        assertTrue("右眼" in guide)
+    }
+
+    @Test fun displayLimitedPresbyopiaMarksScreenLimitClearly() {
+        val answers = VisionEye.entries.flatMap { eye ->
+            List(4) { idx ->
+                VisionAnswer(ScreeningStep.NEAR_VISION, 40f, 0.5f, idx % 4, idx % 4, true, 700L, 18f, eye)
+            }
+        }
+        val state = ScreeningState(
+            kind = ScreeningKind.PRESBYOPIA,
+            step = ScreeningStep.RESULT,
+            presbyopiaPath = PresbyopiaPath.B,
+            answers = answers,
+            nearResolutionLimitedEyes = setOf(VisionEye.RIGHT, VisionEye.LEFT, VisionEye.BOTH),
+            curvePoints = listOf(CurvePoint(50f, 0.5f, true), CurvePoint(33f, 0.5f, true)),
+            curveSkippedDistances = setOf(67f),
+        )
+        val assessment = ScreeningAssessmentModel.presbyopia(state)
+        assertNotEquals(ScreeningRiskLevel.UNKNOWN, assessment.riskLevel, "跳过 67 cm 后测完 50/33 cm 应有效")
+        val report = ResultReports.screening(
+            state.copy(
+                riskLevel = assessment.riskLevel,
+                category = assessment.category,
+                findings = assessment.findings,
+                limitations = assessment.limitations,
+                features = assessment.features,
+                evidence = assessment.evidence,
+            ),
+        )!!
+        assertTrue(report.metrics.any { "屏限" in it.value }, "屏幕极限应明确标注屏限")
+        assertTrue(assessment.evidence.first { it.key == "near" }.details.any { "非您的实际视力上限" in it })
+    }
+
+    @Test fun symmetricDualCodeProtocolIsBalancedAndStreamlined() {
+        val slots = SymmetricDualCodeProtocol.PER_ON_CHIP_SLOTS
+        assertEquals(64, slots.size)
+        assertEquals(32, slots.count { it == 0 })
+        assertEquals(16, slots.count { it == 1 })
+        assertEquals(16, slots.count { it == 2 })
+        // 前半程与后半程 L1/L2 各自严格平衡（各 8 码元）
+        assertEquals(8, slots.take(32).count { it == 1 })
+        assertEquals(8, slots.take(32).count { it == 2 })
+        assertEquals(8, slots.drop(32).count { it == 1 })
+        assertEquals(8, slots.drop(32).count { it == 2 })
+        // 精简斜视 4 步遮盖
+        assertEquals(4, StrabismusProtocol.COVER_SEQUENCE.size)
+        assertEquals(8, StrabismusProtocol.FIXATION_SECONDS)
+        assertEquals(8, StrabismusProtocol.FAR_FIXATION_SECONDS)
+    }
+}

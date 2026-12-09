@@ -24,6 +24,12 @@ data class DryEyeTestUiState(
     val distanceCm: Float = 0f,
     val gateReady: Boolean = false,
     val headTurned: Boolean = false,
+    /** 人脸在相机画面中的归一化中心（0..1），供准备页与偏位引导实时绘制头位框。 */
+    val faceCenterX: Float? = null,
+    val faceCenterY: Float? = null,
+    val headYawDeg: Float? = null,
+    val headPitchDeg: Float? = null,
+    val headRollDeg: Float? = null,
     val lux: Float? = null,
     val qualityWarning: String? = null,
     /**

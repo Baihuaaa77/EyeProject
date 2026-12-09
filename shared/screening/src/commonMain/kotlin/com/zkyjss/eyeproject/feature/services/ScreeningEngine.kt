@@ -2,6 +2,7 @@ package com.zkyjss.eyeproject.feature.services
 
 import com.zkyjss.eyeproject.core.domain.*
 import com.zkyjss.eyeproject.core.model.*
+import com.zkyjss.eyeproject.strabismuslab.*
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.random.Random
@@ -57,6 +58,13 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     internal var lastUiFrameMs = 0L
     internal val coverDetector = CoverDetector()
     internal val reflectionCode = ReflectionCodeVerifier()
+    /** StrabismusLab 上下对称双灯编码采集缓存（看近 / 看远）。 */
+    internal val nearSymFrames = mutableListOf<SymmetricObsFrame>()
+    internal val nearSymTicks = mutableListOf<SymmetricDisplayTick>()
+    internal var nearSymStartMs = 0L
+    internal val farSymFrames = mutableListOf<SymmetricObsFrame>()
+    internal val farSymTicks = mutableListOf<SymmetricDisplayTick>()
+    internal var farSymStartMs = 0L
     internal var coverIndex = 0
     internal var coverStageStartMs = 0L
     internal var coverHoldJob: Job? = null
@@ -125,8 +133,10 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         cameraWatchdog = scope.launch {
             while (isActive && cameraAttached) {
                 helpSession.delay(1_000)
-                if ((lastCameraFrameMs == 0L || platform.nowMs() - lastCameraFrameMs > 2_500) && _state.value.step != ScreeningStep.RESULT) {
-                    if (presbyopia.needsCoverCheck(_state.value)) {
+                if ((lastCameraFrameMs == 0L || platform.nowMs() - lastCameraFrameMs > 2_500) && _state.value.step != ScreeningStep.RESULT && !_state.value.pausedForBackground) {
+                    val current = _state.value
+                    val pushApproaching = current.step == ScreeningStep.PUSH_UP && current.pushStage == PushStage.APPROACH
+                    if (presbyopia.needsCoverCheck(current) && !pushApproaching) {
                         coverDetector.resetCandidate()
                         presbyopia.invalidateUnsupervisedTrial()
                         _state.update { it.copy(presbyopiaCoverReady = false, presbyopiaCoverHint = "等待相机重新确认遮盖") }
@@ -207,8 +217,8 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         if (state.kind == ScreeningKind.STRABISMUS && !distanceOk(33f, 5f)) {
             _state.update { it.copy(warning = "斜视任务需保持 33±5 cm") }; return
         }
-        if (state.kind != ScreeningKind.STRABISMUS && state.lux != null && state.lux < 50f) {
-            _state.update { it.copy(warning = "环境光低于本原型的 50 lux 采样门槛，请改善照明") }; return
+        if (state.kind != ScreeningKind.STRABISMUS && state.lux != null && state.lux < 15f) {
+            _state.update { it.copy(warning = "当前环境偏暗（贴防窥膜可忽略），建议稍增照明") }
         }
         platform.feedback(ScreeningFeedbackCue.START)
         samples.clear(); totalFrames = 0; validFrames = 0
@@ -293,6 +303,9 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     /** 距离—视觉表现曲线：在 67 / 50 / 33 cm 分别测双眼阈值（40 cm 已由近视力任务覆盖）。 */
     internal fun startDistanceCurve() = presbyopia.startDistanceCurve()
 
+    /** 单人测试够不到 67 cm 时一键跳过 67 cm，直接测 50 / 33 cm。 */
+    fun skipCurrentCurveDistance() = presbyopia.skipCurrentCurveDistance()
+
     internal fun answerCurve(s: ScreeningState, answers: List<VisionAnswer>, target: Float) = presbyopia.answerCurve(s, answers, target)
 
     internal fun finishCurveDistance(limitedNow: Boolean) = presbyopia.finishCurveDistance(limitedNow)
@@ -343,7 +356,6 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
             ScreeningStep.PURSUIT -> runTimedStep(StrabismusProtocol.PURSUIT_SECONDS) { finish() }
             ScreeningStep.FAR_FIXATION -> _state.update { it.copy(farWaiting = true) }
             ScreeningStep.COVER -> {
-                reflectionCode.begin(s.step)
                 strabismus.monitorCover()
             }
             else -> Unit
@@ -381,6 +393,59 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     internal fun reflectionCoding(step: ScreeningStep, now: Long): Boolean =
         _state.value.let { it.step == step && !it.guidePending && !it.farWaiting && !it.stabilityInterrupted } &&
             reflectionCode.active(step) && now - stepStartMs in 0L until ReflectionCodeVerifier.DURATION_MS
+
+    /**
+     * StrabismusLab 上下对称双灯实时槽位：
+     * - `FIXATION` / `FAR_FIXATION`：按 64 码元 × 125 ms 平衡 m-序列返回 0=OFF / 1=上灯 L1 / 2=下灯 L2；
+     * - `COVER`：强制返回 1（顶部白点常亮，防止暗码元吞掉再注视扫视）。
+     */
+    fun symmetricChip(): Int {
+        val s = _state.value
+        if (helpSession.paused || s.guidePending || s.farWaiting || s.stabilityInterrupted) return -1
+        if (s.step != ScreeningStep.FIXATION && s.step != ScreeningStep.FAR_FIXATION) return -1
+        val elapsed = platform.nowMs() - stepStartMs
+        return if (elapsed in 0L until SymmetricDualCodeProtocol.DURATION_MS) SymmetricDualCodeProtocol.chipAt(elapsed) else -1
+    }
+
+    fun symmetricSlot(chip: Int = symmetricChip()): Int {
+        val s = _state.value
+        if (s.step == ScreeningStep.COVER) return 1
+        if (chip in 0 until SymmetricDualCodeProtocol.TOTAL_CHIPS) return SymmetricDualCodeProtocol.PER_ON_CHIP_SLOTS[chip]
+        return 1
+    }
+
+    /** 中央动态准星靶：每 500 ms 切换四向箭头方向（0..3）与等灰红/绿配色。 */
+    fun symmetricReticleCue(): Pair<Int, Boolean> {
+        val elapsed = (platform.nowMs() - stepStartMs).coerceAtLeast(0L)
+        return SymmetricDualCodeProtocol.reticleCue(elapsed)
+    }
+
+    /** 8 秒对称采集的平滑进度（0..1），驱动向心连续缩圈动画。 */
+    fun symmetricProgress(): Float {
+        val s = _state.value
+        if (s.step != ScreeningStep.FIXATION && s.step != ScreeningStep.FAR_FIXATION) return 0f
+        if (s.guidePending || s.farWaiting) return 0f
+        return ((platform.nowMs() - stepStartMs).toFloat() / SymmetricDualCodeProtocol.DURATION_MS).coerceIn(0f, 1f)
+    }
+
+    /** 界面实际画出某码元槽位后上报精确单调钟，供曝光窗口硬件延迟对齐。 */
+    fun reportSymmetricLight(chip: Int, slot: Int) {
+        if (helpSession.paused) return
+        val s = _state.value
+        if (s.guidePending || s.farWaiting || s.stabilityInterrupted) return
+        val now = platform.nowMs()
+        diagnostics.reportLight(s.step, now, chip, slot != 0)
+        if (chip < 0) return
+        val targetList = when (s.step) {
+            ScreeningStep.FIXATION -> nearSymTicks
+            ScreeningStep.FAR_FIXATION -> farSymTicks
+            else -> return
+        }
+        val last = targetList.lastOrNull()
+        if (last == null || last.chip != chip || last.slot != slot) {
+            if (targetList.size < 600) targetList += SymmetricDisplayTick(now, chip, slot)
+        }
+    }
 
     fun reflectionChip(): Int {
         val now = platform.nowMs()
@@ -435,13 +500,59 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         platform.feedback(ScreeningFeedbackCue.START)
     }
 
+    /**
+     * 切后台或锁屏时的温和处理：老视进行中暂停并保留全部已完成进度，回前台一键续测；
+     * 斜视或准备页则释放相机（斜视连续采集仍走中断重做）。
+     */
+    fun pauseForBackground() {
+        val current = _state.value
+        if (current.step == ScreeningStep.PROFILE || current.step == ScreeningStep.RESULT) return
+        if (current.kind != ScreeningKind.PRESBYOPIA || current.step == ScreeningStep.ENVIRONMENT) {
+            interruptTest()
+            return
+        }
+        timer?.cancel(); timer = null
+        stopCamera()
+        questionStartMs = 0L
+        distanceTracker.clear()
+        _state.update {
+            it.copy(
+                pausedForBackground = true,
+                trialVisible = false,
+                pushStage = if (it.step == ScreeningStep.PUSH_UP) PushStage.READY else it.pushStage,
+                pushSpeedCmPerSec = null,
+                warning = "已暂停并保留当前进度，点击「继续测试」即可接续当前环节",
+            )
+        }
+    }
+
+    /** 从后台/锁屏暂停中恢复当前老视测试环节，不丢失已测成绩。 */
+    fun resumeFromBackground() {
+        val current = _state.value
+        if (!current.pausedForBackground) return
+        startCamera()
+        _state.update { it.copy(pausedForBackground = false, warning = null) }
+        if (current.step == ScreeningStep.FLIPPER && !current.guidePending && !current.flipperCheck && current.secondsLeft > 0) {
+            val remaining = current.secondsLeft
+            timer?.cancel()
+            timer = scope.launch {
+                repeat(remaining) { index ->
+                    helpSession.delay(1000)
+                    _state.update { it.copy(secondsLeft = remaining - 1 - index) }
+                }
+                finish()
+            }
+        }
+    }
+
     fun interruptTest() {
         diagnostics.finish("测试中断")
         val current = _state.value
         if (current.step == ScreeningStep.PROFILE || current.step == ScreeningStep.RESULT) return
         timer?.cancel(); coverHoldJob?.cancel(); coverMonitorJob?.cancel(); coverDetector.clear()
+        platform.setExposureLocked(false)
         stopCamera()
-        samples.clear()
+        samples.clear(); nearSymFrames.clear(); nearSymTicks.clear(); farSymFrames.clear(); farSymTicks.clear()
         renderedTargets.clear(); reflectionCode.clear(); resetGazeWindow()
         distanceTracker.clear()
         stability.clear(); stabilityStep = null; stabilityCounts = null
@@ -454,7 +565,9 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
 
     fun restart() {
         diagnostics.finish("重新开始测试")
-        timer?.cancel(); coverHoldJob?.cancel(); coverMonitorJob?.cancel(); stopCamera(); samples.clear(); distanceTracker.clear(); coverDetector.clear()
+        timer?.cancel(); coverHoldJob?.cancel(); coverMonitorJob?.cancel(); platform.setExposureLocked(false); stopCamera()
+        samples.clear(); nearSymFrames.clear(); nearSymTicks.clear(); farSymFrames.clear(); farSymTicks.clear()
+        distanceTracker.clear(); coverDetector.clear()
         renderedTargets.clear(); reflectionCode.clear(); resetGazeWindow()
         stability.clear(); stabilityStep = null; stabilityCounts = null
         _state.value = ScreeningState(kind = _state.value.kind)

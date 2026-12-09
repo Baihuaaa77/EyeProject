@@ -120,6 +120,15 @@ data class ScreeningState(
     val rightOpticalX: Float? = null,
     val rightOpticalY: Float? = null,
     val headPose: HeadPoseEstimate? = null,
+    /** 人脸中心在原图中的归一化位置（0..1），用于界面实时头位/眼位对准框。 */
+    val faceCenterX: Float? = null,
+    val faceCenterY: Float? = null,
+    val leftEyeVisible: Boolean = false,
+    val rightEyeVisible: Boolean = false,
+    /** 切后台或熄屏后暂停，保留当前环节进度以便回前台继续。 */
+    val pausedForBackground: Boolean = false,
+    /** 多距离视力中被用户主动跳过的距离（如单人够不到的 67 cm）。 */
+    val curveSkippedDistances: Set<Float> = emptySet(),
     val frameCount: Int = 0,
     val acceptedFrames: Int = 0,
     val secondsLeft: Int = 0,

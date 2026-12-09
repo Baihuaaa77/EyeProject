@@ -41,6 +41,8 @@ final class EyeRuntime: ObservableObject {
             guard let self = self, !self.closed else { return }
             if event == "camera:start" { self.camera.start() }
             else if event == "camera:stop" { self.camera.stop() }
+            else if event == "camera:lockExposure" { self.camera.setExposureLocked(true) }
+            else if event == "camera:unlockExposure" { self.camera.setExposureLocked(false) }
         }
     }, recordSaved: { [weak self] name, text in
         do {
@@ -79,6 +81,9 @@ final class EyeRuntime: ObservableObject {
                 self.controller.cameraFace(face: f.face, imageWidth: f.width, imageHeight: f.height,
                     focalLengthPx: f.focal, timeMs: f.time, brightness: f.brightness)
             }
+        }
+        camera.onExposure = { [weak self] expSec in
+            self?.controller.setLatestExposureSec(exposureSec: expSec)
         }
         camera.onFrame = { [weak self] face, width, height, focal, time, brightness in
             self?.frames.post(CameraSample(face: face, width: width, height: height, focal: focal, time: time, brightness: brightness))
@@ -161,6 +166,11 @@ final class EyeRuntime: ObservableObject {
         } else if bool("calibrationPaused") {
             // 与安卓一致：校准暂停时播报暂停原因
             base = string("warning")
+        } else if phase == "Rest" {
+            let tip = string("restTip")
+            base = Int(number("secondsLeft")) <= 1 ? "请睁开眼睛" : (tip.isEmpty ? "请闭上眼睛休息" : tip)
+        } else if phase == "OpenCue" {
+            base = "先舒服眨两下眼，准备保持睁眼"
         } else if phase == "COVER" && !bool("guidePending") {
             // 与安卓同一读法：保持期间不重复播报，保持结束只读下一动作。
             base = string("coverPrompt")

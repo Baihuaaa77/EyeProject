@@ -47,26 +47,11 @@ class PursuitMotionTest {
         assertNull(PursuitMotionCheck.follows(pursuit().map { it.copy(targetScreenX = null) }, 0))
     }
 
-    @Test fun oneEyeNotMovingIncreasesRiskWithoutAnyOpticalEvidence() {
-        val samples = pursuit().map { it.copy(rightX = 0f, rightY = 0f) }
-        val assessment = ScreeningAssessmentModel.strabismus(ScreeningState(kind = ScreeningKind.STRABISMUS), samples, 0, 0)
-        assertEquals(ScreeningRiskLevel.MEDIUM, assessment.riskLevel)
-        assertEquals(EvidenceStatus.ABNORMAL, assessment.evidence.first { it.key == "coordination" }.status)
-        assertEquals(1.0, assessment.features["risk_evidence_confidence"])
-        assertTrue(assessment.findings.first().contains("双眼运动明显不同步"))
-    }
-
-    @Test fun smallVerticalSignalCanProduceABinocularScore() {
-        val samples = pursuit().map { it.copy(leftY = (it.leftY - 0.5f) * 0.065f, rightY = (it.rightY - 0.5f) * 0.065f) }
-        val result = ScreeningAssessmentModel.strabismus(ScreeningState(kind = ScreeningKind.STRABISMUS), samples, 0, 0)
-        assertEquals(true, PursuitMotionCheck.follows(samples, 1))
-        assertEquals(EvidenceStatus.NORMAL, result.evidence.first { it.key == "coordination" }.status)
-    }
-
-    @Test fun stationaryEyesWithoutOpticalEvidenceReportsUndeterminedRisk() {
+    @Test fun streamlinedStrabismusExcludesPursuitFromAssessment() {
         val samples = pursuit(behavior = "still")
         val result = ScreeningAssessmentModel.strabismus(ScreeningState(kind = ScreeningKind.STRABISMUS), samples, 100, 100)
         assertEquals(ScreeningRiskLevel.UNCERTAIN, result.riskLevel)
-        assertEquals(EvidenceStatus.UNAVAILABLE, result.evidence.first { it.key == "coordination" }.status)
+        assertTrue(result.evidence.none { it.key == "coordination" })
+        assertTrue(result.evidence.any { it.key == "symmetricCheck" })
     }
 }

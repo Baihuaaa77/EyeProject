@@ -9,16 +9,16 @@ class DryEyeProtocolTest {
 
     @Test fun staircaseFollowsDocumentRule() {
         val stair = DryEyeStaircase()
-        assertEquals(0.3f, stair.level)
+        assertEquals(0.2f, stair.level)
         stair.record(true)
-        assertEquals("答对一次：同大小再显示一次", 0.3f, stair.level)
+        assertEquals("答对一次：同大小再显示一次", 0.2f, stair.level)
         stair.record(true)
-        assertEquals("连续答对两次：缩小一档", 0.4f, stair.level)
+        assertEquals("连续答对两次：缩小一档", 0.25f, stair.level)
         stair.record(false)
-        assertEquals("答错或无反应：增大一档", 0.3f, stair.level)
+        assertEquals("答错或无反应：增大一档", 0.2f, stair.level)
         stair.record(true)
         stair.record(false)
-        assertEquals("答对后再错：仍增大一档", 0.25f, stair.level)
+        assertEquals("答对后再错：仍增大一档", 0.15f, stair.level)
     }
 
     @Test fun staircaseIsCappedByDisplayableSize() {

@@ -27,8 +27,8 @@ object TestProgressEstimate {
     const val PUSH_UP_PER_TRIAL = 15f
     /** 每个距离约 2 级 × 3 题，含移动到位。 */
     const val CURVE_PER_DISTANCE = 25f
-    /** 9 个遮盖动作的保持时长约 12 秒，加上本人换手与移开遮盖的时间。 */
-    const val COVER_TOTAL = 30f
+    /** 4 个精简遮盖动作的保持时长约 5.8 秒，加上换手与确认共约 12 秒。 */
+    const val COVER_TOTAL = 12f
     /** 单题的大致耗时，用于在可变阶段内平滑推进。 */
     const val SECONDS_PER_ANSWER = 3.5f
 }
@@ -101,13 +101,13 @@ fun screeningProgress(s: ScreeningState): TestProgress? {
         }
         progressOf(stagesAt(durations, order.coerceAtMost(durations.lastIndex), elapsed))
     } else {
+        // 精简三环节（对齐 StrabismusLab）：看近对称光码 8s → 看远越屏光码 8s → 动态遮盖 4 步
         val durations = listOf(StrabismusProtocol.FIXATION_SECONDS.toFloat(),
-            StrabismusProtocol.FAR_FIXATION_SECONDS.toFloat(), est.COVER_TOTAL, StrabismusProtocol.PURSUIT_SECONDS.toFloat())
+            StrabismusProtocol.FAR_FIXATION_SECONDS.toFloat(), est.COVER_TOTAL)
         val (order, elapsed) = when (s.step) {
             ScreeningStep.FIXATION -> 0 to if (s.guidePending) 0f else (StrabismusProtocol.FIXATION_SECONDS - s.secondsLeft).toFloat()
             ScreeningStep.FAR_FIXATION -> 1 to if (s.guidePending || s.farWaiting) 0f else (StrabismusProtocol.FAR_FIXATION_SECONDS - s.secondsLeft).toFloat()
-            ScreeningStep.COVER -> 2 to s.coverMarks.size * est.COVER_TOTAL / StrabismusProtocol.COVER_SEQUENCE.size
-            else -> 3 to if (s.guidePending) 0f else (StrabismusProtocol.PURSUIT_SECONDS - s.secondsLeft).toFloat()
+            else -> 2 to s.coverMarks.size * est.COVER_TOTAL / StrabismusProtocol.COVER_SEQUENCE.size
         }
         progressOf(stagesAt(durations, order, elapsed))
     }
