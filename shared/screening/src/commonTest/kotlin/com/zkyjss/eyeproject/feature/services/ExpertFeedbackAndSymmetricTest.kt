@@ -111,4 +111,47 @@ class ExpertFeedbackAndSymmetricTest {
         assertEquals(8, StrabismusProtocol.FIXATION_SECONDS)
         assertEquals(8, StrabismusProtocol.FAR_FIXATION_SECONDS)
     }
+
+    @Test fun lowBlinkRateIsNotRiskAndAllDiseasesUseUnifiedFourLevels() {
+        assertEquals(3_000L, DryEyeProtocol.TRIAL_TIMEOUT_MS)
+        // 眨眼 0 次（极低眨眼率）在视力稳定、无症状时不应判为风险
+        val trials = List(16) { i ->
+            DryEyeTrial(
+                stage = if (i < 11) DryEyeStage.NATURAL else DryEyeStage.OPEN,
+                onsetSec = i * 2.5f,
+                level = 0.5f,
+                direction = 0,
+                answer = 0,
+                rtMs = 800L,
+                distanceCm = 40f,
+                optotypePx = 18f,
+            )
+        }
+        val zeroBlinkSession = DryEyeSession(
+            naturalSeconds = DryEyeProtocol.NATURAL_SECONDS,
+            baselineLevel = 0.5f,
+            trials = trials,
+            blinks = emptyList(),
+            validFrameRatio = 0.96,
+            distanceInRangeRatio = 0.96,
+            headTurnRatio = 0.0,
+            resolutionLimited = false,
+            completed = true,
+            analysisFps = 30.0,
+        )
+        val dryReport = DryEyeAssessment.evaluate(zeroBlinkSession, emptyMap())
+        assertEquals(EvidenceStatus.NORMAL, dryReport.evidence.first { it.key == "blink" }.status)
+        assertEquals(ScreeningRiskLevel.LOW, dryReport.riskLevel)
+
+        // 所有眼病统一四级结论标签：健康 / 低风险 / 中风险 / 高风险，不再出现「未排除斜视风险」
+        assertEquals(listOf("健康", "低风险", "中风险", "高风险"),
+            listOf(ScreeningRiskLevel.LOW, ScreeningRiskLevel.UNCERTAIN, ScreeningRiskLevel.MEDIUM, ScreeningRiskLevel.HIGH).map { it.label })
+        for (level in listOf(ScreeningRiskLevel.LOW, ScreeningRiskLevel.UNCERTAIN, ScreeningRiskLevel.MEDIUM, ScreeningRiskLevel.HIGH)) {
+            val strabLabel = level.labelFor(ScreeningKind.STRABISMUS)
+            assertFalse("未排除" in strabLabel, "斜视结论不应含未排除：$strabLabel")
+            val view = ResultReports.screening(ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.RESULT, riskLevel = level))!!
+            assertEquals(level.label, view.badge)
+            assertFalse("未排除" in view.title, "斜视标题不应含未排除：${view.title}")
+        }
+    }
 }

@@ -135,8 +135,10 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         ScreeningStep.NEAR_VISION -> if (s.nearAwaitingEyeReady) s.instruction else "${s.visionEye.label}测试。保持四十厘米，停稳后显示视标。"
         ScreeningStep.PUSH_UP -> if (s.pushStage == PushStage.READY) "${pushEyeCue(s.visionEye)}，第${s.nearPoints.count { it.eye == s.visionEye } + 1}次移近。先移到${PresbyopiaProtocol.PUSH_START_MIN_CM.toInt()}厘米以外。"
             else "看着E，慢慢移近。模糊后停一下，仍看不清就点按。"
-        // 换距离的「请移动到 xx 厘米处」由距离提示播报，到位后不再重复
-        ScreeningStep.DISTANCE_CURVE -> "双眼同时观看，停稳后视标会自动出现，请选择开口方向。"
+        // 67 cm 语音明确提示可跳过；50 / 33 cm 提示双眼同时观看。
+        ScreeningStep.DISTANCE_CURVE -> if ((PresbyopiaProtocol.CURVE_DISTANCES.getOrNull(s.curveIndex) ?: 0f) >= 60f)
+            "当前测六十七厘米，双眼同时观看。如果手臂够不到，可以点击下方跳过，直接测五十和三十三厘米。"
+            else "双眼同时观看，不需要遮眼。停稳后视标会自动出现，请选择开口方向。"
         ScreeningStep.FLIPPER -> if (s.flipperCheck) "先确认两个距离都能看清。停稳后视标会自动出现，请选择开口方向。" else "停稳后视标会自动出现，请选择开口方向。"
         ScreeningStep.FIXATION -> "请看着白点，保持三十三厘米。"
         ScreeningStep.FAR_FIXATION -> if (s.farWaiting) FAR_WAIT_PROMPT else "请看六米外的目标，头和手机不动。"
@@ -212,9 +214,11 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
     val gazeTask = activeTest && s.step in setOf(ScreeningStep.FIXATION, ScreeningStep.FAR_FIXATION,
         ScreeningStep.COVER, ScreeningStep.PURSUIT)
     val opticTask = activeTest && !gazeTask
-    val notice = s.gazeWarning ?: s.warning ?: guidance?.takeUnless {
+    val coverWaitingUi = (s.step == ScreeningStep.NEAR_VISION && (s.nearAwaitingEyeReady || !s.presbyopiaCoverReady)) ||
+        (s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.READY)
+    val notice = if (coverWaitingUi) null else s.gazeWarning ?: s.warning ?: guidance?.takeUnless {
         it == "保持稳定" || it == "慢慢移近" || it.startsWith("太近") || it.startsWith("太远") || it.startsWith("请移动到") ||
-            (distance != null && it == "请正对屏幕")
+            it.startsWith("保持遮住") || (distance != null && it == "请正对屏幕")
     }
     val colors = LocalEyeColors.current
     val typography = LocalEyeTypography.current
@@ -325,8 +329,7 @@ private fun EnvironmentContent(kind: ScreeningKind, s: ScreeningState, vm: Scree
         yawDeg = s.headPose?.yawDeg,
         pitchDeg = s.headPose?.pitchDeg,
         rollDeg = s.headPose?.rollDeg,
-        leftEyeVisible = s.leftEyeVisible,
-        rightEyeVisible = s.rightEyeVisible,
+        cameraController = vm.cameraController,
     )
     if (s.cameraFrames == 0 || !s.faceDetected || s.distanceCm <= 0f) {
         EyeButton("重试相机", EyeButtonRole.SECONDARY, onRetryCamera, Modifier.fillMaxWidth())
@@ -352,13 +355,23 @@ internal fun VisionContent(s: ScreeningState, vm: ScreeningTestViewModel) {
                     yawDeg = s.headPose?.yawDeg,
                     pitchDeg = s.headPose?.pitchDeg,
                     rollDeg = s.headPose?.rollDeg,
+                    cameraController = vm.cameraController,
                     monocularEye = s.visionEye.takeUnless { it == VisionEye.BOTH },
-                    leftEyeVisible = s.leftEyeVisible,
-                    rightEyeVisible = s.rightEyeVisible,
                     coverReady = s.presbyopiaCoverReady,
                 )
             } else if (s.nearRetryRequired) {
-                EyeButton("重做本题", EyeButtonRole.PRIMARY, vm::retryNearQuestion)
+                HeadAlignmentGuide(
+                    faceDetected = s.faceDetected,
+                    faceCenterX = s.faceCenterX,
+                    faceCenterY = s.faceCenterY,
+                    yawDeg = s.headPose?.yawDeg,
+                    pitchDeg = s.headPose?.pitchDeg,
+                    rollDeg = s.headPose?.rollDeg,
+                    cameraController = vm.cameraController,
+                    monocularEye = s.visionEye.takeUnless { it == VisionEye.BOTH },
+                    coverReady = s.presbyopiaCoverReady,
+                )
+                EyeButton("重做本题", EyeButtonRole.PRIMARY, vm::retryNearQuestion, Modifier.fillMaxWidth())
             } else {
                 EyeText("本字号第 ${(s.trialIndex + 1).coerceAtMost(4)}/4 题",
                     LocalEyeTypography.current.bodySecondary, LocalEyeColors.current.textSecondary)
@@ -392,12 +405,11 @@ internal fun PushUpContent(s: ScreeningState, vm: ScreeningTestViewModel) {
                     yawDeg = s.headPose?.yawDeg,
                     pitchDeg = s.headPose?.pitchDeg,
                     rollDeg = s.headPose?.rollDeg,
+                    cameraController = vm.cameraController,
                     monocularEye = s.visionEye,
-                    leftEyeVisible = s.leftEyeVisible,
-                    rightEyeVisible = s.rightEyeVisible,
                     coverReady = s.presbyopiaCoverReady,
-                    yawLimitDeg = 25f,
-                    pitchLimitDeg = 25f,
+                    yawLimit = 25f,
+                    pitchLimit = 25f,
                 )
                 EyeButton("开始第 ${done + 1} 次", EyeButtonRole.PRIMARY, vm::startPushTrial,
                     enabled = s.presbyopiaCoverReady && s.distanceCm >= PresbyopiaProtocol.PUSH_START_MIN_CM)

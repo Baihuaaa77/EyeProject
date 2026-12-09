@@ -227,7 +227,7 @@ fun DryEyeScreen(
                     )
                 }
                 DryEyePhase.Setup -> {
-                    SetupGate(state, viewModel::startTest)
+                    SetupGate(state, cameraController = viewModel.cameraController, onStart = viewModel::startTest)
                     if (!state.faceDetected) EyeButton("重试相机", EyeButtonRole.SECONDARY, { viewModel.stopMonitoring(); ensureCamera() }, Modifier.fillMaxWidth())
                 }
                 DryEyePhase.PracticeGuide -> TestGuide(GuideMotion.ACUITY, "视标练习 · 约 ${DryEyeProtocol.PRACTICE_SECONDS} 秒", guideCueDryEyePractice, viewModel::confirmPracticeGuide)
@@ -251,12 +251,11 @@ fun DryEyeScreen(
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .screenHorizontalPaddingLarge().semantics { liveRegion = LiveRegionMode.Polite }, contentAlignment = Alignment.Center) {
                 TestStageCard(title = "即将进入：持续睁眼 · ${DryEyeProtocol.OPEN_SECONDS} 秒") {
-                    EyeText("${state.remainingSeconds}", style = typography.headline.copy(fontSize = 56.sp), color = colors.warning,
-                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                     EyeText(state.instruction, style = typography.title, color = colors.textPrimary,
-                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp))
-                    EyeText("倒计时结束后开始保持睁眼 ${DryEyeProtocol.OPEN_SECONDS} 秒", style = typography.body, color = colors.textSecondary,
-                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp))
+                    EyeText("准备好后点击下方按钮开始持续睁眼计时", style = typography.body, color = colors.textSecondary,
+                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp))
+                    EyeButton("我明白了", EyeButtonRole.PRIMARY, viewModel::confirmOpenCue, Modifier.fillMaxWidth())
                 }
             }
         }
@@ -277,12 +276,13 @@ fun DryEyeScreen(
     }
 }
 
-internal const val guideCueDryEyePractice = "先练习一下：3.5 秒内点选 E 的开口方向；练习不计入结果"
+internal const val guideCueDryEyePractice = "先练习一下：3 秒内点选 E 的开口方向；练习不计入结果"
 
-/** 准备页：最佳矫正提示 + 实时头位引导 + 40 cm 门禁 + 开始按钮。 */
+/** 准备页：最佳矫正提示 + 实时镜像摄像头对准视窗 + 40 cm 门禁 + 开始按钮。 */
 @Composable
 internal fun SetupGate(
     state: DryEyeTestUiState,
+    cameraController: com.zkyjss.eyeproject.core.camera.CameraController? = null,
     onStart: () -> Unit,
 ) {
     val colors = LocalEyeColors.current
@@ -295,6 +295,7 @@ internal fun SetupGate(
         yawDeg = state.headYawDeg,
         pitchDeg = state.headPitchDeg,
         rollDeg = state.headRollDeg,
+        cameraController = cameraController,
     )
     DistanceBanner(distanceStatus(state.distanceCm, state.faceDetected, DryEyeProtocol.TARGET_DISTANCE_CM, DryEyeProtocol.DISTANCE_TOLERANCE_CM))
     EyeButton("开始测试", EyeButtonRole.PRIMARY, onStart, Modifier.fillMaxWidth(), state.gateReady)

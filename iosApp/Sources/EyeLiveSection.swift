@@ -177,7 +177,7 @@ private struct Viewfinder<Live: View>: View {
 
 /// 前置相机预览：把常驻的预览视图（EyeLiveModel.previewView）放进容器。离开界面时只把它从容器里摘下，
 /// 不析构预览层、不碰会话——主线程析构预览层要等相机队列上的 stopRunning，是退出检测偶发卡死的原因。
-private struct LivePreview: UIViewRepresentable {
+struct LivePreview: UIViewRepresentable {
     let view: LivePreviewView
     func makeUIView(context: Context) -> UIView {
         let container = UIView()

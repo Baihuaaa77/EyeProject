@@ -83,12 +83,12 @@ internal fun StrabismusDarkSession(
             val vShiftPx = (SymmetricDualCodeProtocol.DELTA_Y_MM.toFloat() * ppm)
                 .coerceAtMost((size.height - l1Center.y - radius - 8.dp.toPx()).coerceAtLeast(radius * 2.1f))
             val l2Center = Offset(center.x, l1Center.y + vShiftPx)
-            val isDualStage = s.step == ScreeningStep.FIXATION || s.step == ScreeningStep.FAR_FIXATION
+            val isDualStage = s.step == ScreeningStep.FIXATION || s.step == ScreeningStep.FAR_FIXATION || s.step == ScreeningStep.COVER
             val ringColor = colors.primary
             val l1On = lightSlot == 1
             val l2On = isDualStage && lightSlot == 2
 
-            // 上灯 L1（看近/看远编码，遮盖期常亮）
+            // 上灯 L1（看近/看远/遮盖全环节均采用上下对称双灯编码）
             if (l1On) drawCircle(colors.white, radius, l1Center)
             if (s.step != ScreeningStep.FAR_FIXATION) {
                 drawCircle(
@@ -101,7 +101,7 @@ internal fun StrabismusDarkSession(
             // 下灯 L2（相对 L1 下移 40 mm，对称编码）
             if (isDualStage) {
                 if (l2On) drawCircle(colors.white, radius, l2Center)
-                if (s.step == ScreeningStep.FIXATION) {
+                if (s.step != ScreeningStep.FAR_FIXATION) {
                     drawCircle(
                         color = ringColor.copy(alpha = if (l2On) 0.45f else 0.14f),
                         radius = radius + 5.dp.toPx(),
@@ -111,10 +111,10 @@ internal fun StrabismusDarkSession(
                 }
             }
 
-            // 中央注视靶：看近绘制红绿向心缩圈动态准星（位于 L1/L2 正中，发光面积 < 0.6%，零映光残留）；
-            // 遮盖期在顶部常亮白点中央嵌微固视点；看远不绘近距注视靶以免吸引看近。
+            // 中央注视靶：看近与遮盖环节在 L1/L2 正中绘制红绿向心缩圈动态准星（发光面积 < 0.6%，零映光残留）；
+            // 看远不绘近距注视靶以免吸引看近。
             val fixationTarget = when (s.step) {
-                ScreeningStep.FIXATION -> {
+                ScreeningStep.FIXATION, ScreeningStep.COVER -> {
                     val mid = Offset(center.x, (l1Center.y + l2Center.y) * 0.5f)
                     val reticleColor = if (reticleRed) colors.danger else colors.success
                     val outerBg = 18.dp.toPx()
@@ -138,11 +138,6 @@ internal fun StrabismusDarkSession(
                     }
                     drawPath(arrow, reticleColor)
                     mid
-                }
-                ScreeningStep.COVER -> {
-                    drawCircle(colors.black, (1.4f * ppm).coerceIn(4.dp.toPx(), 8.dp.toPx()), l1Center)
-                    drawCircle(ringColor, 2.dp.toPx(), l1Center)
-                    l1Center
                 }
                 else -> l1Center
             }

@@ -96,4 +96,12 @@ final class LivePreviewView: UIView {
     var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
     override init(frame: CGRect) { super.init(frame: frame); backgroundColor = UIColor(EyeStyle.ink) }
     required init?(coder: NSCoder) { super.init(coder: coder) }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // 显式确保前置摄像头预览采用水平镜像（与手机自拍预览一致），方便用户直觉对准双眼。
+        if let conn = previewLayer.connection, conn.isVideoMirroringSupported {
+            conn.automaticallyAdjustsVideoMirroring = false
+            conn.isVideoMirrored = true
+        }
+    }
 }

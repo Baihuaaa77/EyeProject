@@ -25,10 +25,13 @@ internal class CoverDetector {
     val hasBaseline: Boolean get() = leftBaseline != null && rightBaseline != null
     val hasObservation: Boolean get() = candidate != null
     val coveredEye: VisionEye? get() = when (candidate) { 1 -> VisionEye.LEFT; 2 -> VisionEye.RIGHT; else -> null }
-    fun matchesCover(covered: VisionEye?, timeMs: Long): Boolean =
-        confirmed && conflictingSince == null && lastEvidenceTime != Long.MIN_VALUE && timeMs - lastEvidenceTime in 0L..MAX_FRAME_GAP_MS && candidate == when (covered) {
-            VisionEye.LEFT -> 1; VisionEye.RIGHT -> 2; else -> 0
-        }
+    fun matchesCover(covered: VisionEye?, timeMs: Long): Boolean {
+        val target = when (covered) { VisionEye.LEFT -> 1; VisionEye.RIGHT -> 2; else -> 0 }
+        if (!confirmed || candidate != target || lastEvidenceTime == Long.MIN_VALUE) return false
+        if (timeMs - lastEvidenceTime !in 0L..MAX_FRAME_GAP_MS) return false
+        val conflict = conflictingSince
+        return conflict == null || (timeMs - conflict) in 0L..350L
+    }
     fun clear() { resetCandidate(); leftBaseline = null; rightBaseline = null }
 
     val awaitingConflictingFrame: Boolean get() = conflictingSince != null
@@ -66,9 +69,9 @@ internal class CoverDetector {
         }
         val raw = when {
             leftOpen && rightOpen -> 0
-            rightOpen && ((left != null && left <= lb * 0.55f && left / lb < right!! / rb * 0.65f) ||
+            rightOpen && ((left != null && left <= lb * 0.62f && left / lb < right!! / rb * 0.72f) ||
                 (left == null && !leftEyeOpen)) -> 1
-            leftOpen && ((right != null && right <= rb * 0.55f && right / rb < left!! / lb * 0.65f) ||
+            leftOpen && ((right != null && right <= rb * 0.62f && right / rb < left!! / lb * 0.72f) ||
                 (right == null && !rightEyeOpen)) -> 2
             else -> null
         }

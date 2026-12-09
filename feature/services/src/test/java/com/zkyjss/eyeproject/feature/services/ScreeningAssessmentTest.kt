@@ -110,7 +110,7 @@ class ScreeningAssessmentTest {
         val result = strabismus(fixNasal = 0.08f, refix = 0f)
         assertEquals(14.04, result.features["fixation_hde_prism"]!!, 0.05)
         assertEquals(ScreeningRiskLevel.HIGH, result.riskLevel)
-        assertEquals("高度疑似斜视", result.category)
+        assertEquals("高风险", result.category)
     }
 
     @Test fun commonKappaOffsetIsNotMistakenForDeviation() {
@@ -118,14 +118,14 @@ class ScreeningAssessmentTest {
         val result = strabismus(fixNasal = 0f, refix = 0f)
         assertEquals(0.0, result.features["fixation_hde_prism"]!!, 0.001)
         assertEquals(ScreeningRiskLevel.UNCERTAIN, result.riskLevel)
-        assertEquals("斜视风险未排除", result.category)
+        assertEquals("低风险", result.category)
     }
 
     @Test fun coverRefixationAboveThresholdIsSuspicious() {
         // 0.06 × 175.5 ≈ 10.5Δ ≥ 8.5Δ（StrabismusLab 动态遮盖显著门槛）
         val result = strabismus(fixNasal = 0f, refix = 0.06f)
         assertEquals(ScreeningRiskLevel.MEDIUM, result.riskLevel)
-        assertEquals("可疑阳性", result.category)
+        assertEquals("中风险", result.category)
     }
 
     @Test fun bsiFollowsDocumentFormula() {

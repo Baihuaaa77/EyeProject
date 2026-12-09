@@ -131,6 +131,7 @@ class MobileScreeningController(
             "begin" -> if (kind == "DRY_EYE") dry.startTest() else screening.begin()
             "practice" -> dry.confirmPracticeGuide()
             "formal" -> dry.confirmFormalGuide()
+            "confirmOpenCue" -> dry.confirmOpenCue()
             "guide" -> screening.confirmGuide()
             "glassesConfirmed" -> screening.confirmGlasses()
             "skipFlipper" -> screening.skipFlipper()

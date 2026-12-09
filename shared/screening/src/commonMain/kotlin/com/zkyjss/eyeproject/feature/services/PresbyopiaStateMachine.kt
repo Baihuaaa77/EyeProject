@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.*
 internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
     /** 移近法 APPROACH 阶段中明确检测到双眼同时睁开（摘开遮盖）的起始时刻；近距丢脸不重置试次。 */
     private var approachUncoveredSinceMs: Long? = null
+    /** 近视力出题期间遮盖失锁的起始时刻：防单帧手部抖动/丢脸误判「遮盖中断」陷入死循环。 */
+    private var nearCoverLostSinceMs: Long? = null
+    private var nearExplicitWrongSinceMs: Long? = null
 
     /** 与眼位自测共用像素证据，并按当前测试眼核对遮盖方向。 */
     fun superviseCover(time: Long, face: FaceMetrics?, quality: Boolean) = with(host) {
@@ -45,12 +48,41 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             s.visionEye == VisionEye.RIGHT -> "请轻遮左眼，露出右眼"
             else -> "请轻遮右眼，露出左眼"
         }
-        if (!ready && s.presbyopiaCoverReady) distanceTracker.clear()
-        if (ready != s.presbyopiaCoverReady || hint != s.presbyopiaCoverHint) {
-            _state.update { it.copy(presbyopiaCoverReady = ready, presbyopiaCoverHint = hint) }
+        if (ready) {
+            nearCoverLostSinceMs = null
+            nearExplicitWrongSinceMs = null
+        }
+        // 近视力单眼出题中：短时间手部抖动或单帧丢脸不立刻判中断，只有明确摘开遮盖/遮错眼持续 ≥ 900 ms
+        // 或连续完全失锁 ≥ 1,800 ms 才判「遮盖中断」；避免反复弹出中断并卡死在「重做本题」。
+        val inNearActiveTrial = s.step == ScreeningStep.NEAR_VISION && s.trialVisible
+        val effectiveReady = if (!ready && inNearActiveTrial) {
+            val expectedCover = when (s.visionEye) {
+                VisionEye.RIGHT -> VisionEye.LEFT
+                VisionEye.LEFT -> VisionEye.RIGHT
+                VisionEye.BOTH -> null
+            }
+            val explicitWrong = coverDetector.matchesCover(null, time) && expectedCover != null ||
+                (expectedCover == VisionEye.LEFT && coverDetector.matchesCover(VisionEye.RIGHT, time)) ||
+                (expectedCover == VisionEye.RIGHT && coverDetector.matchesCover(VisionEye.LEFT, time)) ||
+                (expectedCover == null && (coverDetector.matchesCover(VisionEye.LEFT, time) || coverDetector.matchesCover(VisionEye.RIGHT, time)))
+            val lostSince = nearCoverLostSinceMs ?: time.also { nearCoverLostSinceMs = it }
+            if (explicitWrong) {
+                val wrongSince = nearExplicitWrongSinceMs ?: time.also { nearExplicitWrongSinceMs = it }
+                if (time - wrongSince >= 900L) false else true
+            } else {
+                nearExplicitWrongSinceMs = null
+                if (time - lostSince >= 1_800L) false else true
+            }
+        } else {
+            if (!inNearActiveTrial) { nearCoverLostSinceMs = null; nearExplicitWrongSinceMs = null }
+            ready
+        }
+        if (!effectiveReady && s.presbyopiaCoverReady) distanceTracker.clear()
+        if (effectiveReady != s.presbyopiaCoverReady || hint != s.presbyopiaCoverHint) {
+            _state.update { it.copy(presbyopiaCoverReady = effectiveReady, presbyopiaCoverHint = if (effectiveReady) null else hint) }
         }
         if (ready && s.nearAwaitingEyeReady) readyForNearEye()
-        else if (!ready) invalidateUnsupervisedTrial()
+        else if (!effectiveReady) invalidateUnsupervisedTrial()
     }
 
     fun needsCoverCheck(s: ScreeningState): Boolean =
@@ -82,8 +114,19 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
 
     fun retryNearQuestion() = with(host) {
         val s = _state.value
-        if (s.step != ScreeningStep.NEAR_VISION || !s.nearRetryRequired || !coverIsCurrent(s, platform.nowMs())) return@with
-        _state.update { it.copy(nearRetryRequired = false, warning = null) }
+        if (s.step != ScreeningStep.NEAR_VISION || !s.nearRetryRequired) return@with
+        nearCoverLostSinceMs = null
+        nearExplicitWrongSinceMs = null
+        val readyNow = coverIsCurrent(s, platform.nowMs())
+        // 若当前尚未稳定遮盖，不静默忽略点击，直接切回遮盖对准引导态（遮好即自动继续出题），彻底避免按钮卡死。
+        _state.update {
+            it.copy(
+                nearRetryRequired = false,
+                nearAwaitingEyeReady = !readyNow,
+                presbyopiaCoverReady = readyNow,
+                warning = null,
+            )
+        }
     }
 
     fun advanceAfterDisplayLimit() = with(host) {
@@ -185,7 +228,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
                 (s.step != ScreeningStep.NEAR_VISION && s.step != ScreeningStep.FLIPPER && s.step != ScreeningStep.DISTANCE_CURVE)) return
             val target = trialTargetCm(s) ?: return
             val now = platform.nowMs()
-            if (!coverIsCurrent(s, now)) { invalidateUnsupervisedTrial(); return }
+            if (needsCoverCheck(s) && !s.presbyopiaCoverReady && !coverIsCurrent(s, now)) { invalidateUnsupervisedTrial(); return }
             if (byVoice && !voiceGuard.accept(now)) return
             val answerDistance = distanceTracker.estimate(now)?.distanceCm
             if (!distanceTracker.acceptableAnswer(target, s.trialDistanceCm, PresbyopiaProtocol.ANSWER_TOLERANCE_CM, now)) {

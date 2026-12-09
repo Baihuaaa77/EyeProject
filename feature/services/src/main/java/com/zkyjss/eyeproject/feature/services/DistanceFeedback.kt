@@ -98,7 +98,10 @@ internal data class DistanceStatus(
     }
 
     /** 语音提示（合适时不说话，避免打扰）；[repeat] 次重复时换一种说法。 */
-    fun spoken(repeat: Int = 0): String? = if (zone == DistanceZone.MOVE_TO) moveToPrompt(targetCm) + "。" else SpokenPrompts.distance(when (zone) {
+    fun spoken(repeat: Int = 0): String? = if (zone == DistanceZone.MOVE_TO) {
+        if (targetCm >= 60f) moveToPrompt(targetCm) + "，如果手臂够不到，可以点击下方跳过，直接测五十和三十三厘米。"
+        else moveToPrompt(targetCm) + "。"
+    } else SpokenPrompts.distance(when (zone) {
         DistanceZone.TOO_CLOSE -> -1
         DistanceZone.TOO_FAR -> 1
         DistanceZone.UNKNOWN -> when (monocularEye) {

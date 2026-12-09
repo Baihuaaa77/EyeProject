@@ -172,10 +172,11 @@ class DryEyeTimingTest {
         runCurrent()
         assertEquals(DryEyePhase.OpenCue, engine.uiState.value.phase)
         assertFalse(engine.uiState.value.trialVisible)
-        advanceTimeBy(DryEyeProtocol.OPEN_CUE_MS - 1)
+        // 不再倒计时自动进入，等待用户点击「我明白了」确认进入持续睁眼阶段
+        advanceTimeBy(10_000L)
         runCurrent()
         assertEquals(DryEyePhase.OpenCue, engine.uiState.value.phase)
-        advanceTimeBy(1)
+        engine.confirmOpenCue()
         runCurrent()
         assertEquals(DryEyePhase.Open, engine.uiState.value.phase)
         assertEquals(DryEyeProtocol.OPEN_SECONDS, engine.uiState.value.remainingSeconds)

@@ -12,19 +12,16 @@ import kotlin.math.sqrt
  * 不给出居中等级，也不能当作正常。
  */
 enum class ScreeningRiskLevel(val label: String) {
-    LOW("正常"), MEDIUM("中风险"), HIGH("高风险"), UNCERTAIN("低风险"), UNKNOWN("无法评估"),
+    LOW("健康"), MEDIUM("中风险"), HIGH("高风险"), UNCERTAIN("低风险"), UNKNOWN("无法评估"),
 }
 
-/** 病种各自解释风险等级，斜视在关键数据缺失或证据落在误差范围内时显示风险未定。 */
-fun ScreeningRiskLevel.labelFor(kind: ScreeningKind): String = when (kind) {
-    ScreeningKind.STRABISMUS -> when (this) {
-        ScreeningRiskLevel.LOW -> "正常"
-        ScreeningRiskLevel.MEDIUM -> "可疑阳性"
-        ScreeningRiskLevel.HIGH -> "高度疑似斜视"
-        ScreeningRiskLevel.UNCERTAIN -> "斜视风险未排除"
-        ScreeningRiskLevel.UNKNOWN -> "测试质量不佳，请重新测试"
-    }
-    ScreeningKind.PRESBYOPIA -> label
+/** 所有自测统一明确四级诊断结论：健康 / 低风险 / 中风险 / 高风险。 */
+fun ScreeningRiskLevel.labelFor(kind: ScreeningKind): String = when (this) {
+    ScreeningRiskLevel.LOW -> "健康"
+    ScreeningRiskLevel.UNCERTAIN -> "低风险"
+    ScreeningRiskLevel.MEDIUM -> "中风险"
+    ScreeningRiskLevel.HIGH -> "高风险"
+    ScreeningRiskLevel.UNKNOWN -> "无法评估"
 }
 
 /** 未经临床标定的探索性评估；所有数值都保持原始物理或归一化单位。 */
@@ -388,12 +385,12 @@ object ScreeningAssessmentModel {
                     EvidenceStatus.ABNORMAL -> "移开遮盖后眼睛明显复位移动（中位约 ${fmt(refixMedian)}Δ）"
                     EvidenceStatus.UNCERTAIN -> "可测遮盖事件不足，建议复测"
                     EvidenceStatus.UNAVAILABLE -> "未取得可判读的去遮盖事件"
-                    EvidenceStatus.NORMAL -> "4 步常亮动态遮盖中未见明显去遮盖眼位复位"
+                    EvidenceStatus.NORMAL -> "4 步上下对称双灯动态遮盖中未见明显去遮盖眼位复位"
                 },
                 buildList {
                     if (m.refixations.isNotEmpty()) add("再注视中位偏移 ${fmt(refixMedian)}Δ（${m.refixations.size} 次，动态显著门槛 ${fmt(coverThresh)}Δ）")
                     m.refixations.forEach { add("${it.eye.label}：${fmt(it.amplitudePrism)}Δ、${fmt(it.speedDegPerSec)}°/s、残余 ${fmt(it.residualPrism)}Δ") }
-                    add("动态遮盖期间白点全程常亮，避免暗码元吞掉 150–400 ms 复位扫视")
+                    add("动态遮盖与去遮盖阶段同样应用上下对称双灯映光编码，提升复杂环境抗干扰能力")
                 }),
             Evidence("symmetricCheck", "上下对称双灯自检", dualCheckStatus,
                 when {

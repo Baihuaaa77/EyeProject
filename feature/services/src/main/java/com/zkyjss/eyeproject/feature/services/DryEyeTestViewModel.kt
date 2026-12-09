@@ -23,12 +23,13 @@ import javax.inject.Inject
 @HiltViewModel
 class DryEyeTestViewModel @Inject constructor(
     @param:ApplicationContext context: Context,
-    camera: CameraController,
+    private val camera: CameraController,
     intrinsics: CameraIntrinsicsProvider,
     records: ScreeningRecordRepository,
     subjectRepository: SubjectRepository,
     private val explanations: ExplanationRepository,
 ) : ViewModel() {
+    val cameraController: CameraController get() = camera
     private val platform = AndroidScreeningPlatform(context, camera, intrinsics, records)
     val engine = DryEyeEngine(platform, viewModelScope)
     val uiState get() = engine.uiState
@@ -58,6 +59,7 @@ class DryEyeTestViewModel @Inject constructor(
     fun resumeFromPause() = engine.resumeFromPause()
     fun confirmPracticeGuide() = engine.confirmPracticeGuide()
     fun confirmFormalGuide() = engine.confirmFormalGuide()
+    fun confirmOpenCue() = engine.confirmOpenCue()
     fun startExtended() = engine.startExtended()
     fun startRestRetest() = engine.startRestRetest()
     fun answer(direction: Int, byVoice: Boolean = false) = engine.answer(direction, byVoice)

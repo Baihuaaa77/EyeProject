@@ -58,17 +58,22 @@ object ResultReports {
         val f = report.features
         val level = report.riskLevel
         val title = when (level) {
-            ScreeningRiskLevel.LOW -> "未见明显干眼迹象"
-            ScreeningRiskLevel.MEDIUM -> "有一些干眼迹象"
-            ScreeningRiskLevel.HIGH -> "干眼迹象比较明显"
-            ScreeningRiskLevel.UNCERTAIN -> "干眼低风险"
+            ScreeningRiskLevel.LOW -> "干眼评估：健康"
+            ScreeningRiskLevel.UNCERTAIN -> "干眼评估：低风险"
+            ScreeningRiskLevel.MEDIUM -> "干眼评估：中风险"
+            ScreeningRiskLevel.HIGH -> "干眼评估：高风险"
             ScreeningRiskLevel.UNKNOWN -> "这次数据无效"
         }
         val fps = f["analysis_fps"]
         val blinkOk = fps == null || fps >= DryEyeProtocol.MIN_BLINK_FPS
         val rate = report.blinkRatePerMin
-        val rateStatus = if (!blinkOk || rate == null) EvidenceStatus.UNAVAILABLE else guardBand(rate,
-            f["blink_rate_low"] ?: rate, f["blink_rate_high"] ?: rate, DryEyeProtocol.BLINK_RATE_MIN, DryEyeProtocol.BLINK_RATE_MAX)
+        val rateLow = f["blink_rate_low"] ?: rate
+        // 眨眼次数过低不判为干眼风险，仅高于上限判异常/低风险。
+        val rateStatus = if (!blinkOk || rate == null || rateLow == null) EvidenceStatus.UNAVAILABLE else when {
+            rate <= DryEyeProtocol.BLINK_RATE_MAX -> EvidenceStatus.NORMAL
+            rateLow > DryEyeProtocol.BLINK_RATE_MAX -> EvidenceStatus.ABNORMAL
+            else -> EvidenceStatus.UNCERTAIN
+        }
         val open = report.longestOpenSec
         val openStatus = if (!blinkOk || open == null) EvidenceStatus.UNAVAILABLE else {
             val margin = maxOf(0.3, 2.0 / (fps ?: 30.0))
@@ -119,7 +124,7 @@ object ResultReports {
         }
         return ResultReport(
             kind = "DRY_EYE", level = level,
-            badge = if (level == ScreeningRiskLevel.UNKNOWN) "需要重测" else "干眼${level.label}",
+            badge = if (level == ScreeningRiskLevel.UNKNOWN) "需要重测" else level.label,
             title = if (state.afterRest) "休息后复测：$title" else title,
             advice = report.advice, mood = mood(level), metrics = metrics, evidence = report.evidence,
             problems = if (report.valid) emptyList() else report.validityReasons,
@@ -137,30 +142,26 @@ object ResultReports {
         val path = s.presbyopiaPath ?: if (s.mode.startsWith("标准")) PresbyopiaPath.A1 else PresbyopiaPath.B
         val level = s.riskLevel
         val valid = level != ScreeningRiskLevel.UNKNOWN
-        val badge = when {
-            !valid -> "需要重测"
-            strabismus -> when (level) {
-                ScreeningRiskLevel.LOW -> "正常"
-                ScreeningRiskLevel.UNCERTAIN -> "风险未排除"
-                ScreeningRiskLevel.MEDIUM -> "可疑"
-                else -> "高度疑似"
-            }
-            else -> "老视${level.label}"
-        }
+        val badge = if (!valid) "需要重测" else level.label
         val title = when {
             !valid -> "数据不足，暂时无法判断"
             strabismus -> when (level) {
-                ScreeningRiskLevel.LOW -> "本次未发现明显眼位异常"
-                ScreeningRiskLevel.MEDIUM -> "眼位有可疑表现"
-                ScreeningRiskLevel.UNCERTAIN -> "斜视风险未排除"
-                else -> "高度疑似斜视"
+                ScreeningRiskLevel.LOW -> "眼位评估：健康"
+                ScreeningRiskLevel.UNCERTAIN -> "斜视评估：低风险"
+                ScreeningRiskLevel.MEDIUM -> "斜视评估：中风险"
+                else -> "斜视评估：高风险"
             }
-            else -> s.category.ifBlank { level.label }
+            else -> when (level) {
+                ScreeningRiskLevel.LOW -> "老视评估：健康"
+                ScreeningRiskLevel.UNCERTAIN -> "老视评估：低风险"
+                ScreeningRiskLevel.MEDIUM -> "老视评估：中风险"
+                else -> "老视评估：高风险"
+            }
         }
         val advice = when {
             !valid -> "关键数据不足，请改善测试条件并重新完成测试。"
-            level == ScreeningRiskLevel.UNCERTAIN -> if (strabismus) "建议在光线均匀处固定手机后复测。"
-                else "调节能力接近同龄参考线，建议按提示放慢移近再测一次。"
+            level == ScreeningRiskLevel.UNCERTAIN -> if (strabismus) "本次未发现明显异常眼位，属低风险；如日常有歪头、重影等情况建议在光线均匀处复测。"
+                else "当前调节能力属低风险范围，建议定期复查并保持良好用眼习惯。"
             strabismus && level == ScreeningRiskLevel.HIGH -> "建议尽快到斜视专科就诊，做遮盖试验与三棱镜检查。"
             strabismus && level == ScreeningRiskLevel.MEDIUM -> "建议近期到眼科复查眼位；平时留意孩子是否歪头、眯眼或一只眼往外飘。"
             strabismus -> "本次采集未见明显眼位异常。"
@@ -213,7 +214,7 @@ object ResultReports {
                     ResultRow("垂直偏斜", f["far_vde_ci_half_prism"]?.let { "${fmt1(f["far_vde_prism"])} Δ（误差 ±${fmt1(it)}）" } ?: "未评估"),
                     ResultRow("有效帧 / 最长连续", "${f["far_frames"]?.toInt() ?: 0} 帧 / ${fmt1((f["far_continuous_ms"] ?: 0.0) / 1000)} 秒"),
                 )))
-                add(ResultSection("动态遮盖（4 步常亮）", listOf(
+                add(ResultSection("动态遮盖（4 步对称双灯）", listOf(
                     ResultRow("再注视中位偏移", "${fmt1(f["cover_refix_median_prism"])} Δ"),
                     ResultRow("可用事件", "${f["cover_refix_events"]?.toInt() ?: 0} 次"),
                     ResultRow("无遮盖时的抖动", f["cover_noise_floor_prism"]?.let { "${fmt1(it)} Δ" } ?: "—"),
