@@ -17,7 +17,7 @@ class LocalRecordCatalogTest {
 
         val strabismus = LocalRecordCatalog.entry("strabismus_1.json",
             """{"kind":"STRABISMUS","assessment":{"riskLevel":"HIGH","findings":["水平偏斜 12Δ"]}}""")!!
-        assertEquals("高度疑似", strabismus.badge)
+        assertEquals("高风险", strabismus.badge)
         assertEquals(listOf("水平偏斜 12Δ"), strabismus.lines)
 
         val invalid = LocalRecordCatalog.entry("presbyopia_2.json", """{"kind":"PRESBYOPIA","assessment":{"riskLevel":"UNKNOWN"}}""")!!

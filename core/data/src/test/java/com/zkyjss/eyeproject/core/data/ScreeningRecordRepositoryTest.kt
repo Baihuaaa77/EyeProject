@@ -52,7 +52,7 @@ class ScreeningRecordRepositoryTest {
         assertEquals("色觉自测", repo.localRecords.first().single().title)
         val target = File(directory, "color-report.txt")
         assertTrue(repo.exportRecord(name, Uri.fromFile(target), RecordExportFormat.TEXT))
-        assertTrue(target.readText().contains("色觉正常"))
+        assertTrue(target.readText().contains("色觉健康"))
         // 已有色觉文件在升级后也必须列出、补登并上传。
         val restored = repository()
         assertEquals(name, restored.localRecords.first().single().fileName)
@@ -106,7 +106,7 @@ class ScreeningRecordRepositoryTest {
         assertEquals(listOf("dryeye_1760000000000.json", "presbyopia_1750000000000.json"), records.map { it.fileName })
         assertEquals("需要重测", records.first().badge)
         assertEquals(listOf("距离不稳"), records.first().lines)
-        assertEquals("老视正常", records.last().badge)
+        assertEquals("老视健康", records.last().badge)
     }
 
     @Test

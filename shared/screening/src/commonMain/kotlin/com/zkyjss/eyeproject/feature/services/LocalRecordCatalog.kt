@@ -171,7 +171,7 @@ object LocalRecordCatalog {
     private fun JsonObject.number(key: String): Double? = (this[key] as? JsonPrimitive)?.doubleOrNull?.takeIf(Double::isFinite)
     private fun JsonObject.booleanText(key: String): String = when ((this[key] as? JsonPrimitive)?.booleanOrNull) { true -> "已完成"; false -> "未完成"; null -> "未记录" }
 
-    /** 与结果页徽标同一说法。 */
+    /** 与结果页徽标同一说法（统一四级结论：健康 / 低风险 / 中风险 / 高风险）。 */
     private fun badge(kind: String, level: String): String = when (level) {
         "UNKNOWN" -> "需要重测"
         else -> {
@@ -179,8 +179,8 @@ object LocalRecordCatalog {
             when (kind) {
                 "DRY_EYE" -> "干眼$label"
                 "PRESBYOPIA" -> "老视$label"
-                "COLOR_VISION" -> when (level) { "LOW" -> "色觉正常"; "UNCERTAIN" -> "色觉低风险"; "MEDIUM" -> "色觉可疑"; else -> "色觉异常可能" }
-                else -> when (level) { "LOW" -> "正常"; "UNCERTAIN" -> "低风险"; "MEDIUM" -> "可疑"; else -> "高度疑似" }
+                "COLOR_VISION" -> "色觉$label"
+                else -> label
             }
         }
     }
