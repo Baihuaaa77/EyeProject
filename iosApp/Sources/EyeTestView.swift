@@ -1149,9 +1149,7 @@ private struct SproutWateringAnswerPadView: View {
         let growthStage = Self.stageFor(correctCount)
         let wilted = (lastCorrect == false) && wrongCount > correctCount
         let isClean = mode == .clean
-        let optotypeColor = isClean ? EyeStyle.Game.Sprout.optotypeInk : EyeStyle.Game.Sprout.cloudWhite
         let headlineColor = EyeStyle.Game.Sprout.arrowDark
-        let centerBox = max(78, edge + 20)
 
         VStack(spacing: 10) {
             TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: reduceMotion)) { timeline in
@@ -1276,22 +1274,8 @@ private struct SproutWateringAnswerPadView: View {
                         }
 
                         // 中央视标区：按专家建议采用与标准版一致的纯白高对比留白圆环 + 纯黑 E 视标
-                        let fieldDiameter = ringDiameter(edge)
-                        ZStack {
-                            Circle()
-                                .fill(EyeStyle.optotypeField)
-                                .frame(width: fieldDiameter, height: fieldDiameter)
-                            Circle()
-                                .strokeBorder(EyeStyle.primary.opacity(visible ? 0.72 : 0.2), lineWidth: 2)
-                                .frame(width: fieldDiameter, height: fieldDiameter)
-                            if visible && edge > 0 {
-                                Canvas { ctx, sz in
-                                    Cartoon.tumblingE(ctx, color: EyeStyle.optotypeInk, center: CGPoint(x: sz.width * 0.5, y: sz.height * 0.5), edge: edge, direction: direction)
-                                }
-                                .frame(width: fieldDiameter, height: fieldDiameter)
-                            }
-                        }
-                        .padding(.top, 2)
+                        SproutFramedOptotypeView(edge: edge, direction: direction, visible: visible)
+                            .padding(.top, 2)
 
                         if isClean {
                             SproutCleanRulerTicks(distanceCm: targetCm)
@@ -1353,6 +1337,37 @@ private struct SproutWateringAnswerPadView: View {
 
             // 按专家建议：下方提供与标准版一致的顺手十字四方位方向键（跳过居中，点击/手势全兼容）
             StandardCrossAnswerKeysView(runtime: runtime)
+        }
+    }
+}
+
+/// 标准版同款纯白高对比留白圆环 + 纯黑 E 视标（独立子视图，避免 SwiftUI 复杂闭包类型推断超时）。
+private struct SproutFramedOptotypeView: View {
+    let edge: CGFloat
+    let direction: Int
+    let visible: Bool
+
+    var body: some View {
+        let fieldDiameter = ringDiameter(edge)
+        ZStack {
+            Circle()
+                .fill(EyeStyle.optotypeField)
+                .frame(width: fieldDiameter, height: fieldDiameter)
+            Circle()
+                .strokeBorder(EyeStyle.primary.opacity(visible ? 0.72 : 0.2), lineWidth: 2)
+                .frame(width: fieldDiameter, height: fieldDiameter)
+            if visible && edge > 0 {
+                Canvas { ctx, sz in
+                    Cartoon.tumblingE(
+                        ctx,
+                        color: EyeStyle.Game.Sprout.optotypeInk,
+                        center: CGPoint(x: sz.width * 0.5, y: sz.height * 0.5),
+                        edge: edge,
+                        direction: direction
+                    )
+                }
+                .frame(width: fieldDiameter, height: fieldDiameter)
+            }
         }
     }
 }
