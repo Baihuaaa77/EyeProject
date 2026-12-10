@@ -129,4 +129,34 @@ final class StrabismusLabSmokeTests: XCTestCase {
         XCTAssertNil(decoded.mode)
         XCTAssertNil(decoded.chipSlotMap)
     }
+
+    func testEccentricRulerTargetsAndMetaRoundTrip() throws {
+        // 9 档偏心注视标尺：0Δ + L10/L20/L30/L40 + R10/R20/R30/R40（33 cm 对应每 10Δ = 3.3 cm）
+        XCTAssertEqual(DatasetRulerTarget.allCases.count, 9)
+        XCTAssertEqual(DatasetRulerTarget.center0.nominalPd, 0)
+        XCTAssertEqual(DatasetRulerTarget.center0.offsetXCm, 0.0, accuracy: 0.001)
+        XCTAssertEqual(DatasetRulerTarget.left10.nominalPd, -10)
+        XCTAssertEqual(DatasetRulerTarget.left10.offsetXCm, -3.3, accuracy: 0.001)
+        XCTAssertEqual(DatasetRulerTarget.right40.nominalPd, 40)
+        XCTAssertEqual(DatasetRulerTarget.right40.offsetXCm, 13.2, accuracy: 0.001)
+
+        let meta = DatasetSampleMeta.EccentricRulerMeta(
+            enabled: true,
+            targetId: DatasetRulerTarget.left20.rawValue,
+            nominalPd: DatasetRulerTarget.left20.nominalPd,
+            offsetXCm: DatasetRulerTarget.left20.offsetXCm,
+            stripWidthMm: StrabismusLabStore.datasetRulerStripWidthMm,
+            stripMount: "SCREEN_FRONT",
+            depthExtraCm: 0.0,
+            meanYawDeg: -0.4,
+            maxAbsYawDeg: 1.8
+        )
+        let encoded = try JSONEncoder().encode(meta)
+        let decoded = try JSONDecoder().decode(DatasetSampleMeta.EccentricRulerMeta.self, from: encoded)
+        XCTAssertTrue(decoded.enabled)
+        XCTAssertEqual(decoded.targetId, "L20")
+        XCTAssertEqual(decoded.nominalPd, -20)
+        XCTAssertEqual(decoded.stripWidthMm, 10.0, accuracy: 0.001)
+        XCTAssertEqual(decoded.depthExtraCm, 0.0, accuracy: 0.001)
+    }
 }

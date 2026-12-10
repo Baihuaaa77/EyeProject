@@ -66,6 +66,90 @@ enum DatasetPrismBase: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+/// 横置标尺纸条偏心注视 9 档标准真值刻度（贴于屏幕正面中央 1.0 cm 虚线带内，33.0 cm 下精确对应 0 / ±10 / ±20 / ±30 / ±40Δ）。
+enum DatasetRulerTarget: String, CaseIterable, Identifiable, Codable {
+    case center0 = "C0"
+    case left10 = "L10"
+    case left20 = "L20"
+    case left30 = "L30"
+    case left40 = "L40"
+    case right10 = "R10"
+    case right20 = "R20"
+    case right30 = "R30"
+    case right40 = "R40"
+
+    var id: String { rawValue }
+
+    /// 受试者视角水平标称棱镜度（负 = 左侧刻度，正 = 右侧刻度）。
+    var nominalPd: Int {
+        switch self {
+        case .center0: return 0
+        case .left10: return -10
+        case .left20: return -20
+        case .left30: return -30
+        case .left40: return -40
+        case .right10: return 10
+        case .right20: return 20
+        case .right30: return 30
+        case .right40: return 40
+        }
+    }
+
+    /// 标尺刻度相对屏幕横向中心线的物理偏移量（cm，33.0 cm × P / 100）。
+    var offsetXCm: Double {
+        Double(nominalPd) * 0.33
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .center0: return "0Δ"
+        case .left10: return "L10Δ"
+        case .left20: return "L20Δ"
+        case .left30: return "L30Δ"
+        case .left40: return "L40Δ"
+        case .right10: return "R10Δ"
+        case .right20: return "R20Δ"
+        case .right30: return "R30Δ"
+        case .right40: return "R40Δ"
+        }
+    }
+
+    var detailLabel: String {
+        switch self {
+        case .center0: return "正中 0 刻度（0.0 cm）"
+        case .left10: return "左侧 10Δ（-3.3 cm）"
+        case .left20: return "左侧 20Δ（-6.6 cm）"
+        case .left30: return "左侧 30Δ（-9.9 cm）"
+        case .left40: return "左侧 40Δ（-13.2 cm）"
+        case .right10: return "右侧 10Δ（+3.3 cm）"
+        case .right20: return "右侧 20Δ（+6.6 cm）"
+        case .right30: return "右侧 30Δ（+9.9 cm）"
+        case .right40: return "右侧 40Δ（+13.2 cm）"
+        }
+    }
+
+    var folderSlug: String {
+        switch self {
+        case .center0: return "_gaze00"
+        default: return "_gaze\(rawValue)"
+        }
+    }
+
+    var spokenPrompt: String {
+        switch self {
+        case .center0: return "请看纸条正中零刻度，保持头部不动"
+        case .left10: return "请只转眼球看左侧 10 棱镜度刻度，保持头部不动"
+        case .left20: return "请只转眼球看左侧 20 棱镜度刻度，保持头部不动"
+        case .left30: return "请只转眼球看左侧 30 棱镜度刻度，保持头部不动"
+        case .left40: return "请只转眼球看左侧 40 棱镜度刻度，保持头部不动"
+        case .right10: return "请只转眼球看右侧 10 棱镜度刻度，保持头部不动"
+        case .right20: return "请只转眼球看右侧 20 棱镜度刻度，保持头部不动"
+        case .right30: return "请只转眼球看右侧 30 棱镜度刻度，保持头部不动"
+        case .right40: return "请只转眼球看右侧 40 棱镜度刻度，保持头部不动"
+        }
+    }
+}
+
 /// 16 档标准水平三棱镜排常用诱导度数（Δ）。
 let datasetPrismPowerPresetsPd: [Int] = [4, 6, 8, 10, 12, 14, 16, 18, 20, 25, 30, 35, 40]
 
@@ -202,6 +286,19 @@ struct DatasetSampleMeta: Codable {
         let switchHostTimeMs: Int64?
     }
 
+    /// 可选横置标尺纸条偏心注视真值元数据（纸条宽 10 mm，直接粘于屏幕正面虚线带内，与屏幕严格共面）。
+    struct EccentricRulerMeta: Codable {
+        let enabled: Bool
+        let targetId: String
+        let nominalPd: Int
+        let offsetXCm: Double
+        let stripWidthMm: Double
+        let stripMount: String
+        let depthExtraCm: Double
+        let meanYawDeg: Double?
+        let maxAbsYawDeg: Double?
+    }
+
     let schemaVersion: String
     let sampleId: String
     let subjectId: String
@@ -230,6 +327,13 @@ struct DatasetSampleMeta: Codable {
     let createdAtIso: String
     let prismInduction: PrismInductionMeta?
     let dualPositionPilot: DualPositionPilotMeta?
+    let distanceSource: String?
+    let eccentricRuler: EccentricRulerMeta?
+
+    var rulerShortTag: String? {
+        guard let r = eccentricRuler, r.enabled else { return nil }
+        return "标尺 \(r.targetId == "C0" ? "0Δ" : "\(r.targetId)Δ")"
+    }
 
     var prismShortTag: String? {
         guard let p = prismInduction, p.enabled, p.powerPd > 0 else { return nil }

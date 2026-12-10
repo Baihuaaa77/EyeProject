@@ -40,6 +40,8 @@ final class StrabismusLabVideoRecorder {
         let activeLightSlot: Int?
         let activeLightOffsetXMm: Double?
         let activeLightOffsetYMm: Double?
+        let trueDepthCm: Float?
+        let distanceSource: String?
 
         init(
             hostTimeMs: Int64,
@@ -63,7 +65,9 @@ final class StrabismusLabVideoRecorder {
             stage: String?,
             activeLightSlot: Int? = nil,
             activeLightOffsetXMm: Double? = nil,
-            activeLightOffsetYMm: Double? = nil
+            activeLightOffsetYMm: Double? = nil,
+            trueDepthCm: Float? = nil,
+            distanceSource: String? = nil
         ) {
             self.hostTimeMs = hostTimeMs
             self.sourceTimestampMs = sourceTimestampMs
@@ -87,6 +91,8 @@ final class StrabismusLabVideoRecorder {
             self.activeLightSlot = activeLightSlot
             self.activeLightOffsetXMm = activeLightOffsetXMm
             self.activeLightOffsetYMm = activeLightOffsetYMm
+            self.trueDepthCm = trueDepthCm
+            self.distanceSource = distanceSource
         }
     }
 
@@ -412,7 +418,7 @@ final class StrabismusLabVideoRecorder {
         for (idx, s) in stamps.enumerated() {
             let t = s.telemetry
             let line = """
-            {"videoFrameIndex":\(idx),"ptsMs":\(s.ptsMs),"engineFrameIndex":\(s.frameIndex),"stage":\(snum(t?.stage)),"hostTimeMs":\(inum(t?.hostTimeMs)),"sourceTimestampMs":\(inum(t?.sourceTimestampMs)),"exposureSec":\(dnum(t?.exposureSec)),"exposureLocked":\((t?.exposureLocked ?? false) ? "true" : "false"),"distanceCm":\(num(t?.distanceCm)),"rawDistanceCm":\(num(t?.rawDistanceCm)),"fps":\(num(t?.fps)),"sourceWidth":\(sourceWidth),"sourceHeight":\(sourceHeight),"videoWidth":\(videoWidth),"videoHeight":\(videoHeight),"yawDeg":\(num(t?.yawDeg)),"pitchDeg":\(num(t?.pitchDeg)),"rollDeg":\(num(t?.rollDeg)),"leftIrisX":\(num(t?.leftIrisX)),"leftIrisY":\(num(t?.leftIrisY)),"leftIrisDiameterPx":\(num(t?.leftIrisDiameterPx)),"rightIrisX":\(num(t?.rightIrisX)),"rightIrisY":\(num(t?.rightIrisY)),"rightIrisDiameterPx":\(num(t?.rightIrisDiameterPx)),"stimulusIntensity":\(num(t?.stimulusIntensity)),"stimulusCode":\(dnum(t?.stimulusCode)),"activeLightSlot":\(intOpt(t?.activeLightSlot)),"activeLightOffsetXMm":\(dnum(t?.activeLightOffsetXMm)),"activeLightOffsetYMm":\(dnum(t?.activeLightOffsetYMm))}
+            {"videoFrameIndex":\(idx),"ptsMs":\(s.ptsMs),"engineFrameIndex":\(s.frameIndex),"stage":\(snum(t?.stage)),"hostTimeMs":\(inum(t?.hostTimeMs)),"sourceTimestampMs":\(inum(t?.sourceTimestampMs)),"exposureSec":\(dnum(t?.exposureSec)),"exposureLocked":\((t?.exposureLocked ?? false) ? "true" : "false"),"distanceCm":\(num(t?.distanceCm)),"rawDistanceCm":\(num(t?.rawDistanceCm)),"trueDepthCm":\(num(t?.trueDepthCm)),"distanceSource":\(snum(t?.distanceSource)),"fps":\(num(t?.fps)),"sourceWidth":\(sourceWidth),"sourceHeight":\(sourceHeight),"videoWidth":\(videoWidth),"videoHeight":\(videoHeight),"yawDeg":\(num(t?.yawDeg)),"pitchDeg":\(num(t?.pitchDeg)),"rollDeg":\(num(t?.rollDeg)),"leftIrisX":\(num(t?.leftIrisX)),"leftIrisY":\(num(t?.leftIrisY)),"leftIrisDiameterPx":\(num(t?.leftIrisDiameterPx)),"rightIrisX":\(num(t?.rightIrisX)),"rightIrisY":\(num(t?.rightIrisY)),"rightIrisDiameterPx":\(num(t?.rightIrisDiameterPx)),"stimulusIntensity":\(num(t?.stimulusIntensity)),"stimulusCode":\(dnum(t?.stimulusCode)),"activeLightSlot":\(intOpt(t?.activeLightSlot)),"activeLightOffsetXMm":\(dnum(t?.activeLightOffsetXMm)),"activeLightOffsetYMm":\(dnum(t?.activeLightOffsetYMm))}
             """
             lines.append(line)
         }
