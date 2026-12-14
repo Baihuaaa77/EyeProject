@@ -51,8 +51,8 @@ struct EyeTestView: View {
             }
             GeometryReader { viewport in
                 if let step = preparationStep {
-                    TestStepLayout {
-                        stepContent(step)
+                    TestStepLayout(cameraSetup: step == .setup) {
+                        stepContent(step, viewport: viewport.size)
                         if let issue = runtime.error ?? runtime.cameraNote, !issue.isEmpty {
                             TestNotice(text: issue)
                         } else if step != .openCue && step != .calibration && warningText != ScreeningInstructions.shared.pushReady &&
@@ -302,11 +302,15 @@ struct EyeTestView: View {
         }
     }
 
-    @ViewBuilder private func stepContent(_ step: PreparationStep) -> some View {
+    @ViewBuilder private func stepContent(_ step: PreparationStep, viewport: CGSize) -> some View {
         switch step {
         case .setup:
             if runtime.kind == "DRY_EYE" || runtime.kind == "PRESBYOPIA" {
+                // 顶栏以下优先保留完整取景和底部操作，短屏将小芽与水滴移到文字两侧。
+                let cameraWidth = min(HeadAndShoulders.maxWidth, viewport.width - EyeSpacing.gutter * 2)
+                let remaining = viewport.height - cameraWidth / HeadAndShoulders.previewAspect
                 SproutSetupCardView(
+                    compact: remaining < 390,
                     title: runtime.kind == "DRY_EYE" ? "戴眼镜" : "近视力浇水挑战",
                     distanceCm: runtime.number("distanceCm"),
                     targetCm: 40,
@@ -323,7 +327,7 @@ struct EyeTestView: View {
                     faceDetected: runtime.bool("faceDetected")
                 )
             }
-            HeadAlignmentGuideView(runtime: runtime, aspect: 1.6)
+            HeadAlignmentGuideView(runtime: runtime)
         case .colorSetup:
             TestStepCue(symbol: "sun.max", text: "在明亮处测试")
             Text("关闭护眼和夜间模式，保持40cm").font(EyeStyle.body)
@@ -863,15 +867,17 @@ private struct PursuitDot: View {
 
 /// 转场保留测试顶栏和进度，正文独立滚动，按钮始终留在安全区内。
 private struct TestStepLayout<Content: View, Actions: View>: View {
+    var cameraSetup = false
     @ViewBuilder let content: Content
     @ViewBuilder let actions: Actions
 
     var body: some View {
         VStack(spacing: EyeSpacing.xs) {
             ScrollView {
-                VStack(spacing: EyeSpacing.lg) { content }
+                // 准备页把场景周围的空白让给预览，短屏上仍可滚动，操作区留在底部。
+                VStack(spacing: cameraSetup ? EyeSpacing.xs : EyeSpacing.lg) { content }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, EyeSpacing.xl)
+                    .padding(.vertical, cameraSetup ? EyeSpacing.xs : EyeSpacing.xl)
             }
             VStack(spacing: EyeSpacing.xs) { actions }
         }
@@ -998,6 +1004,7 @@ enum SproutBackdropMode { case scenic, clean }
 
 /// 湖景准备页展示距离读数和目标区间。
 private struct SproutSetupCardView: View {
+    let compact: Bool
     let title: String
     let distanceCm: Double
     let targetCm: Double
@@ -1024,11 +1031,11 @@ private struct SproutSetupCardView: View {
                 Canvas { ctx, size in
                     GameLandscape.bank.draw(ctx, size: size)
                     let w = size.width, h = size.height
-                    let sc = min(max(min(w, h) / 260, 0.95), 1.32)
+                    let sc = min(max(min(w, h) / 260, 0.55), 1.32)
                     let bounce: CGFloat = inRange ? 1 + 0.04 * sin(wave * 4 * .pi) : 1
                     SproutSceneRenderer.drawPottedSprout(
                         ctx,
-                        center: CGPoint(x: w * 0.44, y: h * 0.69),
+                        center: CGPoint(x: w * (compact ? 0.13 : 0.44), y: h * (compact ? 0.62 : 0.69)),
                         scale: sc,
                         growthStage: inRange ? 2 : 1,
                         wilted: false,
@@ -1038,14 +1045,16 @@ private struct SproutSetupCardView: View {
                     )
                     SproutSceneRenderer.drawDropletMascot(
                         ctx,
-                        center: CGPoint(x: w * 0.76, y: h * 0.635 + sin(wave * 2 * .pi) * 4),
+                        center: CGPoint(x: w * (compact ? 0.87 : 0.76), y: h * (compact ? 0.52 : 0.635) + sin(wave * 2 * .pi) * 4),
                         radius: min(w, h) * 0.102,
                         cheer: inRange ? 0.42 : 0.08,
                         wave: wave
                     )
-                    SproutSceneRenderer.drawWaterDrop(ctx, center: CGPoint(x: w * 0.64, y: h * 0.37 + sin(wave * 2 * .pi) * 5), radius: 7.5)
-                    SproutSceneRenderer.drawWaterDrop(ctx, center: CGPoint(x: w * 0.74, y: h * 0.48 - sin(wave * 2 * .pi) * 4), radius: 5.8)
-                    if inRange {
+                    if !compact {
+                        SproutSceneRenderer.drawWaterDrop(ctx, center: CGPoint(x: w * 0.64, y: h * 0.37 + sin(wave * 2 * .pi) * 5), radius: 7.5)
+                        SproutSceneRenderer.drawWaterDrop(ctx, center: CGPoint(x: w * 0.74, y: h * 0.48 - sin(wave * 2 * .pi) * 4), radius: 5.8)
+                    }
+                    if inRange && !compact {
                         SproutSceneRenderer.drawFourPointStar(ctx, center: CGPoint(x: w * 0.30, y: h * 0.40), radius: 5.5 + 2 * sin(wave * 4 * .pi), color: EyeStyle.Game.Sprout.skySunWarm.opacity(0.92))
                     }
                 }
@@ -1074,7 +1083,7 @@ private struct SproutSetupCardView: View {
                         )
                     }
 
-                    Spacer(minLength: 100)
+                    Spacer(minLength: compact ? 24 : 100)
 
                     Canvas { ctx, sz in
                         let trackY = sz.height * 0.5
@@ -1116,7 +1125,7 @@ private struct SproutSetupCardView: View {
                             .strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.22), lineWidth: 0.8)
                     }
                 }
-                .padding(16)
+                .padding(compact ? EyeSpacing.xs : EyeSpacing.md)
             }
         }
         .accessibilityElement(children: .combine)
@@ -2597,23 +2606,27 @@ private struct StarlightFireflyReticleView: View {
     }
 }
 
-/// 轮廓只供对位，前摄预览复用检测会话，不改变测量帧、镜像或判定规则。
-private struct HeadAndShoulders: Shape {
+/// 前摄按宽度铺满并居中裁切。以 40 cm 取景为参考，头部约占画面宽度的一半，眼睛落在略高于中线的位置。
+struct HeadAndShoulders: Shape {
+    static let previewAspect: CGFloat = 7.0 / 6.0
+    static let maxWidth: CGFloat = 420
+
     func path(in rect: CGRect) -> Path {
-        let height = min(rect.height, rect.width)
         func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.midX + x * height, y: rect.midY + (y - 0.5) * height)
+            CGPoint(x: rect.midX + x * rect.width, y: rect.minY + y * rect.height)
         }
         var path = Path()
-        path.move(to: point(-0.46, 0.98))
-        path.addCurve(to: point(-0.11, 0.64), control1: point(-0.44, 0.68), control2: point(-0.18, 0.74))
-        path.addLine(to: point(-0.11, 0.56))
-        path.addCurve(to: point(-0.21, 0.29), control1: point(-0.18, 0.5), control2: point(-0.21, 0.4))
-        path.addCurve(to: point(0, 0.05), control1: point(-0.21, 0.13), control2: point(-0.14, 0.05))
-        path.addCurve(to: point(0.21, 0.29), control1: point(0.14, 0.05), control2: point(0.21, 0.13))
-        path.addCurve(to: point(0.11, 0.56), control1: point(0.21, 0.4), control2: point(0.18, 0.5))
-        path.addLine(to: point(0.11, 0.64))
-        path.addCurve(to: point(0.46, 0.98), control1: point(0.18, 0.74), control2: point(0.44, 0.68))
+        path.move(to: point(-0.47, 1.03))
+        path.addCurve(to: point(-0.175, 0.735), control1: point(-0.45, 0.79), control2: point(-0.32, 0.835))
+        path.addCurve(to: point(-0.16, 0.68), control1: point(-0.16, 0.725), control2: point(-0.16, 0.70))
+        path.addCurve(to: point(-0.225, 0.535), control1: point(-0.205, 0.64), control2: point(-0.22, 0.58))
+        path.addCurve(to: point(-0.255, 0.39), control1: point(-0.25, 0.515), control2: point(-0.26, 0.44))
+        path.addCurve(to: point(0, 0.035), control1: point(-0.28, 0.14), control2: point(-0.235, 0.035))
+        path.addCurve(to: point(0.255, 0.39), control1: point(0.235, 0.035), control2: point(0.28, 0.14))
+        path.addCurve(to: point(0.225, 0.535), control1: point(0.26, 0.44), control2: point(0.25, 0.515))
+        path.addCurve(to: point(0.16, 0.68), control1: point(0.22, 0.58), control2: point(0.205, 0.64))
+        path.addCurve(to: point(0.175, 0.735), control1: point(0.16, 0.70), control2: point(0.16, 0.725))
+        path.addCurve(to: point(0.47, 1.03), control1: point(0.32, 0.835), control2: point(0.45, 0.79))
         return path
     }
 }
@@ -2622,7 +2635,6 @@ struct HeadAlignmentGuideView: View {
     @ObservedObject var runtime: EyeRuntime
     var yawLimit: Double = 20
     var pitchLimit: Double = 20
-    var aspect: CGFloat = 1.2
 
     private var faceCenterX: Double? { (runtime.state["faceCenterX"] as? NSNumber)?.doubleValue }
     private var faceCenterY: Double? { (runtime.state["faceCenterY"] as? NSNumber)?.doubleValue }
@@ -2641,8 +2653,8 @@ struct HeadAlignmentGuideView: View {
 
     var body: some View {
         Rectangle().fill(EyeStyle.ink)
-            .aspectRatio(aspect, contentMode: .fit)
-            .frame(maxHeight: 340)
+            .aspectRatio(HeadAndShoulders.previewAspect, contentMode: .fit)
+            .frame(maxWidth: HeadAndShoulders.maxWidth)
             .overlay { LivePreview(view: runtime.previewView) }
             .overlay(alignment: .bottom) {
                 LinearGradient(colors: [.clear, EyeStyle.ink.opacity(0.78)], startPoint: .top, endPoint: .bottom)

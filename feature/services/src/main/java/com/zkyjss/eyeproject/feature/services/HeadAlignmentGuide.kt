@@ -6,10 +6,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -30,6 +31,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -45,6 +47,17 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
+
+internal const val ALIGNMENT_PREVIEW_ASPECT = 7f / 6f
+private val previewMaxWidth = 420.dp
+
+/** 短屏先收紧上方插图，保留头肩画面与测距提示。 */
+@Composable
+internal fun alignmentArtworkHeight(reserved: Dp, minimum: Dp): Dp {
+    val area = LocalTestViewport.current ?: return Dp.Infinity
+    val previewHeight = minOf(area.width, previewMaxWidth) / ALIGNMENT_PREVIEW_ASPECT
+    return (area.height - previewHeight - reserved).coerceAtLeast(minimum)
+}
 
 /** 只镜像已经转正的相机预览，不改变分析帧、眼别或测距。未收到画面时留空，由页面处理权限和重试。 */
 @Composable
@@ -77,11 +90,12 @@ internal fun HeadAlignmentGuide(
     )
 
     Box(
-        modifier.fillMaxWidth().clip(EyeShapes.large)
-            .background(colors.surfaceVariant.copy(alpha = 0.72f)).padding(10.dp),
+        modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.fillMaxWidth().height(188.dp).clip(EyeShapes.medium).background(colors.cameraSurface),
+            Modifier.widthIn(max = previewMaxWidth).fillMaxWidth().aspectRatio(ALIGNMENT_PREVIEW_ASPECT)
+                .clip(EyeShapes.large).background(colors.cameraSurface),
         ) {
             frame?.let { image ->
                 Image(
@@ -123,25 +137,25 @@ internal fun HeadAlignmentGuide(
     }
 }
 
-/** 沿左肩、颈部、耳廓、头顶到右肩连续描边。窄屏只收小横向跨度，两端都伸出底边。 */
-private fun headAndShoulders(size: Size): Path = Path().apply {
-    val cx = size.width / 2f
+/** 前摄按宽度铺满并居中裁切。以 40 cm 取景为参考，头部约占画面宽度的一半，眼睛略高于中线。 */
+internal fun headAndShoulders(size: Size): Path = Path().apply {
+    val w = size.width
     val h = size.height
-    val w = minOf(h, size.width / 1.32f)
+    val cx = w / 2f
     fun curve(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) =
         cubicTo(cx + x1 * w, y1 * h, cx + x2 * w, y2 * h, cx + x3 * w, y3 * h)
 
-    moveTo(cx - 0.64f * w, 1.04f * h)
-    curve(-0.62f, 0.80f, -0.45f, 0.83f, -0.18f, 0.71f)
-    curve(-0.12f, 0.68f, -0.12f, 0.65f, -0.12f, 0.59f)
-    curve(-0.17f, 0.55f, -0.20f, 0.50f, -0.21f, 0.44f)
-    curve(-0.26f, 0.43f, -0.28f, 0.31f, -0.23f, 0.32f)
-    curve(-0.24f, 0.15f, -0.17f, 0.05f, 0f, 0.05f)
-    curve(0.17f, 0.05f, 0.24f, 0.15f, 0.23f, 0.32f)
-    curve(0.28f, 0.31f, 0.26f, 0.43f, 0.21f, 0.44f)
-    curve(0.20f, 0.50f, 0.17f, 0.55f, 0.12f, 0.59f)
-    curve(0.12f, 0.65f, 0.12f, 0.68f, 0.18f, 0.71f)
-    curve(0.45f, 0.83f, 0.62f, 0.80f, 0.64f, 1.04f)
+    moveTo(cx - 0.47f * w, 1.03f * h)
+    curve(-0.45f, 0.79f, -0.32f, 0.835f, -0.175f, 0.735f)
+    curve(-0.16f, 0.725f, -0.16f, 0.70f, -0.16f, 0.68f)
+    curve(-0.205f, 0.64f, -0.22f, 0.58f, -0.225f, 0.535f)
+    curve(-0.25f, 0.515f, -0.26f, 0.44f, -0.255f, 0.39f)
+    curve(-0.28f, 0.14f, -0.235f, 0.035f, 0f, 0.035f)
+    curve(0.235f, 0.035f, 0.28f, 0.14f, 0.255f, 0.39f)
+    curve(0.26f, 0.44f, 0.25f, 0.515f, 0.225f, 0.535f)
+    curve(0.22f, 0.58f, 0.205f, 0.64f, 0.16f, 0.68f)
+    curve(0.16f, 0.70f, 0.16f, 0.725f, 0.175f, 0.735f)
+    curve(0.32f, 0.835f, 0.45f, 0.79f, 0.47f, 1.03f)
 }
 
 /** 订阅同一前置相机的分析帧。只保留最新一帧，离开前台、相机报错或停帧时清除预览。 */

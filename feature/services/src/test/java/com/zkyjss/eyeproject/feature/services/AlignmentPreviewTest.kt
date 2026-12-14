@@ -1,21 +1,44 @@
 package com.zkyjss.eyeproject.feature.services
 
 import android.graphics.Bitmap
+import android.graphics.Region
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.asAndroidPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** 观察者只借用原图，退出回调后相机可立即回收它。 */
+/** 验证前摄预览的取景范围和帧的独立生命周期。 */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AlignmentPreviewTest {
+    @Test fun guideLeavesRoomForHeadAndShouldersAtFortyCm() {
+        // 40 cm 真机取景中头宽约为画面的 47%，预览横向铺满，上下居中裁切。
+        for (width in listOf(280, 353, 420)) {
+            val height = width / ALIGNMENT_PREVIEW_ASPECT
+            val guide = Region().apply {
+                setPath(headAndShoulders(Size(width.toFloat(), height)).asAndroidPath(),
+                    Region(0, 0, width, height.toInt()))
+            }
+            fun inside(x: Float, y: Float) = guide.contains((x * width).toInt(), (y * height).toInt())
+            assertTrue(height >= width * 0.82f)
+            assertTrue(inside(0.5f, 0.06f))
+            for (side in listOf(-1f, 1f)) {
+                assertTrue(inside(0.5f + side * 0.235f, 0.42f))
+                assertFalse(inside(0.5f + side * 0.30f, 0.42f))
+                assertTrue(inside(0.5f + side * 0.36f, 0.94f))
+            }
+        }
+    }
+
     @Test fun previewOwnsItsPixelsEvenWhenNoResizingIsNeeded() {
         val source = Bitmap.createBitmap(360, 480, Bitmap.Config.ARGB_8888)
         val preview = checkNotNull(source.copyForAlignment())

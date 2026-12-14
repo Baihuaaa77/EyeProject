@@ -125,9 +125,9 @@ internal fun SproutSetupCard(
         ) {
             val w = size.width
             val h = size.height
-            val sc = (min(w, h) / 260f).coerceIn(0.95f * density, 1.32f * density)
+            val sc = (min(w, h) / 260f).coerceIn(0.5f * density, 1.32f * density)
             drawPottedSprout(
-                center = Offset(w * 0.44f, h * 0.69f),
+                center = Offset(w * 0.44f, maxOf(h * 0.69f, 60.dp.toPx() + 88f * sc)),
                 scale = sc,
                 growthStage = if (inRange) 2 else 1,
                 wilted = false,

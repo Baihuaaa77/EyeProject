@@ -202,6 +202,8 @@ class ServiceVisualTest {
             source.recycle()
         }
         image.assertIsDisplayed()
+        val bounds = image.fetchSemanticsNode().boundsInRoot
+        assertEquals(ALIGNMENT_PREVIEW_ASPECT, bounds.width / bounds.height, 0.01f)
         compose.onNodeWithText("请正对手机").assertIsDisplayed()
         compose.runOnIdle { errors.single()(IllegalStateException("模拟相机中断")) }
         image.assertDoesNotExist()
@@ -210,6 +212,23 @@ class ServiceVisualTest {
             assertTrue(frames.isEmpty())
             assertTrue(errors.isEmpty())
         }
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp-mdpi")
+    fun tallerPreviewKeepsAlignmentCueAndStartVisible() {
+        compose.setContent {
+            EyeProjectTheme {
+                TestSessionLayout("干眼自测", {}, {}, centered = false,
+                    actions = { TestActions("开始测试", {}) }) {
+                    SetupGate(DryEyeTestUiState(faceDetected = true, distanceCm = 41f, gateReady = true))
+                }
+            }
+        }
+        val cue = compose.onNodeWithText("请正对手机").assertIsDisplayed()
+        compose.onNodeWithText("距离合适").assertIsDisplayed()
+        val start = compose.onNodeWithText("开始测试").assertIsDisplayed()
+        assertTrue(cue.fetchSemanticsNode().boundsInRoot.bottom < start.fetchSemanticsNode().boundsInRoot.top)
+        capture("dry-eye-setup-small")
     }
 
     @Test fun dryEyeGateAndDetails() {
