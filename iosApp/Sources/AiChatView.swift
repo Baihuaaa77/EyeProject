@@ -81,7 +81,7 @@ struct AiChatPage: View {
             NavigationStack {
                 SubPage(title: "今日护眼参考") {
                     AiAdviceView()
-                    Text("根据您的用眼情况与感受生成护眼参考，不能替代医生诊断。")
+                    Text("建议仅供参考，不能代替医生诊断。")
                         .font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.secondary)
                 }.toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { referenceOpen = false } } }
             }
@@ -246,7 +246,7 @@ private struct EyechoIntro: View {
             }
             Text("Eyecho").font(EyeStyle.body)
             Text("你好，我是爱科").font(EyeStyle.title)
-            Text("根据您的用眼情况与感受生成护眼参考，不能替代医生诊断。")
+            Text("建议仅供参考，不能代替医生诊断。")
                 .font(EyeStyle.chatBody).fixedSize(horizontal: false, vertical: true)
         }
         .multilineTextAlignment(.center)

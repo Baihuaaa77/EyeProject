@@ -66,15 +66,15 @@ internal fun GuideStage(scene: GuideScene, phase: () -> Float, description: Stri
 /** 文字按步骤更新，连续移动只在画布绘制阶段读取，避免整卡逐帧重组。 */
 internal fun guideDiagramLabel(motion: GuideMotion, phase: Float): String = when (motion) {
     GuideMotion.POSTURE -> "调整到提示距离"
-    GuideMotion.ACUITY -> if ((phase * 5).toInt() == 2) "超时后视标变大" else "2 秒内点选方向"
-    GuideMotion.FVA -> if (phase < 0.68f) "自然眨眼 · 辨认 E" else "保持睁眼 · 辨认 E"
+    GuideMotion.ACUITY -> if ((phase * 5).toInt() == 2) "超时后视标变大" else "${ScreeningInstructions.trialWindow}内选方向"
+    GuideMotion.FVA -> if (phase < 0.68f) "自然眨眼" else "确认后睁眼"
     GuideMotion.NEAR -> "看 E · 点选方向"
     GuideMotion.MOVE -> if (phase < 0.68f) "慢慢移近" else "持续模糊时确认"
     GuideMotion.CURVE -> "${PresbyopiaProtocol.CURVE_DISTANCES[when { phase < 0.34f -> 0; phase < 0.68f -> 1; else -> 2 }].toInt()} cm"
     GuideMotion.SWITCH -> if (phase < 0.3f || phase >= 0.7f) "远处停稳作答" else "近处停稳作答"
-    GuideMotion.FIXATE -> "看圆点 · 头不动"
+    GuideMotion.FIXATE -> "看准星 · 头不动"
     GuideMotion.FOLLOW -> "跟随圆点 · 头不动"
-    GuideMotion.FAR -> "越过手机看 6 米外"
+    GuideMotion.FAR -> ScreeningInstructions.farTarget
     else -> ""
 }
 

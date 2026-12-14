@@ -7,6 +7,45 @@ enum GestureAnswerPreference {
     static var isEnabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? defaultEnabled }
 }
 
+/// 与测试设置共用同一份作答选择。移近只接受开始和模糊两个口令。
+struct AnswerOptionsView: View {
+    @ObservedObject var voice: EyeVoice
+    @Binding var useVoice: Bool
+    var moving = false
+    var showGesture = true
+    @AppStorage(GestureAnswerPreference.key) private var gestures = GestureAnswerPreference.defaultEnabled
+
+    private var hint: String {
+        if !voice.answersEnabled { return "可在设置里开启语音辅助" }
+        if voice.answerUnavailable { return "语音不可用，可点按" }
+        return moving ? "说「开始」或「模糊」" : "说方向或「看不清」"
+    }
+
+    private var voiceSwitch: some View {
+        SwitchRow(title: "本次语音作答", isOn: Binding(
+            get: { voice.answersEnabled && useVoice && voice.authorized },
+            set: { selected in
+                if !selected {
+                    useVoice = false
+                    voice.cancelVoiceAnswer()
+                } else if voice.authorized {
+                    useVoice = true
+                } else {
+                    useVoice = false
+                    voice.requestPermission { allowed in useVoice = allowed && voice.answersEnabled }
+                }
+            }
+        ), subtitle: hint, divider: false, enabled: voice.answersEnabled)
+    }
+
+    var body: some View {
+        voiceSwitch
+        if showGesture && !moving {
+            SwitchRow(title: "手势作答", isOn: $gestures, subtitle: "食指或拇指指向开口", divider: false)
+        }
+    }
+}
+
 /// 「系统设置」完整页面（不用系统底部弹窗）：反馈、语音；从顶层页右上角齿轮进入时页面底部还有「关于」（应用图标、版本与免责声明）。
 /// 测试进行中以全屏呈现（[inTest]），右上角「完成」返回测试。与安卓 SystemSettingsScreen / TestSettingsPage 同一排版与文案。
 struct SystemSettingsPage: View {
@@ -14,6 +53,7 @@ struct SystemSettingsPage: View {
     @ObservedObject var feedback: EyeFeedback
     var inTest = false
     var testVoiceAnswers: Binding<Bool>? = nil
+    var moving = false
     var showGestureAnswers = true
     var openAccount: () -> Void = {}
     var openPermissions: () -> Void = {}
@@ -41,13 +81,16 @@ struct SystemSettingsPage: View {
                 if feedback.hapticsEnabled { ListRow(title: "震动强度",value: "\(Int(feedback.hapticStrength*100))%") { editor = "震动强度" } }
             }
             ListGroup(title: "语音") {
-                SwitchRow(title: "语音辅助",isOn: Binding(get: { voice.enabled || voice.answersEnabled },set: { voice.enabled = $0; voice.answersEnabled = $0 }),subtitle: "播报与作答")
+                SwitchRow(title: "语音辅助", isOn: Binding(
+                    get: { voice.enabled || voice.answersEnabled },
+                    set: { enabled in
+                        if !enabled { testVoiceAnswers?.wrappedValue = false }
+                        voice.enabled = enabled
+                        voice.answersEnabled = enabled
+                    }
+                ), subtitle: "播报与作答")
                 if let testVoiceAnswers {
-                    SwitchRow(title: "本次使用语音作答", isOn: Binding(
-                        get: { voice.answersEnabled && testVoiceAnswers.wrappedValue },
-                        set: { testVoiceAnswers.wrappedValue = $0 }
-                    ))
-                    .disabled(!voice.answersEnabled)
+                    AnswerOptionsView(voice: voice, useVoice: testVoiceAnswers, moving: moving, showGesture: false)
                 }
                 if voice.enabled || voice.answersEnabled { ListRow(title: "声音与语速",divider: false) { editor = "声音与语速" } }
             }

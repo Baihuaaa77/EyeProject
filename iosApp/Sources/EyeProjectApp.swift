@@ -34,7 +34,7 @@ struct RecordsPage: View {
                 VStack(spacing: 10) {
                     IconTile(glyph: .document, tone: .primary, size: 56)
                     Text("还没有测试记录").font(EyeStyle.subtitle).foregroundStyle(EyeStyle.text)
-                    Text("在「服务」里做一次自测，结果会保存在这里。").font(EyeStyle.body).foregroundStyle(EyeStyle.secondary)
+                    Text("可在「服务」里自测").font(EyeStyle.body).foregroundStyle(EyeStyle.secondary)
                 }.padding(28).frame(maxWidth: .infinity).eyeGlass()
             }
             ForEach(records) { RecordRow(entry: $0) }

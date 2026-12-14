@@ -9,11 +9,11 @@ final class EyeVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published var enabled = UserDefaults.standard.object(forKey: "eye.speechEnabled") as? Bool ?? true {
         didSet { UserDefaults.standard.set(enabled, forKey: "eye.speechEnabled"); if !enabled { stop() } }
     }
-    /// 与安卓一致默认开启；首次进入测试时申请麦克风与语音识别权限，未授权则回退按钮作答。
+    /// 语音辅助偏好独立于本次作答选择，未授权时仍可点按。
     @Published var answersEnabled = UserDefaults.standard.object(forKey: "eye.answersEnabled") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(answersEnabled, forKey: "eye.answersEnabled")
-            if answersEnabled { requestPermission() } else { stopListening(); EyeAudioSession.activate(recording: false) }
+            if !answersEnabled { cancelVoiceAnswer() }
         }
     }
     /// 用户在设置里选的发声人；为空时自动挑选。
@@ -28,6 +28,7 @@ final class EyeVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         didSet { UserDefaults.standard.set(rate, forKey: "eye.speechRate") }
     }
     @Published private(set) var status = ""
+    @Published private(set) var answerUnavailable = false
     /// 正在说话时到来的非紧急提示：等这句说完再说最新的一条，避免逐句打断。
     private var queued: String?
     /// 识别到的文字与回声来源（正在或刚刚播报的文本）；返回 1 已作答、0 无指令、-1 回声。
@@ -39,9 +40,10 @@ final class EyeVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var hasTap = false
-    private var authorized = false
+    @Published private(set) var authorized = false
     private var wanted = false
     private var generation = 0
+    private var permissionGeneration = 0
     /// 播报结束后的回声保护截止时间。
     private var echoUntil = Date.distantPast
     private var retryAfter = Date.distantPast
@@ -51,24 +53,40 @@ final class EyeVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         authorized = SFSpeechRecognizer.authorizationStatus() == .authorized && AVAudioSession.sharedInstance().recordPermission == .granted
     }
 
-    /// 测试开始时调用：按是否语音作答确定会话类别，未决定的权限此时申请。
-    func prepareForTest() {
-        EyeAudioSession.activate(recording: answersEnabled && authorized)
-        if answersEnabled && !authorized { requestPermission() } else { describeRecognizer() }
+    /// 准备时只读授权，用户在引导页选择语音后再申请权限。
+    func prepareForTest(useVoice: Bool) {
+        authorized = SFSpeechRecognizer.authorizationStatus() == .authorized && AVAudioSession.sharedInstance().recordPermission == .granted
+        EyeAudioSession.activate(recording: useVoice && answersEnabled && authorized)
+        if authorized { answerUnavailable = false; describeRecognizer() }
     }
 
-    func requestPermission() {
+    /// 检查权限不启动录音。仅本次作答开关提供回调，关闭或退出后忽略迟到的授权。
+    func requestPermission(onResult: ((Bool) -> Void)? = nil) {
+        permissionGeneration += 1
+        let ticket = permissionGeneration
+        let resolve: (Bool) -> Void = { [weak self] allowed in
+            guard let self, self.permissionGeneration == ticket else { return }
+            self.authorized = allowed
+            self.answerUnavailable = !allowed
+            if allowed { self.describeRecognizer() }
+            else { self.status = "请在系统设置中允许麦克风和语音识别。" }
+            onResult?(allowed)
+        }
         SFSpeechRecognizer.requestAuthorization { [weak self] speech in
-            AVAudioSession.sharedInstance().requestRecordPermission { microphone in
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    self.authorized = speech == .authorized && microphone
-                    EyeAudioSession.activate(recording: self.answersEnabled && self.authorized)
-                    if self.authorized { self.describeRecognizer() }
-                    else { self.status = "未获得麦克风或语音识别权限，请在系统设置中允许，或用方向按钮作答。" }
+            DispatchQueue.main.async {
+                guard let self, self.permissionGeneration == ticket else { return }
+                guard speech == .authorized else { resolve(false); return }
+                AVAudioSession.sharedInstance().requestRecordPermission { microphone in
+                    DispatchQueue.main.async { resolve(microphone) }
                 }
             }
         }
+    }
+
+    func cancelVoiceAnswer() {
+        permissionGeneration += 1
+        setListening(false)
+        EyeAudioSession.activate(recording: false)
     }
 
     private func describeRecognizer() {
@@ -136,7 +154,11 @@ final class EyeVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     private func startListening() {
-        guard let recognizer = recognizer, recognizer.isAvailable else { return }
+        guard let recognizer, recognizer.isAvailable else {
+            if !answerUnavailable { answerUnavailable = true; status = "语音不可用，请点按" }
+            retryAfter = Date().addingTimeInterval(1)
+            return
+        }
         do {
             EyeAudioSession.activate(recording: true)
             let next = SFSpeechAudioBufferRecognitionRequest()
@@ -177,12 +199,19 @@ final class EyeVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                     }
                 }
             }
-            status = "正在听：说上、下、左、右；看不清就说「跳过」"
-        } catch { stopListening(); retryAfter = Date().addingTimeInterval(2); status = "麦克风启动失败，请使用按钮或重试" }
+            answerUnavailable = false
+            status = "正在听"
+        } catch {
+            stopListening()
+            retryAfter = Date().addingTimeInterval(2)
+            answerUnavailable = true
+            status = "麦克风启动失败，请点按"
+        }
     }
 
     func stopListening() {
         generation += 1; task?.cancel(); task = nil; request?.endAudio(); request = nil
+        if status == "正在听" { status = "" }
         if audio.isRunning { audio.stop() }
         if hasTap { audio.inputNode.removeTap(onBus: 0); hasTap = false }
     }
@@ -190,6 +219,7 @@ final class EyeVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     /// 退出测试：主线程只做停播报、取消识别这类即时操作；停录音引擎、移除收音、停用音频会话交给后台串行队列，
     /// 避免录音 I/O 未停就停用会话时主线程被阻塞（表现为退出测试后整页无响应）。
     func close() {
+        permissionGeneration += 1
         wanted = false; queued = nil; generation += 1
         synthesizer.stopSpeaking(at: .immediate)
         task?.cancel(); task = nil; request?.endAudio(); request = nil

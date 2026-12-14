@@ -371,19 +371,73 @@ class RuleRevisionTest {
         assertTrue(json["sections"]!!.jsonArray.isNotEmpty())
     }
 
+    @Test fun dryEyeEvidenceUsesActualOpenDuration() {
+        val report = DryEyeAssessment.evaluate(session(steadyTrials(), listOf(9f, 16f, 37f, 68f), 30.0), emptyMap())
+        val details = report.evidence.flatMap { it.details }
+        assertTrue(details.any { "坚持睁眼 ${DryEyeProtocol.OPEN_SECONDS} 秒内" in it })
+    }
+
+    @Test fun uncertainDryEyeOffersOnlyAvailableFollowUpActions() {
+        val report = DryEyeAssessment.evaluate(session(steadyTrials(), listOf(9f, 16f, 37f, 68f), 8.0), emptyMap())
+        val state = DryEyeTestUiState(phase = DryEyePhase.Result, report = report)
+        val view = assertNotNull(ResultReports.dryEye(state))
+        assertEquals(ScreeningRiskLevel.UNCERTAIN, view.level)
+        assertEquals("结果待确认", view.dataStatus)
+        assertTrue(view.readings.filter { it.label == "眨眼频率" || it.label == "最长睁眼时间" }
+            .all { it.verdict == "未测到" && it.value == "—" })
+        assertTrue("眨眼" in view.advice && "延长测试" in view.advice && "健康" !in view.advice)
+        val repeated = assertNotNull(ResultReports.dryEye(state.copy(afterRest = true, naturalSeconds = DryEyeProtocol.EXTENDED_NATURAL_SECONDS)))
+        assertTrue("延长" !in repeated.advice && "重新检测" in repeated.advice)
+    }
+
+    @Test fun invalidReportsExplainTheRecordedProblemAndKeepOriginalReasons() {
+        val session = session(steadyTrials(), emptyList(), 30.0).copy(distanceInRangeRatio = 0.2)
+        val dry = DryEyeAssessment.evaluate(session, emptyMap())
+        val view = assertNotNull(ResultReports.dryEye(DryEyeTestUiState(phase = DryEyePhase.Result, report = dry)))
+        assertEquals("需要重测", view.dataStatus)
+        assertTrue("40 厘米" in view.advice)
+        assertEquals(dry.validityReasons, view.problems)
+
+        val reasons = listOf("多距离视力有效距离不足 2 个")
+        val near = assertNotNull(ResultReports.screening(ScreeningState(step = ScreeningStep.RESULT,
+            riskLevel = ScreeningRiskLevel.UNKNOWN, findings = reasons)))
+        assertTrue("两个距离" in near.advice)
+        assertEquals(reasons, near.problems)
+        assertTrue(near.sections.none { section -> section.rows.any { "未通过" in it.value } })
+        assertEquals(null, near.highlight)
+    }
+
+    @Test fun missingEyePositionDoesNotReadAsAReassuringResult() {
+        val state = ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.RESULT)
+        val result = ScreeningAssessmentModel.strabismus(state, emptyList(), 0, 0)
+        val view = assertNotNull(ResultReports.screening(state.copy(riskLevel = result.riskLevel,
+            findings = result.findings, features = result.features, evidence = result.evidence)))
+        assertEquals("这次没能看清眼位", view.title)
+        assertTrue(view.readings.isEmpty())
+        assertTrue(view.userSections.none { section -> section.rows.any { "低风险" in it.value } })
+        assertTrue("重测" in view.dataStatus && "重新测试" in view.advice)
+        assertTrue(view.metrics.isEmpty())
+        val json = Json.parseToJsonElement(view.toRecordObject().toString()).jsonObject
+        assertEquals(view.dataStatus, json["dataStatus"]!!.jsonPrimitive.content)
+        assertEquals("UNCERTAIN", json["level"]!!.jsonPrimitive.content)
+        assertEquals("需要重测", json["badge"]!!.jsonPrimitive.content)
+        assertTrue(view.sections.any { section -> section.rows.any { it.label == "原始分级" && "低风险" in it.value } })
+        assertTrue(view.valid)
+    }
+
     @Test fun presbyopiaEyeAgeFromAmplitude() {
-        // 调节幅度 3.5 D → (18.5 − 3.5) / 0.3 = 50 岁；实际 44 岁 → 大 6 岁
+        // 仅解释调节幅度对应的参考年龄，不把与实际年龄的差值当作健康结论。
         val age = assertNotNull(ResultReports.eyeAge(mapOf("amplitude_d" to 3.5, "amplitude_age_years" to 50.0, "age_years" to 44.0)))
-        assertEquals("你的眼睛年龄", age.label)
+        assertEquals("看近调节年龄参考", age.label)
         assertEquals("约 50 岁", age.value)
-        assertTrue(age.note.startsWith("比实际年龄大 6 岁"))
-        assertTrue(ResultReports.eyeAge(mapOf("amplitude_d" to 3.5, "amplitude_age_years" to 50.0, "age_years" to 49.0))!!.note.startsWith("与实际年龄相当"))
+        assertTrue("不能代表" in age.note && "整体健康" in age.note)
+        assertEquals(age.note, ResultReports.eyeAge(mapOf("amplitude_d" to 3.5, "amplitude_age_years" to 50.0, "age_years" to 49.0))!!.note)
         // 近点比可测下限还近：只能给出上限
         val limit = PresbyopiaProtocol.MAX_AMPLITUDE_D
         val young = assertNotNull(ResultReports.eyeAge(mapOf("amplitude_d" to limit,
             "amplitude_age_years" to PresbyopiaProtocol.amplitudeAge(limit), "age_years" to 25.0)))
         assertTrue(young.value.startsWith("不超过"))
-        assertTrue(!young.note.contains("实际年龄"))
+        assertEquals(age.note, young.note)
         // 没做移近法（B / C 路径）就没有这一项
         assertEquals(null, ResultReports.eyeAge(mapOf("amplitude_d" to null, "amplitude_age_years" to null)))
     }

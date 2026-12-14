@@ -14,6 +14,7 @@ struct EyeTestView: View {
     @State private var diagnosticsOpen = false
     @State private var suspended = false
     @State private var confirmingExit = false
+    @State private var calibratingDistance = false
     @State private var darkControlsHeight: CGFloat = 230
     init(kind: String) { _runtime = StateObject(wrappedValue: EyeRuntime(kind: kind)) }
 #if SCREENSHOT_CAPTURE
@@ -49,7 +50,20 @@ struct EyeTestView: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
             GeometryReader { viewport in
-                if isRunning {
+                if let step = preparationStep {
+                    TestStepLayout {
+                        stepContent(step)
+                        if let issue = runtime.error ?? runtime.cameraNote, !issue.isEmpty {
+                            TestNotice(text: issue)
+                        } else if step != .openCue && step != .calibration && warningText != ScreeningInstructions.shared.pushReady &&
+                                    warningText != runtime.string("presbyopiaCoverHint") {
+                            TestNotice(text: warningText)
+                        }
+                    } actions: {
+                        stepActions(step)
+                    }
+                    .id(step)
+                } else if isRunning {
                     // 进行中的任务：放得下时舞台伸展占满剩余高度，避免卡片上下大片留白；放不下时滚动。
                     ViewThatFits(in: .vertical) {
                         pageContent.environment(\.stageFill, true).padding()
@@ -78,35 +92,17 @@ struct EyeTestView: View {
         }
         }.foregroundStyle(EyeStyle.text).tint(EyeStyle.primary)
             .overlay {
-                if phase == "OpenCue" {
-                    ZStack {
-                        EyeStyle.background.ignoresSafeArea()
-                        Panel {
-                            VStack(spacing: 14) {
-                                Text("即将进入：持续睁眼 · 15 秒").font(EyeStyle.subtitle)
-                                Text(runtime.string("instruction").isEmpty ? "先舒服眨两下眼，接下来尽量保持睁眼 15 秒并继续看 E 选方向" : runtime.string("instruction"))
-                                    .font(EyeStyle.title)
-                                    .foregroundStyle(EyeStyle.text)
-                                Text("准备好后点击下方按钮开始持续睁眼计时").font(EyeStyle.body).foregroundStyle(EyeStyle.secondary)
-                                Button("我明白了") { EyeHaptics.tap(); runtime.act("confirmOpenCue") }
-                                    .buttonStyle(EyeButtonStyle())
-                            }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
-                        }.padding(.horizontal, 16)
-                    }
-                }
-            }
-            .overlay {
                 if confirmingExit {
                     TestExitConfirm(diagnosticSaved: runtime.kind == "STRABISMUS", stay: { confirmingExit = false }, exit: { confirmingExit = false; runtime.close(); dismiss() })
                 }
             }
-            // 干眼测试中异常/后台暂停：盖住整页，恢复正常后点「继续测试」保留进度
+            // 暂停时遮住正式测量，恢复后保留进度。
             .overlay {
                 if runtime.bool("paused") {
-                    DryEyePauseView(reason: runtime.string("pauseReason"), ready: runtime.bool("gateReady"),
+                    DryEyePauseView(runtime: runtime, reason: runtime.string("pauseReason"), ready: runtime.bool("gateReady"),
                                     resume: { runtime.act("resumeBackground") }, stop: { runtime.act("restart") })
                 } else if runtime.bool("pausedForBackground") {
-                    DryEyePauseView(reason: "应用切到后台或熄屏，当前进度已保留", ready: true,
+                    DryEyePauseView(runtime: runtime, reason: "", ready: true,
                                     resume: { runtime.act("resumeBackground") }, stop: { runtime.act("restart") })
                 }
             }
@@ -116,7 +112,8 @@ struct EyeTestView: View {
             .fullScreenCover(isPresented: $settingsOpen) {
                 NavigationStack {
                     SystemSettingsPage(voice: runtime.voice, feedback: runtime.feedback, inTest: true,
-                        testVoiceAnswers: runtime.kind == "PRESBYOPIA" ? $runtime.voiceAnswersForThisTest : nil,
+                        testVoiceAnswers: ["DRY_EYE", "PRESBYOPIA"].contains(runtime.kind) ? $runtime.voiceAnswersForThisTest : nil,
+                        moving: phase == "PUSH_UP",
                         showGestureAnswers: ["DRY_EYE", "PRESBYOPIA"].contains(runtime.kind))
                 }.tint(EyeStyle.primary)
             }
@@ -144,7 +141,10 @@ struct EyeTestView: View {
                 runtime.close(); UIApplication.shared.isIdleTimerDisabled = previousIdleDisabled
                 if let value = brightness { UIScreen.main.brightness = value }
             }
-            .onChange(of: phase) { _ in UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to: nil,from: nil,for: nil) }
+            .onChange(of: phase) { _ in
+                calibratingDistance = false
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to: nil,from: nil,for: nil)
+            }
             .onChange(of: scenePhase) { phase in
 #if SCREENSHOT_CAPTURE
                 guard !captureOnly else { return }
@@ -210,13 +210,13 @@ struct EyeTestView: View {
                     runtime.prepare(pixelsPerMm: value)
                 }
                 if let session = OfflineSession(test: runtime.kind) {
-                    Button("无相机试玩") { practice = session }.buttonStyle(EyeButtonStyle(role: .secondary))
+                    Button("无相机试玩 · 不存记录") { practice = session }.buttonStyle(EyeButtonStyle(role: .secondary))
                 }
             } else {
                 // 注视类任务的提示位放在舞台下方：舞台紧贴顶部，提示出现与否不挪动目标
                 if !isGazeTask && !isOpticTask { TestNotice(text: noticeText) }
                 if isProfile {
-                    if runtime.kind == "STRABISMUS" { Text("诊断视频仅保存在本机，可在测试记录回看和导出。").font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.secondary) }
+                    if runtime.kind == "STRABISMUS" { Text("视频只存本机，可在测试记录回看、导出。").font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.secondary) }
                     SubjectPickerView(runtime: runtime)
                 }
                 else if runtime.kind == "COLOR_VISION" { ColorVisionContent(runtime: runtime) }
@@ -227,17 +227,17 @@ struct EyeTestView: View {
         }.fullScreenCover(item: $practice) { OfflineSessionCover(session: $0) }
         .animation(.easeInOut(duration: 0.28), value: isOpticTask ? "" : noticeText)
     }
-    private var coverWaitingUi: Bool {
-        (phase == "NEAR_VISION" && (runtime.bool("nearAwaitingEyeReady") || !runtime.bool("presbyopiaCoverReady"))) ||
-            (phase == "PUSH_UP" && runtime.string("pushStage") == "READY")
-    }
     private var noticeText: String {
-        if coverWaitingUi { return "" }
-        return runtime.error ?? runtime.cameraNote ?? warningText
+        let notice = runtime.error ?? runtime.cameraNote ?? warningText
+        if notice.isEmpty && runtime.bool("voiceActive") && runtime.voiceAnswersForThisTest &&
+            runtime.voice.answersEnabled && runtime.voice.answerUnavailable {
+            return "语音不可用，请点按"
+        }
+        return notice
     }
     /// 视标类任务：提示浮层显示，不占布局
     private var isOpticTask: Bool {
-        pixelsPerMm > 0 && !runtime.bool("guidePending") && ["NEAR_VISION","PUSH_UP","DISTANCE_CURVE","FLIPPER"].contains(phase)
+        pixelsPerMm > 0 && preparationStep == nil && ["NEAR_VISION","PUSH_UP","DISTANCE_CURVE","FLIPPER"].contains(phase)
     }
     private var phase: String { runtime.string("phase") }
     /// 色觉自测不需要毫米级视标尺寸，不必先用尺子校准屏幕；其余测试校准后才能开始。
@@ -259,64 +259,172 @@ struct EyeTestView: View {
     private var isReflectionTask: Bool {
         pixelsPerMm > 0 && !runtime.bool("guidePending") && ["FIXATION","FAR_FIXATION","COVER"].contains(phase)
     }
-    private var showsDistance: Bool { pixelsPerMm > 0 && runtime.number("targetDistanceCm") > 0 && !runtime.bool("guidePending") }
+    private var showsDistance: Bool {
+        pixelsPerMm > 0 && runtime.number("targetDistanceCm") > 0 &&
+            (preparationStep == nil || preparationStep == .formal || preparationStep == .countdown)
+    }
     private var distanceAtBottom: Bool { runtime.kind == "STRABISMUS" }
     /// 测试进行中（选人页、准备页、结果页以外）点返回先确认；规则与安卓各测试页一致。
     private var needsExitConfirm: Bool {
         !phase.isEmpty && !["Profile", "PROFILE", "Setup", "ENVIRONMENT", "Result", "RESULT"].contains(phase)
     }
     private var isRunning: Bool {
-        pixelsPerMm > 0 && !runtime.bool("guidePending") && ["Practice","Natural","OpenCue","Open","Countdown","Rest",
+        pixelsPerMm > 0 && !runtime.bool("guidePending") && ["Practice","Natural","Open",
             "NEAR_VISION","PUSH_UP","DISTANCE_CURVE","FLIPPER","FIXATION","FAR_FIXATION","COVER","PURSUIT"].contains(phase)
     }
-    @ViewBuilder private var testContent: some View {
-        if phase == "Setup" || phase == "ENVIRONMENT" {
-            TestGuideView(motion: runtime.kind == "STRABISMUS" ? .fixate : .posture, title: "准备测试",
-                cue: runtime.kind == "DRY_EYE" ? "戴平时看得清的眼镜，正对屏幕，可把手机立在桌面上（约 40 cm）。"
-                    : runtime.kind == "STRABISMUS" ? "正对屏幕，约 33 厘米" : "正对屏幕，可把手机立在桌面支架上（约 40 厘米）。")
+    private var answerOptions: AnswerOptionsView {
+        AnswerOptionsView(voice: runtime.voice, useVoice: $runtime.voiceAnswersForThisTest, moving: phase == "PUSH_UP")
+    }
+
+    /// 准备和转场各占一整页，正式视标、相机和计时仍由原引擎控制。
+    private enum PreparationStep: Hashable {
+        case setup, colorSetup, calibration, practice, formal, openCue, glasses, guide, near, retry, push, resolution, countdown, rest
+    }
+    private var preparationStep: PreparationStep? {
+        if runtime.kind == "COLOR_VISION" { return phase == "Setup" ? .colorSetup : nil }
+        guard displayReady, !isProfile, !["Result", "RESULT"].contains(phase) else { return nil }
+        switch phase {
+        case "Setup", "ENVIRONMENT": return calibratingDistance ? .calibration : .setup
+        case "PracticeGuide": return .practice
+        case "FormalGuide": return .formal
+        case "OpenCue": return .openCue
+        case "Countdown": return .countdown
+        case "Rest": return .rest
+        default: break
+        }
+        if runtime.bool("guidePending") { return runtime.bool("glassesCheck") ? .glasses : .guide }
+        if runtime.bool("resolutionAdvancePending") { return .resolution }
+        if phase == "NEAR_VISION" {
+            if runtime.bool("nearAwaitingEyeReady") || !runtime.bool("presbyopiaCoverReady") { return .near }
+            if runtime.bool("nearRetryRequired") { return .retry }
+        }
+        if phase == "PUSH_UP" && runtime.string("pushStage") == "READY" { return .push }
+        return nil
+    }
+
+    @ViewBuilder private var currentDistance: some View {
+        let cm = runtime.number("distanceCm")
+        if cm.isFinite && cm > 0 {
+            // 未达起始距离时不四舍五入为 40cm，避免读数与按钮状态矛盾。
+            let tooClose = preparationStep == .push && cm < 40
+            Text(tooClose ? "\(Int(cm))cm，拿远一点" : "当前 \(Int(cm.rounded()))cm")
+                .font(EyeStyle.body).monospacedDigit()
+                .foregroundStyle(tooClose ? EyeStyle.warning : EyeStyle.secondary)
+        }
+    }
+
+    @ViewBuilder private func stepContent(_ step: PreparationStep) -> some View {
+        switch step {
+        case .setup:
+            let target = runtime.kind == "STRABISMUS" ? 33 : 40
+            Text(runtime.kind == "DRY_EYE" ? ScreeningInstructions.shared.countdownCue : "保持\(target)cm")
+                .font(EyeStyle.title).multilineTextAlignment(.center)
             HeadAlignmentGuideView(runtime: runtime)
-            Button("开始测试") { runtime.act("begin") }.buttonStyle(EyeButtonStyle())
-            Button("重试相机") { runtime.act("retryCamera") }.buttonStyle(EyeButtonStyle(role: .secondary))
-            DisclosureGroup("测距校准") {
-                Text("用尺确认眼睛到手机为 40 cm，正对手机且距离读数稳定后点按。")
-                Button("此刻实际为 40 cm，校准测距") {
-                    let measured = runtime.number("distanceCm")
-                    if measured > 10 && measured < 100 {
-                        runtime.camera.distanceScale *= Float(40 / measured)
-                        UserDefaults.standard.set(true, forKey: "eye.distanceCalibrated")
-                    }
-                }.disabled(runtime.number("distanceCm") <= 0)
-            }
-        } else if phase == "PracticeGuide" {
-            TestGuideView(motion: .acuity, title: "视标练习 · 约 8 秒", cue: "先练习一下：3 秒内点选 E 的开口方向；练习不计入结果") {
-                runtime.act("practice")
-            }
-        } else if phase == "FormalGuide" {
+            currentDistance
+        case .colorSetup:
+            TestStepCue(symbol: "sun.max", text: "在明亮处测试")
+            Text("关闭护眼和夜间模式，保持40cm").font(EyeStyle.body)
+                .foregroundStyle(EyeStyle.secondary).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        case .calibration:
+            Text("用尺确认眼睛距手机40cm").font(EyeStyle.title).multilineTextAlignment(.center)
+            HeadAlignmentGuideView(runtime: runtime)
+            currentDistance
+        case .practice:
+            TestGuideView(motion: .acuity, title: "视标练习 · 约 \(ScreeningInstructions.shared.practiceDuration)",
+                          cue: ScreeningInstructions.shared.practiceCue)
+            answerOptions
+        case .formal:
             let seconds = max(1, Int(runtime.number("naturalSeconds")))
-            if runtime.bool("afterRest") {
-                Text("休息结束，下面进行复测，流程与首次相同").font(EyeStyle.body).frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14).background(EyeStyle.accentSoft, in: RoundedRectangle(cornerRadius: EyeStyle.radiusMedium))
+            let title = runtime.bool("afterRest") ? "准备复测" : "正式测试"
+            TestGuideView(motion: .fva, title: title, cue: ScreeningInstructions.shared.formalCue(naturalSeconds: Int32(seconds)))
+            answerOptions
+        case .openCue:
+            TestStepCue(symbol: "eye", text: ScreeningInstructions.shared.openTransition)
+        case .glasses:
+            TestStepCue(symbol: "eyeglasses", text: runtime.string("guideText"))
+        case .guide:
+            TestGuideView(motion: .forStep(phase, selfCover: runtime.state["coverSelf"] as? Bool ?? false),
+                          title: runtime.string("stepTitle"),
+                          cue: runtime.string("guideText").isEmpty ? runtime.string("instruction") : runtime.string("guideText"))
+            if runtime.kind == "PRESBYOPIA" { answerOptions }
+        case .near, .retry, .push:
+            Text(runtime.string("presbyopiaCoverHint")).font(EyeStyle.title)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            let limit: Double = step == .push ? 25 : 20
+            HeadAlignmentGuideView(runtime: runtime, yawLimit: limit, pitchLimit: limit)
+            currentDistance
+        case .resolution:
+            TestStepCue(symbol: "iphone", text: runtime.string("resolutionLimitMessage"))
+        case .countdown:
+            CountdownRing(seconds: Int(runtime.number("secondsLeft")))
+                .padding(.top, EyeSpacing.xxl)
+        case .rest:
+            Text("闭眼休息").font(EyeStyle.title)
+            TimerRing(progress: 1 - runtime.number("progress")) {
+                Text("\(Int(runtime.number("secondsLeft")))").font(EyeStyle.display)
+                    .monospacedDigit().foregroundStyle(EyeStyle.readableText(EyeStyle.primary))
+            }.frame(width: 184, height: 184).animation(.linear(duration: 0.25), value: runtime.number("progress"))
+            let tip = runtime.string("restTip")
+            if !tip.isEmpty {
+                Text(tip).font(EyeStyle.body).foregroundStyle(EyeStyle.secondary).multilineTextAlignment(.center)
             }
-            TestGuideView(motion: .fva, title: "正式测试 · \(seconds) 秒 + 15 秒",
-                cue: "全程看 E 选方向（每题 3 秒）。前 \(seconds) 秒自然眨眼，随后点击确认再尽量保持睁眼 15 秒", readyTitle: "开始正式测试") {
-                runtime.act("formal")
+        }
+    }
+
+    @ViewBuilder private func stepActions(_ step: PreparationStep) -> some View {
+        switch step {
+        case .setup:
+            HStack(spacing: EyeSpacing.lg) {
+                Button { runtime.act("retryCamera") } label: {
+                    Text("重试相机").frame(minHeight: 44).contentShape(Rectangle())
+                }
+                Button { calibratingDistance = true } label: {
+                    Text("测距校准").frame(minHeight: 44).contentShape(Rectangle())
+                }
+            }.font(EyeStyle.body)
+            Button("开始测试") { runtime.act("begin") }.buttonStyle(EyeButtonStyle())
+        case .colorSetup:
+            Button("先练一张") { EyeHaptics.tap(); runtime.act("colorStart") }.buttonStyle(EyeButtonStyle())
+        case .calibration:
+            let measured = runtime.number("distanceCm")
+            Button("确认40cm，校准测距") {
+                guard measured > 10 && measured < 100 else { return }
+                runtime.camera.distanceScale *= Float(40 / measured)
+                UserDefaults.standard.set(true, forKey: "eye.distanceCalibrated")
+                calibratingDistance = false
+            }.buttonStyle(EyeButtonStyle()).disabled(!(measured > 10 && measured < 100))
+            Button("取消") { calibratingDistance = false }.buttonStyle(EyeButtonStyle(role: .secondary))
+        case .practice:
+            Button("准备好了") { runtime.act("practice") }.buttonStyle(EyeButtonStyle())
+        case .formal:
+            Button("开始正式测试") { runtime.act("formal") }.buttonStyle(EyeButtonStyle())
+        case .openCue:
+            Button("我明白了") { EyeHaptics.tap(); runtime.act("confirmOpenCue") }.buttonStyle(EyeButtonStyle())
+        case .glasses:
+            Button(runtime.string("glassesButton")) { runtime.act("glassesConfirmed") }.buttonStyle(EyeButtonStyle())
+        case .guide:
+            Button("准备好了") { runtime.act("guide") }.buttonStyle(EyeButtonStyle())
+            if phase == "FLIPPER" {
+                Button("跳过，查看结果") { runtime.act("skipFlipper") }.buttonStyle(EyeButtonStyle(role: .secondary))
             }
-        } else if runtime.bool("guidePending") && runtime.bool("glassesCheck") {
-            GlassesCheckView(title: runtime.string("glassesTitle"), prompt: runtime.string("guideText"),
-                button: runtime.string("glassesButton")) { runtime.act("glassesConfirmed") }
-        } else if runtime.bool("guidePending") {
-            TestGuideView(motion: .forStep(phase, selfCover: runtime.state["coverSelf"] as? Bool ?? false), title: runtime.string("stepTitle"),
-                cue: runtime.string("guideText").isEmpty ? runtime.string("instruction") : runtime.string("guideText")) {
-                runtime.act("guide")
-            }
-            // 远近切换是可选的探索性检查
-            if phase == "FLIPPER" { Button("跳过，查看结果") { runtime.act("skipFlipper") }.buttonStyle(EyeButtonStyle(role: .secondary)) }
-        } else if phase == "Result" || phase == "RESULT" {
+        case .resolution:
+            Button("继续") { runtime.act("advanceAfterDisplayLimit") }.buttonStyle(EyeButtonStyle())
+        case .retry:
+            Button("重做本题") { runtime.act("retryNearQuestion") }.buttonStyle(EyeButtonStyle())
+        case .push:
+            Button("开始第 \(Int(runtime.number("pushDone")) + 1) 次") { runtime.act("pushStart") }
+                .buttonStyle(EyeButtonStyle())
+                .disabled(!runtime.bool("presbyopiaCoverReady") || runtime.number("distanceCm") < 40)
+        case .near, .countdown, .rest:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder private var testContent: some View {
+        if phase == "Result" || phase == "RESULT" {
             // 结论、关键指标、判断依据、本次数据与导出：与安卓共用 ResultReport 内容
-            ResultReportView(runtime: runtime)
-            if runtime.kind == "STRABISMUS" {
-                Button("回看诊断视频") { diagnosticsOpen = true }.buttonStyle(EyeButtonStyle(role: .secondary))
-            }
+            ResultReportView(runtime: runtime, onReplay: runtime.kind == "STRABISMUS" ? { diagnosticsOpen = true } : nil)
         } else if phase == "FAR_FIXATION" {
             let meters = Int(runtime.number("farTargetM"))
             let waiting = runtime.bool("farWaiting")
@@ -334,20 +442,6 @@ struct EyeTestView: View {
                 Button("重新开始整个测试") { runtime.act("restart") }.buttonStyle(EyeButtonStyle(role: .secondary))
             }
             if phase == "COVER" { CoverPanel(runtime: runtime) }
-        } else if phase == "OpenCue" {
-            EmptyView()
-        } else if phase == "Countdown" {
-            CountdownRing(seconds: Int(runtime.number("secondsLeft")))
-        } else if phase == "Rest" {
-            Text("闭眼休息").font(EyeStyle.title)
-            TimerRing(progress: 1 - runtime.number("progress")) {
-                Text("\(Int(runtime.number("secondsLeft")))").font(.system(size: 56, weight: .semibold, design: .rounded))
-                    .monospacedDigit().foregroundStyle(EyeStyle.readableText(EyeStyle.primary))
-            }.frame(width: 184, height: 184).animation(.linear(duration: 0.25), value: runtime.number("progress"))
-            let tip = runtime.string("restTip")
-            if !tip.isEmpty {
-                Text(tip).font(EyeStyle.body).foregroundStyle(EyeStyle.secondary).multilineTextAlignment(.center)
-            }
         } else {
             if phase == "Natural" || phase == "Open" || phase == "Practice" {
                 HStack {
@@ -357,14 +451,8 @@ struct EyeTestView: View {
             } else if phase == "NEAR_VISION" {
                 let eye = ["RIGHT": "右眼", "LEFT": "左眼", "BOTH": "双眼"][runtime.string("eye")] ?? ""
                 Text("第 \(Int(runtime.number("visionRound")))/3 轮 · \(eye)").font(EyeStyle.subtitle)
-                if runtime.bool("presbyopiaCoverReady"), !runtime.bool("resolutionAdvancePending") {
-                    StageCaption(text: "本字号第 \(min(4, Int(runtime.number("visionQuestion"))))/4 题")
-                }
             } else if phase == "DISTANCE_CURVE" {
-                Text("第 \(Int(runtime.number("visionRound")))/3 轮（双眼观看）· \(Int(runtime.number("targetDistanceCm"))) cm").font(EyeStyle.subtitle)
-                if !runtime.bool("resolutionAdvancePending") {
-                    StageCaption(text: "双眼同时观看（无需遮眼）· 本字号第 \(Int(runtime.number("visionQuestion")))/3 题")
-                }
+                Text("双眼看 · \(Int(runtime.number("targetDistanceCm"))) cm").font(EyeStyle.subtitle)
             } else if phase == "FLIPPER" {
                 HStack {
                     Text((runtime.bool("flipperCheck") ? "先确认看得清 · " : "") + "\(Int(runtime.number("targetDistanceCm"))) cm")
@@ -375,40 +463,19 @@ struct EyeTestView: View {
                 Text("第 \(Int(runtime.number("visionRound")))/2 轮 · \(runtime.string("pushEye"))").font(EyeStyle.subtitle)
                 StageCaption(text: "本眼第 \(min(Int(runtime.number("pushDone")) + 1, 3))/3 次")
             }
-            if runtime.bool("resolutionAdvancePending") {
-                Text(runtime.string("resolutionLimitMessage"))
-                Button("继续") { runtime.act("advanceAfterDisplayLimit") }.buttonStyle(EyeButtonStyle())
-            } else if phase == "NEAR_VISION" && (runtime.bool("nearAwaitingEyeReady") || !runtime.bool("presbyopiaCoverReady")) {
-                let hint = runtime.string("presbyopiaCoverHint")
-                Text(hint.isEmpty ? "请按提示遮眼，等待相机确认" : hint).font(EyeStyle.subtitle)
-                HeadAlignmentGuideView(runtime: runtime)
-            } else if phase == "NEAR_VISION" && runtime.bool("nearRetryRequired") {
-                HeadAlignmentGuideView(runtime: runtime)
-                Button("重做本题") { runtime.act("retryNearQuestion") }.buttonStyle(EyeButtonStyle())
-            } else if phase == "PUSH_UP" && runtime.string("pushStage") == "READY" {
-                let hint = runtime.string("presbyopiaCoverHint")
-                Text(hint.isEmpty ? (runtime.string("pushEye") == "左眼" ? "遮住右眼，用左眼看" : "遮住左眼，用右眼看") + "；先移到 40 cm 以外" : hint)
-                HeadAlignmentGuideView(runtime: runtime, yawLimit: 25, pitchLimit: 25)
-                Button("开始第 \(Int(runtime.number("pushDone")) + 1) 次") { runtime.act("pushStart") }
-                    .buttonStyle(EyeButtonStyle()).disabled(!runtime.bool("presbyopiaCoverReady") ||
-                        runtime.number("distanceCm") < 40)
+            if phase == "PUSH_UP" {
+                Text("慢慢移近，每秒约 1–3 cm")
+                TumblingEView(runtime: runtime).stageHeight(max(180, ringDiameter(CGFloat(runtime.number("optotypePx")) / UIScreen.main.scale) + 24))
+                    .background(EyeStyle.optotypeSurround, in: RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))
+                Button("持续模糊，点这里") { runtime.act("blur") }.buttonStyle(EyeButtonStyle())
+                if runtime.bool("pushStillClearAvailable") {
+                    Button("仍看得清") { runtime.act("pushStillClear") }.buttonStyle(EyeButtonStyle(role: .secondary))
+                }
             } else {
-                if phase == "PUSH_UP" {
-                    Text("缓慢移近（约 1–3 cm/秒），持续模糊就点下方按钮")
-                    TumblingEView(runtime: runtime).stageHeight(max(180, ringDiameter(CGFloat(runtime.number("optotypePx")) / UIScreen.main.scale) + 24))
-                        .background(EyeStyle.optotypeSurround, in: RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))
-                    Button("开始持续模糊了") { runtime.act("blur") }.buttonStyle(EyeButtonStyle())
-                    if runtime.bool("pushStillClearAvailable") {
-                        Button("仍看得清") { runtime.act("pushStillClear") }.buttonStyle(EyeButtonStyle(role: .secondary))
-                    }
-                } else {
-                    OptotypeAnswerPad(runtime: runtime)
-                    if runtime.bool("canSkipCurve67") {
-                        Text("单人够不到 67 cm 时，可把手机立在桌面并开启语音作答，或跳过此距离")
-                            .font(EyeStyle.caption).foregroundStyle(EyeStyle.secondary).multilineTextAlignment(.center)
-                        Button("跳过 67 cm，直接测 50 / 33 cm") { runtime.act("skipCurve67") }
-                            .buttonStyle(EyeButtonStyle(role: .secondary))
-                    }
+                OptotypeAnswerPad(runtime: runtime)
+                if runtime.bool("canSkipCurve67") {
+                    Button("跳过 67 cm，测下一组") { runtime.act("skipCurve67") }
+                        .buttonStyle(EyeButtonStyle(role: .secondary))
                 }
             }
         }
@@ -429,7 +496,7 @@ private struct ScreenCalibrationView: View {
     }
 }
 
-/// 视标单独位于上方白色刺激区；下方十字作答键：「跳过」居中，上下左右四键环绕。
+/// 「看不清」与方向键都只回答当前题。
 /// 留白环按视标对角线取径，大视标的四角也完整落在环内。
 private func ringDiameter(_ edge: CGFloat) -> CGFloat { max(96, edge * 1.42 + 16) }
 
@@ -445,8 +512,8 @@ private struct OptotypeAnswerPad: View {
                 arrow("向上", 3)
                 HStack(spacing: AnswerKey.gap) {
                     arrow("向左", 2)
-                    Button { runtime.answer(-1) } label: { Text("跳过") }
-                        .buttonStyle(SkipKeyStyle()).accessibilityHint("看不清时跳过本题")
+                    Button { runtime.answer(-1) } label: { Text("看不清") }
+                        .buttonStyle(SkipKeyStyle()).accessibilityHint("本题无法辨认时选择")
                     arrow("向右", 0)
                 }
                 arrow("向下", 1)
@@ -634,7 +701,7 @@ private struct TestExitConfirm: View {
             VStack(spacing: 0) {
                 VStack(spacing: 12) {
                     Text("确定要退出测试吗？").font(EyeStyle.title).foregroundStyle(EyeStyle.text)
-                    Text(diagnosticSaved ? "本次测试需重新开始；已录制的诊断可在测试记录回看。" : "退出后这次测试不会保存，下次要从头开始。").font(EyeStyle.body).foregroundStyle(EyeStyle.secondary)
+                    Text(diagnosticSaved ? "下次需重测，已录视频可在测试记录回看。" : "退出不保存，下次需重新测试。").font(EyeStyle.body).foregroundStyle(EyeStyle.secondary)
                         .multilineTextAlignment(.center)
                     Button("继续测试") { EyeHaptics.tap(); stay() }.buttonStyle(EyeButtonStyle())
                     Button("确认退出") { EyeHaptics.tap(); exit() }.buttonStyle(EyeButtonStyle(role: .secondary))
@@ -778,47 +845,65 @@ private struct PursuitDot: View {
     }
 }
 
-/// 老视开始前的戴镜确认：示意人物 + 按本次戴镜状态的一句话 + 确认按钮，语音同步播报。与安卓 GlassesCheckContent 一致（文案在共用 PresbyopiaIntake）。
-private struct GlassesCheckView: View {
-    let title: String
-    let prompt: String
-    let button: String
-    let confirm: () -> Void
+/// 转场保留测试顶栏和进度，正文独立滚动，按钮始终留在安全区内。
+private struct TestStepLayout<Content: View, Actions: View>: View {
+    @ViewBuilder let content: Content
+    @ViewBuilder let actions: Actions
+
     var body: some View {
-        VStack(spacing: 16) {
-            EyechoGuideImage(name: "eyecho_guide_open")
-                .frame(width: 112, height: 112).accessibilityLabel("爱科")
-            Text(title).font(EyeStyle.title)
-            Text(prompt)
-                .font(EyeStyle.body).foregroundStyle(EyeStyle.secondary).multilineTextAlignment(.center)
-            Button(button, action: confirm).buttonStyle(EyeButtonStyle())
-        }.padding(20).frame(maxWidth: .infinity)
-            .eyeGlass()
+        VStack(spacing: EyeSpacing.xs) {
+            ScrollView {
+                VStack(spacing: EyeSpacing.lg) { content }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, EyeSpacing.xl)
+            }
+            VStack(spacing: EyeSpacing.xs) { actions }
+        }
+        .padding(.horizontal, EyeSpacing.gutter)
+        .padding(.bottom, EyeSpacing.md)
     }
 }
 
-/// 测试中异常暂停的弹窗（方案二）：计时已停、不出题；说明原因并实时显示是否已恢复，
-/// 恢复正常后点「继续测试」接着计时与作答。与安卓 PauseDialog 同一文案。
-struct DryEyePauseView: View {
+private struct TestStepCue: View {
+    let symbol: String
+    let text: String
+    var body: some View {
+        VStack(spacing: EyeSpacing.xl) {
+            Image(systemName: symbol)
+                .resizable().scaledToFit()
+                .frame(width: 112, height: 80)
+                .foregroundStyle(EyeStyle.primary)
+                .accessibilityHidden(true)
+            Text(text).font(EyeStyle.title).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }.padding(.top, EyeSpacing.xxl)
+    }
+}
+
+/// 暂停不重新开始计时，恢复后仍由引擎决定是否可以继续。
+private struct DryEyePauseView: View {
+    @ObservedObject var runtime: EyeRuntime
     let reason: String
     let ready: Bool
     let resume: () -> Void
     let stop: () -> Void
     var body: some View {
-        ZStack {
-            EyeStyle.ink.opacity(0.55).ignoresSafeArea().contentShape(Rectangle()).onTapGesture {}
-            VStack(alignment: .leading, spacing: 14) {
-                Text("测试已暂停").font(EyeStyle.title).foregroundStyle(EyeStyle.text)
-                Text("计时已停止，恢复后接着测。").font(EyeStyle.body).foregroundStyle(EyeStyle.secondary)
-                Text(ready ? "已回到合适位置，可以继续了" : (reason.isEmpty ? "请正对屏幕，保持约 40 cm" : reason))
-                    .font(EyeStyle.subtitle).foregroundStyle(ready ? EyeStyle.testReady : EyeStyle.warning)
+        VStack(spacing: EyeSpacing.xs) {
+            Text("测试已暂停").font(EyeStyle.subtitle).frame(minHeight: 52)
+            if let progress = runtime.state["overallProgress"] as? NSNumber {
+                TestProgressBar(fraction: progress.doubleValue, text: runtime.string("remainingText"))
+                    .padding(.horizontal, EyeSpacing.md)
+            }
+            TestStepLayout {
+                TestStepCue(symbol: "pause", text: ready ? "已保留进度" : (reason.isEmpty ? "请正对手机，保持40cm" : reason))
+            } actions: {
                 Button("继续测试") { EyeHaptics.tap(); resume() }.buttonStyle(EyeButtonStyle()).disabled(!ready)
                 Button("结束测试") { EyeHaptics.tap(); stop() }.buttonStyle(EyeButtonStyle(role: .secondary))
             }
-            .padding(24).frame(maxWidth: .infinity, alignment: .leading)
-            .eyeGlass()
-            .padding(24)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(EyeStyle.background.ignoresSafeArea())
+        .contentShape(Rectangle())
         .accessibilityAddTraits(.isModal)
     }
 }
@@ -829,26 +914,11 @@ struct ColorVisionContent: View {
     @ObservedObject var runtime: EyeRuntime
     var body: some View {
         let phase = runtime.string("phase")
-        if phase == "Setup" {
-            setup
-        } else if phase == "Demo" || phase == "Plates" {
+        if phase == "Demo" || phase == "Plates" {
             plate
         } else if phase == "Result" {
             ResultReportView(runtime: runtime)
         }
-    }
-
-    private var setup: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("准备测色觉").font(EyeStyle.title).foregroundStyle(EyeStyle.text)
-            Text("关掉护眼和夜间模式，在明亮处测试。").font(EyeStyle.body).foregroundStyle(EyeStyle.text)
-            Text("手机离眼睛约 40 cm，平时戴镜就戴着。").font(EyeStyle.body).foregroundStyle(EyeStyle.text)
-            Text("先练一张，再认 8 张图。看不出就选「看不出」。")
-                .font(EyeStyle.body).foregroundStyle(EyeStyle.secondary)
-            Button("先练一张") { EyeHaptics.tap(); runtime.act("colorStart") }.buttonStyle(EyeButtonStyle())
-        }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        .eyeGlass()
     }
 
     private var plate: some View {
@@ -929,8 +999,27 @@ private struct SymmetricFovealReticleView: View {
     }
 }
 
-/// 前置摄像头实时镜像对准视窗（与安卓 HeadAlignmentGuide 同规范）：
-/// 画面与自拍相机一致采用水平镜像，中央叠加大范围虚线圆圈提示「把双眼放到虚线圆圈内」。
+/// 轮廓只供对位，前摄预览复用检测会话，不改变测量帧、镜像或判定规则。
+private struct HeadAndShoulders: Shape {
+    func path(in rect: CGRect) -> Path {
+        let height = min(rect.height, rect.width)
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.midX + x * height, y: rect.midY + (y - 0.5) * height)
+        }
+        var path = Path()
+        path.move(to: point(-0.46, 0.98))
+        path.addCurve(to: point(-0.11, 0.64), control1: point(-0.44, 0.68), control2: point(-0.18, 0.74))
+        path.addLine(to: point(-0.11, 0.56))
+        path.addCurve(to: point(-0.21, 0.29), control1: point(-0.18, 0.5), control2: point(-0.21, 0.4))
+        path.addCurve(to: point(0, 0.05), control1: point(-0.21, 0.13), control2: point(-0.14, 0.05))
+        path.addCurve(to: point(0.21, 0.29), control1: point(0.14, 0.05), control2: point(0.21, 0.13))
+        path.addCurve(to: point(0.11, 0.56), control1: point(0.21, 0.4), control2: point(0.18, 0.5))
+        path.addLine(to: point(0.11, 0.64))
+        path.addCurve(to: point(0.46, 0.98), control1: point(0.18, 0.74), control2: point(0.44, 0.68))
+        return path
+    }
+}
+
 struct HeadAlignmentGuideView: View {
     @ObservedObject var runtime: EyeRuntime
     var yawLimit: Double = 20
@@ -951,45 +1040,29 @@ struct HeadAlignmentGuideView: View {
         return centered && poseOk && coverReady
     }
 
-    private var promptText: String {
-        if monocularEye == "RIGHT" {
-            return coverReady ? "右眼已对准，保持住" : "遮住左眼，把右眼放到虚线圆圈内"
-        }
-        if monocularEye == "LEFT" {
-            return coverReady ? "左眼已对准，保持住" : "遮住右眼，把左眼放到虚线圆圈内"
-        }
-        return aligned ? "双眼已进入圆圈内，保持住" : "把双眼放到虚线圆圈内"
-    }
-
     var body: some View {
-        let circleColor = aligned ? EyeStyle.testReady : Color.white
-        ZStack(alignment: .bottom) {
-            LivePreview(view: runtime.previewView)
-                .frame(maxWidth: .infinity)
-                .frame(height: 188)
-
-            // 较大范围虚线圆圈引导（占视窗短边 ~82%，宽裕易对准）
-            GeometryReader { geo in
-                let diameter = min(geo.size.width, geo.size.height) * 0.82
-                Circle()
-                    .stroke(circleColor.opacity(0.92), style: StrokeStyle(lineWidth: 2.6, dash: [8, 6]))
-                    .frame(width: diameter, height: diameter)
-                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
+        Rectangle().fill(EyeStyle.ink)
+            .aspectRatio(1.2, contentMode: .fit)
+            .frame(maxHeight: 340)
+            .overlay { LivePreview(view: runtime.previewView) }
+            .overlay(alignment: .bottom) {
+                LinearGradient(colors: [.clear, EyeStyle.ink.opacity(0.78)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 88)
             }
-            .allowsHitTesting(false)
-
-            HStack(spacing: 6) {
-                Circle().fill(aligned ? EyeStyle.testReady : EyeStyle.warning).frame(width: 7, height: 7)
-                Text(promptText).font(EyeStyle.caption).foregroundStyle(Color.white).lineLimit(1)
+            .overlay {
+                HeadAndShoulders()
+                    .stroke(aligned ? EyeStyle.testReady : EyeStyle.text,
+                            style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [8, 6]))
+                    .shadow(color: EyeStyle.ink.opacity(0.6), radius: 2)
             }
-            .padding(.horizontal, 12).padding(.vertical, 5)
-            .background(EyeStyle.ink.opacity(0.72), in: EyeStyle.chipShape)
-            .padding(.bottom, 10)
-            .allowsHitTesting(false)
-        }
-        .frame(height: 188)
-        .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous))
-        .padding(10)
-        .background(EyeStyle.surfaceVariant.opacity(0.72), in: RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))
+            .overlay(alignment: .bottom) {
+                Text("请正对手机").font(EyeStyle.subtitle).foregroundStyle(EyeStyle.text)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                    .padding(.bottom, EyeSpacing.lg)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("请正对手机")
+            .accessibilityValue(aligned ? "已对准" : "")
     }
 }

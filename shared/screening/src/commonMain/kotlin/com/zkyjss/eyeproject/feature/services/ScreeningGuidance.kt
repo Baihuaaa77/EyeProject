@@ -54,7 +54,7 @@ fun screeningGuidance(s: ScreeningState): String? {
     // 移近法：只提示速度，不提示距离
     if (s.step == ScreeningStep.PUSH_UP) {
         if (s.pushStage != PushStage.APPROACH) {
-            return if (s.distanceCm < PresbyopiaProtocol.PUSH_START_MIN_CM) "先移到 ${PresbyopiaProtocol.PUSH_START_MIN_CM.toInt()} cm 以外" else "保持稳定"
+            return if (s.distanceCm < PresbyopiaProtocol.PUSH_START_MIN_CM) ScreeningInstructions.pushReady else "保持稳定"
         }
         val speed = s.pushSpeedCmPerSec ?: return "慢慢移近"
         return if (speed > PresbyopiaProtocol.PUSH_SLOW_DOWN_CM_S) "慢一点" else "慢慢移近"

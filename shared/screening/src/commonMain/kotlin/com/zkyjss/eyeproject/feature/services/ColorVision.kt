@@ -298,11 +298,11 @@ internal fun ResultReports.colorVision(report: ColorVisionReport, answers: List<
                                        subject: TestSubject?): ResultReport {
     val level = report.riskLevel
     val title = when (level) {
-        ScreeningRiskLevel.LOW -> "色觉评估：健康"
+        ScreeningRiskLevel.LOW -> "红绿色觉未见明显异常"
         ScreeningRiskLevel.UNCERTAIN -> "色觉评估：低风险"
         ScreeningRiskLevel.MEDIUM -> "色觉评估：中风险"
         ScreeningRiskLevel.HIGH -> "色觉评估：高风险"
-        else -> "这次数据无效"
+        else -> if (report.validityReasons.any { it.startsWith("示例图") }) "示例图未看清" else "色觉测试未完成"
     }
     val metrics = listOf(
         ResultMetric("检测图读对", "${answers.count { it.correct }}/${answers.size}", if (report.totalErrors <= 1) EvidenceStatus.NORMAL else EvidenceStatus.ABNORMAL),
@@ -333,7 +333,14 @@ internal fun ResultReports.colorVision(report: ColorVisionReport, answers: List<
             ScreeningRiskLevel.HIGH -> "高风险"
             else -> "需要重测"
         },
-        title = title, advice = report.advice,
+        title = title,
+        advice = when (level) {
+            ScreeningRiskLevel.LOW -> "如需体检或报考，请以医院检查为准。"
+            ScreeningRiskLevel.MEDIUM -> "换个明亮的地方再测一次。仍看不清数字，请到眼科检查。"
+            ScreeningRiskLevel.HIGH -> "多张图没有读对，建议到眼科检查色觉。"
+            ScreeningRiskLevel.UNKNOWN -> "关闭护眼和夜间模式，调亮屏幕后重测。"
+            else -> report.advice
+        },
         mood = when (level) {
             ScreeningRiskLevel.LOW -> ResultMood.HAPPY
             ScreeningRiskLevel.MEDIUM -> ResultMood.THINKING
@@ -341,6 +348,7 @@ internal fun ResultReports.colorVision(report: ColorVisionReport, answers: List<
             else -> ResultMood.SLEEPY
         },
         metrics = if (report.valid) metrics else emptyList(),
+        readings = report.readings(),
         evidence = report.evidence,
         problems = if (report.valid) emptyList() else report.validityReasons,
         sections = sections, version = ColorVisionAssessment.VERSION,

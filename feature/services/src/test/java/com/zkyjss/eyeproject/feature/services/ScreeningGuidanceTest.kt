@@ -16,9 +16,11 @@ class ScreeningGuidanceTest {
     @Test fun alternatingTargetsAndPushTolerance() {
         assertEquals("太远了，请把手机靠近一点", screeningGuidance(ready.copy(step = ScreeningStep.FLIPPER, trialIndex = 1)))
         assertEquals("太近了，请把手机往远处移", screeningGuidance(ready.copy(step = ScreeningStep.FLIPPER, trialIndex = 0)))
-        // 移近法：开始前须在 40 cm 以外；移近中只提示速度
-        assertEquals("先移到 40 cm 以外", screeningGuidance(ready.copy(step = ScreeningStep.PUSH_UP, distanceCm = 35f)))
+        // 移近法：恰好达到起点即可，移近中只提示速度
+        assertEquals("手机离眼至少 40 cm", screeningGuidance(ready.copy(step = ScreeningStep.PUSH_UP, distanceCm = 35f)))
+        assertEquals("保持稳定", screeningGuidance(ready.copy(step = ScreeningStep.PUSH_UP, distanceCm = PresbyopiaProtocol.PUSH_START_MIN_CM)))
         assertEquals("保持稳定", screeningGuidance(ready.copy(step = ScreeningStep.PUSH_UP, distanceCm = 50f)))
+        assertTrue(guideCue(ScreeningStep.PUSH_UP).contains(ScreeningInstructions.pushReady))
         assertEquals("慢一点", screeningGuidance(ready.copy(step = ScreeningStep.PUSH_UP, pushStage = PushStage.APPROACH, pushSpeedCmPerSec = 7f)))
         assertEquals("慢慢移近", screeningGuidance(ready.copy(step = ScreeningStep.PUSH_UP, pushStage = PushStage.APPROACH, pushSpeedCmPerSec = 3f)))
     }

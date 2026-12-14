@@ -45,7 +45,10 @@ class DryEyeTimingTest {
         val first = engine.uiState.value
         assertTrue(first.trialVisible, "练习开始后出第一题")
 
-        // 界面 200 ms 后才画出：3.5 秒时限从画出时起算，发出后 3.65 秒仍在显示
+        assertTrue(first.instruction.contains(ScreeningInstructions.trialCue))
+        assertEquals(ScreeningInstructions.practiceCue, dryEyeHelp(first).cue)
+        assertTrue(dryEyeHelp(first).cue.contains("「看不清」"))
+        // 界面 200 ms 后才画出，作答时限应从画出时起算。
         advanceTimeBy(200); engine.markTrialPresented(first.trialId, platform.nowMs()); runCurrent()
         engine.markTrialPresented(first.trialId - 1, platform.nowMs()) // 旧题号回报被忽略
         advanceTimeBy(DryEyeProtocol.TRIAL_TIMEOUT_MS - 50L); runCurrent()
@@ -153,6 +156,19 @@ class DryEyeTimingTest {
         assertTrue(engine.uiState.value.trialVisible, "继续后接着出题")
         engine.close()
     }
+    @Test fun formalHelpIncludesTheSelectedDurationAndManualConfirmation() {
+        assertEquals("3 秒", ScreeningInstructions.trialWindow)
+        for (duration in listOf(DryEyeProtocol.NATURAL_SECONDS, DryEyeProtocol.EXTENDED_NATURAL_SECONDS)) {
+            val state = DryEyeTestUiState(phase = DryEyePhase.FormalGuide, naturalSeconds = duration)
+            val cue = dryEyeHelp(state).cue
+            assertEquals(ScreeningInstructions.formalCue(duration), cue)
+            assertTrue(cue.contains("$duration 秒"))
+            assertTrue(cue.contains("${DryEyeProtocol.OPEN_SECONDS} 秒"))
+            assertTrue(cue.contains(ScreeningInstructions.trialWindow))
+            assertTrue(cue.contains("我明白了"))
+        }
+    }
+
     @Test fun openPhaseStartsAfterTheVisualCue() = runTest {
         val platform = Platform { 1_000 + testScheduler.currentTime }
         val engine = DryEyeEngine(platform, backgroundScope)
@@ -172,7 +188,10 @@ class DryEyeTimingTest {
         runCurrent()
         assertEquals(DryEyePhase.OpenCue, engine.uiState.value.phase)
         assertFalse(engine.uiState.value.trialVisible)
-        // 不再倒计时自动进入，等待用户点击「我明白了」确认进入持续睁眼阶段
+        assertEquals("下面${DryEyeProtocol.OPEN_SECONDS}s请尽量保持睁眼", engine.uiState.value.instruction)
+        assertEquals("下面${DryEyeProtocol.OPEN_SECONDS}秒请尽量保持睁眼", ScreeningInstructions.openTransitionSpeech)
+        assertTrue(dryEyeHelp(engine.uiState.value).cue.contains("我明白了"))
+        // 等待用户点击「我明白了」确认进入持续睁眼阶段。
         advanceTimeBy(10_000L)
         runCurrent()
         assertEquals(DryEyePhase.OpenCue, engine.uiState.value.phase)

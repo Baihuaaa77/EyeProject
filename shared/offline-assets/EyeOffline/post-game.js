@@ -194,7 +194,7 @@ window.createPostGame = function createPostGame(body, onDone, save, onRestart) {
   function statistics() {
     const bySize = levels.map((item, i) => ({...item, ...gradeCounts(i)}));
     let answer;
-    if (!complete) answer = '本次已记录 ' + trials.length + ' 封信';
+    if (!complete) answer = '本次已投出 ' + trials.length + ' 封信';
     else if (trials.every(row => row.answer === null)) answer = trials.length + ' 封信都选了「看不清」';
     else {
       const shown = [...confirmationPair];
@@ -226,8 +226,8 @@ window.createPostGame = function createPostGame(body, onDone, save, onRestart) {
       habits.map(value => button('habit',value,'pill','data-value="' + value + '" aria-pressed="' + (value === habit) + '"')).join('') + '</div></fieldset>';
     recordStatus.update(member,runTime,report,trials.length > 0);
     const actions = (!complete ? button('resume','继续送信') : '') +
-      button('done',recordStatus.finishLabel,complete?'primary':'secondary') + button('again','重新测试','text');
-    show('result', heading('本次小字辨认记录',description) + recordStatus.markup(button('save','重试保存','secondary')) + desk('result',postcard) +
+      button('done',recordStatus.finishLabel,complete?'primary':'secondary') + button('again','再玩一次','text');
+    show('result', heading('本次送信成绩',description) + recordStatus.markup(button('save','重试保存','secondary')) + desk('result',postcard) +
       '<ul class="pg-levels" aria-label="各档辨认记录">' + rows + '</ul>' + (trials.length ? survey : '') +
       '<div class="pg-actions">' + actions + '</div>', focus);
   }

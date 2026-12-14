@@ -21,7 +21,7 @@ object PresbyopiaProtocol {
      */
     const val ANSWER_TOLERANCE_CM = DISTANCE_TOLERANCE_CM + 2f
 
-    /** 移近法：起点放宽至 40 cm 以外（专家体验反馈 45 cm 起点偏严），由远向近缓慢连续移动。 */
+    /** 移近法：起点包含下限，由远向近缓慢连续移动。 */
     const val PUSH_START_MIN_CM = 40f
     /**
      * 移近速度（按实测体验适度放宽）：推荐 1–3 cm/秒；超过 [PUSH_SLOW_DOWN_CM_S] 提示放慢，

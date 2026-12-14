@@ -25,7 +25,7 @@ import kotlin.math.sin
 internal object StarOwlCopy {
     const val INTRO_TITLE = "暖夜寻星"
     const val INTRO_HEADLINE = "帮小猫头鹰寻回 8 颗星"
-    const val INTRO_BODY = "头保持不动，只转眼睛看发光的星星；集齐星图后一起闭眼小憩。"
+    const val INTRO_BODY = "头别动，眼睛跟着亮起的星星走。"
     const val START_BUTTON = "出发寻星"
 
     fun moveTitle(move: EyeExerciseCoach.Move, round: Int): String = when (move) {

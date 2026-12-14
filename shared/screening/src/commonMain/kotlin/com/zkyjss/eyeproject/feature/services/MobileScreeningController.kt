@@ -333,15 +333,15 @@ class MobileScreeningController(
                 put("direction",s.direction); put("optotypePx",s.optotypePx); put("savedFile",s.savedFile); put("saveError",s.saveError)
                 put("risk",s.report?.riskLevel?.name); put("findings",RecordArray(s.report?.indicators.orEmpty() + s.report?.abnormal.orEmpty()))
                 put("advice",s.report?.advice)
-                // 干眼视标每 2 秒一题：整个作答阶段持续收听，只在视标显示时开关会来不及启动识别
+                // 干眼视标限时作答，整个作答阶段持续收听，避免逐题启动识别的延迟。
                 val directionTask = s.phase in setOf(DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open)
-                put("voiceActive",directionTask)
+                put("voiceActive",directionTask && !s.paused)
                 put("gestureActive",directionTask && !s.paused)
                 put("gestureDirection",s.gestureFeedback.direction)
                 put("gestureProgress",s.gestureFeedback.progress.toDouble())
                 put("gestureNeedsRelease",s.gestureFeedback.needsRelease)
                 put("naturalSeconds",s.naturalSeconds); put("afterRest",s.afterRest); put("canExtend",s.canExtend); put("canRest",s.canRestRetest); put("progress",s.progressFraction)
-                dryEyeProgress(s).let { p -> put("overallProgress",p?.fraction); put("remainingText",p?.remainingText) }
+                dryEyeProgress(s).let { p -> put("overallProgress",p?.fraction); put("remainingText",p?.displayText) }
                 ResultReports.dryEye(s)?.let { put("report",it.toRecordObject()) }
             }
         } else {
@@ -378,7 +378,12 @@ class MobileScreeningController(
                 put("direction",s.direction); put("optotypePx",s.trialOptotypePx); put("eye",s.visionEye.name)
                 put("nearAwaitingEyeReady",s.nearAwaitingEyeReady); put("pushStage",s.pushStage.name)
                 put("presbyopiaCoverReady", s.presbyopiaCoverReady)
-                put("presbyopiaCoverHint", s.presbyopiaCoverHint)
+                put("presbyopiaCoverHint", when {
+                    s.guidePending -> null
+                    s.step == ScreeningStep.NEAR_VISION && (s.nearAwaitingEyeReady || !s.presbyopiaCoverReady || s.nearRetryRequired) -> s.coverPreparationCue()
+                    s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.READY -> s.coverPreparationCue()
+                    else -> s.presbyopiaCoverHint
+                })
                 put("nearRetryRequired", s.nearRetryRequired)
                 put("resolutionAdvancePending", s.resolutionAdvancePending)
                 put("resolutionLimitMessage", s.nearStopReason)
@@ -396,8 +401,10 @@ class MobileScreeningController(
                 StrabismusProtocol.COVER_SEQUENCE.getOrNull(s.coverMarks.size - 1)?.let { put("coverCurrent",it.label); put("coverHoldMs",it.holdMs) }
                 put("coverPrompt",coverSpokenPrompt(s))
                 put("risk",s.riskLevel.name); put("category",s.category); put("findings",RecordArray(s.findings + s.limitations))
-                put("voiceActive",s.trialVisible || s.nearAwaitingEyeReady || s.step == ScreeningStep.PUSH_UP)
-                screeningProgress(s).let { p -> put("overallProgress",p?.fraction); put("remainingText",p?.remainingText) }
+                put("voiceActive", s.kind == ScreeningKind.PRESBYOPIA && !s.guidePending &&
+                    !s.pausedForBackground && !s.stabilityInterrupted &&
+                    (s.trialVisible || s.nearAwaitingEyeReady || s.step == ScreeningStep.PUSH_UP))
+                screeningProgress(s).let { p -> put("overallProgress",p?.fraction); put("remainingText",p?.displayText) }
                 ResultReports.screening(s)?.let { put("report",it.toRecordObject()) }
             }
         }

@@ -51,7 +51,11 @@ class TestProgressTest {
         val curve = screeningProgress(a1.copy(step = ScreeningStep.DISTANCE_CURVE, guidePending = true))!!
         val push = screeningProgress(a1.copy(step = ScreeningStep.PUSH_UP, guidePending = true))!!
         val flipper = screeningProgress(a1.copy(step = ScreeningStep.FLIPPER, secondsLeft = 30))!!
-        assertTrue(right.fraction < left.fraction && left.fraction < curve.fraction && curve.fraction < push.fraction && push.fraction < flipper.fraction)
+        assertTrue(right.fraction < left.fraction && left.fraction < curve.fraction && curve.fraction < push.fraction)
+        assertEquals("第 3/3 步", push.stage)
+        assertEquals(90, push.remainingSeconds)
+        assertEquals("可选加测", flipper.stage)
+        assertEquals(0.5f, flipper.fraction)
         assertEquals(30, flipper.remainingSeconds)
         // 看清确认阶段还没开始计时
         assertEquals(60, screeningProgress(a1.copy(step = ScreeningStep.FLIPPER, secondsLeft = 60, flipperCheck = true))!!.remainingSeconds)
@@ -63,6 +67,17 @@ class TestProgressTest {
         val limited = screeningProgress(ScreeningState(kind = ScreeningKind.PRESBYOPIA, presbyopiaPath = PresbyopiaPath.C,
             step = ScreeningStep.DISTANCE_CURVE, curveIndex = 2))!!
         assertTrue(limited.remainingSeconds <= TestProgressEstimate.CURVE_PER_DISTANCE)
+        assertEquals("第 2/2 步", limited.stage)
+    }
+
+    @Test fun openConfirmationPreservesTimeAndTellsUsersWhichStepComesNext() {
+        val natural = dryEyeProgress(DryEyeTestUiState(phase = DryEyePhase.Natural))!!
+        val ready = dryEyeProgress(DryEyeTestUiState(phase = DryEyePhase.OpenCue, progressFraction = 1f))!!
+        assertEquals("第 1/2 步", natural.stage)
+        assertTrue(natural.displayText.startsWith("第 1/2 步 · 全程剩余约"))
+        assertEquals("第 2/2 步", ready.stage)
+        assertEquals(DryEyeProtocol.OPEN_SECONDS, ready.remainingSeconds)
+        assertTrue(ready.fraction >= natural.fraction)
     }
 
     @Test fun remainingTimeReadsNaturally() {

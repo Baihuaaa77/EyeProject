@@ -76,7 +76,7 @@ struct BrownHomePage: View {
                     if reminder.enabled { SegmentedPicker(options: [(20,"20 分钟"),(30,"30 分钟"),(60,"60 分钟")], selected: reminder.intervalMinutes) { reminder.setInterval($0) } }
                     if let notice = reminder.notice { Text(notice).font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.warning) }
                 }
-                WarmDisclosure(title: "日常护眼") {
+                ListGroup(title: "日常护眼") {
                     ListRow(title: "护眼操", glyph: .eye) { exercise = true }
                     ListRow(title: "屏幕光", glyph: .sun, divider: false) { navigate(.brightness) }
                 }
@@ -116,7 +116,7 @@ struct BrownHomePage: View {
     @ViewBuilder private var companionTimerPage: some View {
             if let key = careTimer {
                 RestBreakView(title: key,seconds: key == "闭眼休息" ? 30 : key == "热敷眼睛" ? 180 : 20,
-                    hint: key == "热敷眼睛" ? "可用干净的温湿毛巾，也可选眼部专用热敷眼罩，按说明加热和清洁。\n先试温，温热不烫再轻放在闭合的眼睑上；感到烫或不舒服就取下。" : key == "闭眼休息" ? "轻轻闭眼。\n让眼睛休息30秒。" : "看向6米外的远处。\n放松视线，持续20秒。",
+                    hint: key == "热敷眼睛" ? "用干净的温湿毛巾或按说明使用热敷眼罩。\n先试温，不烫再闭眼轻敷。不适就取下。" : key == "闭眼休息" ? "轻轻闭眼。\n让眼睛休息30秒。" : "看向6米外的远处。\n放松视线，持续20秒。",
                     onComplete: { store.careCheckIn(key) })
             }
     }

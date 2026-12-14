@@ -2,18 +2,34 @@ package com.zkyjss.eyeproject.feature.services
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** 防止遮眼图片与教学时序错配，尤其不能通过镜像把协助遮眼变成自行遮眼。 */
 class GuideDemoTest {
-    @Test fun selfCoverKeepsTwoSecondUncoverAndOneSecondAlternation() {
-        val expected = listOf(GuidePose.RIGHT, GuidePose.RIGHT, GuidePose.OPEN, GuidePose.OPEN,
-            GuidePose.LEFT, GuidePose.LEFT, GuidePose.OPEN, GuidePose.OPEN,
-            GuidePose.RIGHT, GuidePose.LEFT, GuidePose.RIGHT, GuidePose.LEFT)
+    @Test fun selfCoverFollowsTheFourProtocolActions() {
+        val expected = listOf(GuidePose.RIGHT, GuidePose.OPEN, GuidePose.LEFT, GuidePose.OPEN)
+        assertEquals(expected.size, ScreeningInstructions.coverActions.size)
         assertEquals(12000, guideCycleMs(GuideMotion.COVER_SELF))
-        expected.forEachIndexed { second, pose ->
-            assertEquals("第 ${second + 1} 秒", pose, guidePoseAt(GuideMotion.COVER_SELF, (second + 0.5f) / 12))
+        expected.forEachIndexed { index, pose ->
+            assertEquals(pose, guidePoseAt(GuideMotion.COVER_SELF, index.toFloat() / expected.size))
+            assertEquals(pose, guidePoseAt(GuideMotion.COVER_SELF, (index + 0.99f) / expected.size))
         }
+    }
+
+    @Test fun captionsAndCuesUseTheSameInstructionsAsTheTest() {
+        assertTrue(guideCue(ScreeningStep.PUSH_UP).contains(ScreeningInstructions.pushReady))
+        assertTrue(ScreeningInstructions.practiceCue.contains(ScreeningInstructions.trialWindow))
+        assertTrue(ScreeningInstructions.formalCue(DryEyeProtocol.NATURAL_SECONDS).contains("我明白了"))
+        assertTrue(guideCue(ScreeningStep.FAR_FIXATION).contains(ScreeningInstructions.farHold))
+    }
+
+    @Test fun eyePreparationNamesOnlyTheCoveredEyeAndDistance() {
+        val left = ScreeningState(step = ScreeningStep.PUSH_UP, visionEye = VisionEye.LEFT)
+        assertEquals("请遮住右眼，保持40cm", left.coverPreparationCue())
+        assertEquals("请遮住左眼，保持40cm", left.copy(visionEye = VisionEye.RIGHT).coverPreparationCue())
+        assertEquals("请露出双眼，保持40cm", left.copy(step = ScreeningStep.NEAR_VISION, visionEye = VisionEye.BOTH).coverPreparationCue())
+        assertEquals("请露出双眼", left.copy(presbyopiaCoverHint = "请露出双眼").coverPreparationCue())
     }
 
     @Test fun helperChoiceNeverShowsHelperCoveringEyes() {

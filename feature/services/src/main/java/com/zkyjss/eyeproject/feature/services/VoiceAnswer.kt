@@ -221,19 +221,31 @@ internal class VoiceAnswerState {
     var preparing by mutableStateOf(false)
     var heard by mutableStateOf("")
     var unavailableReason by mutableStateOf<String?>(null)
+    var sessionEnabled by mutableStateOf(false)
+    val fallbackHint: String?
+        get() = if (sessionEnabled && unavailableReason != null) "语音不可用，请点按" else null
+    var onSessionChange: (Boolean) -> Unit = {}
     var requestPermission: () -> Unit = {}
 }
 
 /**
  * 在 [active] 为 true 时持续收听语音指令，播报期间也不中断；[voice] 正在播报时只丢弃提示语里也出现的指令
- * （防止把「左眼」「右眼」当成作答）。首次需要时请求麦克风权限；不可用时界面回退到按钮。
+ * （防止把「左眼」「右眼」当成作答）。麦克风由用户在引导页或设置中开启，不能在限时题中弹出权限框。
  */
 @Composable
-internal fun rememberVoiceAnswer(active: Boolean, voice: ScreeningVoice?, enabled: Boolean = true, onCommand: (VoiceCommand) -> Unit): VoiceAnswerState {
+internal fun rememberVoiceAnswer(
+    active: Boolean,
+    voice: ScreeningVoice?,
+    enabled: Boolean = true,
+    useIfGranted: Boolean = false,
+    onCommand: (VoiceCommand) -> Unit,
+): VoiceAnswerState {
     val context = LocalContext.current
     val state = remember { VoiceAnswerState() }
     state.enabled = enabled
-    var askedPermission by rememberSaveable { mutableStateOf(false) }
+    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    var optedIn by rememberSaveable { mutableStateOf(useIfGranted && enabled && granted) }
+    val latestActive by rememberUpdatedState(active)
     val latestOnCommand by rememberUpdatedState(onCommand)
     val latestVoice by rememberUpdatedState(voice)
     val recognizer = remember(context) {
@@ -241,23 +253,43 @@ internal fun rememberVoiceAnswer(active: Boolean, voice: ScreeningVoice?, enable
             override fun onListening(listening: Boolean) { state.listening = listening }
             override fun onPreparing(preparing: Boolean) { state.preparing = preparing }
             override fun onHeard(text: String) { state.heard = text }
-            override fun onCommand(command: VoiceCommand) = latestOnCommand(command)
+            override fun onCommand(command: VoiceCommand) {
+                // 关闭或切换阶段后，丢弃已经排队的识别结果。
+                if (latestActive && optedIn && state.enabled && state.permissionGranted) latestOnCommand(command)
+            }
             override fun isEcho(command: VoiceCommand) = latestVoice?.echoes(command) == true
             override fun onUnavailable(reason: String) { state.unavailableReason = reason }
         })
     }
     state.available = recognizer.available
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        state.permissionGranted = granted
-        if (!granted) state.unavailableReason = "未授予麦克风权限"
+    var enableAfterGrant by rememberSaveable { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (enableAfterGrant) optedIn = allowed && state.enabled
+        enableAfterGrant = false
+        state.permissionGranted = allowed
+        state.unavailableReason = if (allowed) null else "未允许麦克风，可继续点按作答"
     }
-    state.permissionGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-    state.requestPermission = { askedPermission = true; launcher.launch(Manifest.permission.RECORD_AUDIO) }
+    state.permissionGranted = granted
+    state.requestPermission = { launcher.launch(Manifest.permission.RECORD_AUDIO) }
+    state.sessionEnabled = enabled && granted && optedIn
+    state.onSessionChange = { checked ->
+        if (!checked) {
+            enableAfterGrant = false
+            optedIn = false
+            recognizer.stop()
+        } else if (!granted) {
+            enableAfterGrant = true
+            state.requestPermission()
+        } else optedIn = true
+    }
     // 播报与音效期间不再停止收听：每次停止再启动都会丢掉这段时间里说的话，回声由 [ScreeningVoice.echoes] 过滤
-    val run = active && state.enabled && recognizer.available
-    LaunchedEffect(run, state.permissionGranted) {
-        if (run && !state.permissionGranted && !askedPermission) state.requestPermission()
-        if (run && state.permissionGranted) {
+    val run = active && state.sessionEnabled && recognizer.available
+    LaunchedEffect(recognizer, run, enabled) {
+        if (!enabled) {
+            enableAfterGrant = false
+            optedIn = false
+        }
+        if (run && optedIn) {
             state.unavailableReason = null
             recognizer.start()
         } else recognizer.stop()

@@ -157,7 +157,18 @@ claude_md, agents_md = root / 'CLAUDE.md', root / 'AGENTS.md'
 if not agents_md.exists() or agents_md.read_text(encoding='utf-8').replace(chr(13), '') != claude_md.read_text(encoding='utf-8').replace(chr(13), ''):
     errors.append('AGENTS.md and CLAUDE.md must have identical content')
 
+# 只核对接手入口的本地文件链接，避免扫描历史图册、研究日志和其他工作树。
+for entry in ('README.md', 'AGENTS.md', 'docs/README.md'):
+    page = root / entry
+    if not page.is_file():
+        errors.append(f'缺少项目入口 {entry}')
+        continue
+    for link in re.findall(r'\]\(([^)]+)\)', page.read_text(encoding='utf-8')):
+        target = link.partition('#')[0]
+        if target and not re.match(r'^[a-zA-Z]+:|^//', target) and not (page.parent / target).exists():
+            errors.append(f'{entry} 的本地链接失效 {link}')
+
 if errors:
-    for error in errors: print(error)
+    sys.stderr.buffer.write(('\n'.join(errors) + '\n').encode('utf-8'))
     sys.exit(1)
 print('Shared platform boundaries, theme tokens, model hash, SDK versions, iOS source inventory and agent docs passed.')

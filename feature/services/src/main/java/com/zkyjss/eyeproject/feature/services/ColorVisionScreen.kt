@@ -45,7 +45,7 @@ import com.zkyjss.eyeproject.core.designsystem.theme.LocalEyeColors
 import com.zkyjss.eyeproject.core.designsystem.theme.LocalEyeTypography
 import com.zkyjss.eyeproject.core.ui.component.EyeButton
 import com.zkyjss.eyeproject.core.ui.component.EyeButtonRole
-import com.zkyjss.eyeproject.core.ui.component.EyeSectionCard
+import com.zkyjss.eyeproject.core.ui.component.EyeGlyph
 import com.zkyjss.eyeproject.core.ui.component.EyeText
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -118,6 +118,8 @@ fun ColorVisionScreen(
     val running = state.phase == ColorVisionPhase.Demo || state.phase == ColorVisionPhase.Plates
     Box(modifier) {
         TestSessionLayout("色觉自测", onBack, { settingsOpen = true }, running, onHelp = openHelp.takeUnless { state.phase == ColorVisionPhase.Profile || state.phase == ColorVisionPhase.Result }, confirmExit = running,
+            preparing = state.phase == ColorVisionPhase.Setup,
+            actions = { if (state.phase == ColorVisionPhase.Setup) TestActions("先练一张", viewModel::start) },
             progress = if (state.phase == ColorVisionPhase.Plates)
                 TestProgress(state.progress, (state.plateCount - state.answers.size) * 5) else null) {
             when (state.phase) {
@@ -125,7 +127,10 @@ fun ColorVisionScreen(
                     val subjects by viewModel.subjects.collectAsStateWithLifecycle()
                     SubjectPicker("COLOR_VISION", subjects, state.subject?.id, viewModel::useSubject, onEditSubject, viewModel::skipProfile, onContinue = viewModel::continueProfile)
                 }
-                ColorVisionPhase.Setup -> ColorSetup(viewModel::start)
+                ColorVisionPhase.Setup -> TestStepCue(
+                    EyeGlyph.SUN, "在明亮处测试",
+                    "关闭护眼和夜间模式，保持${ColorVisionProtocol.VIEW_DISTANCE_CM.toInt()}cm",
+                )
                 ColorVisionPhase.Demo, ColorVisionPhase.Plates -> state.plate?.let { plate ->
                     PlateQuestion(plate, state.phase == ColorVisionPhase.Demo, state.answers.size, state.plateCount,
                         viewModel::markPlateShown, viewModel::answer)
@@ -142,23 +147,6 @@ fun ColorVisionScreen(
     val voiceAnswer = remember { VoiceAnswerState() }
     if (settingsOpen) TestSettingsPage(settings, voiceAnswer, { settingsOpen = false },
         speechAvailable = voice.available, onStop = if (running) { { viewModel.restart() } } else null) {}
-}
-
-/** 准备：三条要求（关护眼 / 夜间模式、明亮处、约 40 cm）。 */
-@Composable
-private fun ColorSetup(onStart: () -> Unit) {
-    val colors = LocalEyeColors.current
-    val typography = LocalEyeTypography.current
-    EyeSectionCard {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            EyeText("准备测色觉", style = typography.title, color = colors.textPrimary)
-            EyeText("关掉护眼和夜间模式，在明亮处测试。", style = typography.body, color = colors.textPrimary)
-            EyeText("手机离眼睛约 40 cm，平时戴镜就戴着。", style = typography.body, color = colors.textPrimary)
-            EyeText("先练一张，再认 8 张图。看不出就选「看不出」。",
-                style = typography.body, color = colors.textSecondary)
-            EyeButton("先练一张", EyeButtonRole.PRIMARY, onStart, Modifier.fillMaxWidth())
-        }
-    }
 }
 
 /** 一张图 + 作答按钮（三个数字与「看不出」）。图画出后回报，反应时从那时算起。 */

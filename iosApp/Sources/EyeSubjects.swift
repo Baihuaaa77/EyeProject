@@ -94,7 +94,7 @@ struct SubjectsPage: View {
     @ObservedObject var store = SubjectStore.shared
     /// 编辑某位成员；nil 为新建
     let edit: (String?) -> Void
-    private static let help = "每位家人一份资料（年龄、戴镜、眼病史等）。测试开始时只需选「这次测谁」，资料自动带入，结果也归到这个人名下。"
+    private static let help = "选好家人后，自动填入资料，结果存入对应档案。"
     var body: some View {
         SubPage(title: "档案列表") {
             HStack(spacing: 0) {
@@ -309,7 +309,11 @@ struct SubjectPickerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: EyeStyle.spacing) {
-            Text("这次测谁？").font(EyeStyle.title)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("这次测谁？").font(EyeStyle.title)
+                Text(runtime.kind == "COLOR_VISION" ? "正式自测不用相机，完成后存记录" : "正式自测用相机，完成后存记录")
+                    .font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.secondary)
+            }
             ForEach(store.subjects) { s in
                 let missing = runtime.missing(s)
                 Button {
@@ -329,24 +333,29 @@ struct SubjectPickerView: View {
                 }
             }
             Button("添加家庭成员") { editing = SubjectStore.newMember() }.buttonStyle(EyeButtonStyle(role: .secondary))
-            Button { skipped = true } label: { Text("访客测试") }
-                .buttonStyle(EyeCardButtonStyle(selected: skipped))
+            Button { skipped = true } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("访客").font(EyeStyle.body)
+                    Text("不用建档，也存记录").font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.secondary)
+                }
+            }.buttonStyle(EyeCardButtonStyle(selected: skipped))
             if skipped {
                 if runtime.kind == "DRY_EYE" && runtime.checkNeeded {
                     PreTestCheckView(runtime: runtime).id("guest")
                     Button("跳过症状直接测试") { runtime.act("skipProfile") }.buttonStyle(EyeButtonStyle(role: .secondary))
                 } else {
-                    Button("继续") { runtime.act("skipProfile") }.buttonStyle(EyeButtonStyle())
+                    Button("继续自测") { runtime.act("skipProfile") }.buttonStyle(EyeButtonStyle())
                 }
             } else if let chosenId, let chosen = store.subjects.first(where: { $0.id == chosenId }), runtime.missing(chosen).isEmpty {
                 if runtime.checkNeeded {
                     PreTestCheckView(runtime: runtime, initial: runtime.checkInitial).id(chosenId)
                 } else {
-                    Button("继续") { runtime.act("continueProfile") }.buttonStyle(EyeButtonStyle())
+                    Button("继续自测") { runtime.act("continueProfile") }.buttonStyle(EyeButtonStyle())
                 }
             }
             if let session = OfflineSession(test: runtime.kind) {
-                Button("无相机试玩") { practice = session }.buttonStyle(EyeButtonStyle(role: .secondary))
+                Button(session == .color ? "试玩 · 不存记录" : "无相机试玩 · 不存记录") { practice = session }
+                    .buttonStyle(EyeButtonStyle(role: .secondary))
             }
         }.fullScreenCover(item: $practice) { OfflineSessionCover(session: $0) }
         .fullScreenCover(item: $editing) { item in

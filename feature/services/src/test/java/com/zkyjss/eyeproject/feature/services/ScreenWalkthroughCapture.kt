@@ -3,6 +3,7 @@ package com.zkyjss.eyeproject.feature.services
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -21,7 +22,7 @@ import java.io.File
 import kotlin.math.sin
 
 /**
- * 三项测试各环节的整屏截图（真实页面 + 注入的引擎状态，不启动相机），输出到
+ * 四项测试各环节的整屏截图（真实页面 + 注入的引擎状态，不启动相机），输出到
  * build/reports/walkthrough/，文件名按测试流程编号。用于评审界面，不做像素比对。
  */
 @RunWith(RobolectricTestRunner::class)
@@ -30,6 +31,19 @@ import kotlin.math.sin
 class ScreenWalkthroughCapture {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
+
+    @Test fun colorPreparation() {
+        val vm = ColorVisionViewModel(context, CameraController(context), CameraIntrinsicsProvider(context),
+            TestScreeningRecordRepository(context), TestSubjectRepository())
+        vm.skipProfile()
+        compose.setContent { EyeProjectTheme { ColorVisionScreen(onBack = {}, onEditSubject = {}, viewModel = vm) } }
+        compose.onNodeWithText("在明亮处测试").assertIsDisplayed()
+        shot("色觉-01-测前准备")
+        compose.onNodeWithText("先练一张").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        check(vm.uiState.value.phase == ColorVisionPhase.Demo)
+        shot("色觉-02-示例图")
+    }
 
     // region 干眼
 
@@ -53,21 +67,29 @@ class ScreenWalkthroughCapture {
         state.value = ready.copy(phase = DryEyePhase.PracticeGuide)
         shot("干眼-04-练习说明")
         state.value = ready.copy(phase = DryEyePhase.Practice, trialVisible = true, trialId = 1, direction = 0, optotypePx = 31f,
-            remainingSeconds = 8, progressFraction = 0.3f)
+            remainingSeconds = DryEyeProtocol.PRACTICE_SECONDS, progressFraction = 0f)
         shot("干眼-05-练习")
         state.value = ready.copy(phase = DryEyePhase.FormalGuide)
+        // 截图环境没有实际前摄，固定这一页的示例输入，避免异步权限回调覆盖准备状态。
+        compose.waitForIdle()
+        state.value = ready.copy(phase = DryEyePhase.FormalGuide)
         shot("干眼-06-正式说明")
-        state.value = ready.copy(phase = DryEyePhase.Countdown, remainingSeconds = 3, instruction = "建议佩戴最佳矫正眼镜，保持约 40 cm")
+        state.value = ready.copy(phase = DryEyePhase.Countdown, remainingSeconds = 3, instruction = ScreeningInstructions.countdownCue)
         shot("干眼-07-倒计时")
         state.value = ready.copy(phase = DryEyePhase.Natural, trialVisible = true, trialId = 2, direction = 1, optotypePx = 24f,
-            remainingSeconds = 42, progressFraction = 0.3f, phase1BlinkCount = 4)
+            remainingSeconds = DryEyeProtocol.NATURAL_SECONDS / 2, progressFraction = 0.5f, phase1BlinkCount = 4)
         shot("干眼-08-自然眨眼")
         state.value = state.value.copy(distanceCm = 32f, gateReady = false)
         shot("干眼-08a-自然眨眼-太近")
         state.value = state.value.copy(distanceCm = 48f, gateReady = false, headTurned = true, qualityWarning = "请把头摆正")
         shot("干眼-08b-自然眨眼-太远且头偏")
+        state.value = ready.copy(phase = DryEyePhase.OpenCue, instruction = ScreeningInstructions.openTransition)
+        compose.onNodeWithText("下面15s请尽量保持睁眼").assertExists()
+        compose.onNodeWithText("我明白了").assertIsDisplayed()
+        compose.onNodeWithText("演示步骤").assertDoesNotExist()
+        shot("干眼-08c-转段确认")
         state.value = ready.copy(phase = DryEyePhase.Open, trialVisible = true, trialId = 3, direction = 3, optotypePx = 24f,
-            remainingSeconds = 12, progressFraction = 0.4f)
+            remainingSeconds = DryEyeProtocol.OPEN_SECONDS - 3, progressFraction = 3f / DryEyeProtocol.OPEN_SECONDS)
         shot("干眼-09-持续睁眼")
         state.value = state.value.copy(distanceCm = 52f, gateReady = false)
         shot("干眼-10-持续睁眼-太远")
@@ -80,15 +102,15 @@ class ScreenWalkthroughCapture {
         val blinks = listOf(4f, 13f, 22f, 31f, 40f, 48f, 55f, 75f)
         val session = DryEyeSession(60, 0.5f, trials, blinks, 0.97, 0.92, 0.03, false, true, analysisFps = 30.0)
         val report = DryEyeAssessment.evaluate(session, mapOf("干眼症状" to "眼睛发干、发涩", "症状频率" to "有时"))
-        state.value = ready.copy(phase = DryEyePhase.Result, report = report, savedFile = "dryeye_demo.json",
+        state.value = ready.copy(phase = DryEyePhase.Result, report = report, fields = mapOf("症状频率" to "有时"), savedFile = "dryeye_demo.json",
             phase1Blinks = blinks.filter { it < 60f }, phase1BlinkCount = 7, phase2Blinks = listOf(15f), phase2BlinkCount = 1,
             distanceSamples = (0..160).map { DryEyeDistanceSample(it * 0.5f, 40f + 2f * sin(it / 9f)) })
         shot("干眼-12-结果")
-        compose.onNodeWithText("看 E 时视力是否变差").performScrollTo().performClick()
-        shot("干眼-13-结果-判断依据展开")
-        compose.onNodeWithText("查看本次数据").performScrollTo()
+        compose.onNodeWithText("判断依据").assertExists()
+        compose.onNodeWithText("眨眼频率", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("重新检测").performScrollTo()
         shot("干眼-14-结果-底部操作")
-        compose.onNodeWithText("查看本次数据").performClick()
+        compose.onNodeWithText("查看本次数据").performScrollTo().performClick()
         shot("干眼-15-本次测试数据", popup = true)
     }
 
@@ -102,7 +124,7 @@ class ScreenWalkthroughCapture {
         val state = stateOf(vm)
         val intake = with(PresbyopiaIntake) { mapOf(REFRACTION to REFRACTION_YES, GLASSES_USE to USE_DISTANCE,
             DISTANCE_NEED to NEED_CLEAR_WITH, TEST_STATE to STATE_DISTANCE) }
-        val base = ScreeningState(kind = ScreeningKind.PRESBYOPIA, presbyopiaPath = PresbyopiaPath.A1, mode = PresbyopiaPath.A1.modeLabel,
+        val base = ScreeningState(cameraFrames = 120, kind = ScreeningKind.PRESBYOPIA, presbyopiaPath = PresbyopiaPath.A1, mode = PresbyopiaPath.A1.modeLabel,
             faceDetected = true, distanceCm = 40f, fields = mapOf("年龄" to "52") + intake, lux = 300f, lightSensorAvailable = true,
             subject = TestSubject("me", "妈妈", "SELF"))
         state.value = base.copy(step = ScreeningStep.PROFILE, fields = mapOf("年龄" to "52"))
@@ -116,10 +138,17 @@ class ScreenWalkthroughCapture {
         state.value = base.copy(step = ScreeningStep.NEAR_VISION, guidePending = true, glassesCheckPending = true,
             nearAwaitingEyeReady = true, instruction = PresbyopiaIntake.glassesCheck(base.fields).prompt)
         shot("老视-03-戴镜确认")
+        state.value = base.copy(step = ScreeningStep.NEAR_VISION, visionEye = VisionEye.RIGHT,
+            nearAwaitingEyeReady = true, presbyopiaCoverReady = false)
+        compose.onNodeWithText("请遮住左眼，保持40cm").assertIsDisplayed()
+        shot("老视-03a-近视力-右眼准备")
         state.value = base.copy(step = ScreeningStep.NEAR_VISION, visionEye = VisionEye.RIGHT, presbyopiaCoverReady = true,
             trialVisible = true, trialId = 1,
             direction = 2, trialOptotypePx = 20f, visionLevel = 0.5f)
         shot("老视-04-近视力-作答")
+        state.value = base.copy(step = ScreeningStep.NEAR_VISION, resolutionAdvancePending = true)
+        compose.onNodeWithText("继续下一轮").assertIsDisplayed()
+        shot("老视-04a-本轮完成")
         state.value = base.copy(step = ScreeningStep.DISTANCE_CURVE, curveIndex = 0, distanceCm = 67f, trialVisible = true, trialId = 3,
             direction = 1, trialOptotypePx = 22f)
         shot("老视-05-多距离视力-67厘米")
@@ -129,6 +158,9 @@ class ScreenWalkthroughCapture {
         shot("老视-06-单眼移近法说明")
         state.value = base.copy(step = ScreeningStep.PUSH_UP, pushStage = PushStage.READY, distanceCm = 48f, visionLevel = 0.5f,
             visionEye = VisionEye.LEFT, nearPoints = List(3) { NearPoint(30f, 1.6f, 50f, eye = VisionEye.RIGHT) })
+        compose.onNodeWithText("请遮住右眼，保持40cm").assertIsDisplayed()
+        compose.onNodeWithText("请正对手机").assertIsDisplayed()
+        compose.onNodeWithText("开始第 1 次").assertIsDisplayed()
         shot("老视-06a-移近法-左眼准备")
         state.value = base.copy(step = ScreeningStep.PUSH_UP, pushStage = PushStage.APPROACH, distanceCm = 27f, trialVisible = true,
             trialId = 2, trialOptotypePx = 20f, pushSpeedCmPerSec = 4f, visionEye = VisionEye.RIGHT)
@@ -155,9 +187,9 @@ class ScreenWalkthroughCapture {
         }
         state.value = result(measured)
         shot("老视-08-结果-A1")
-        compose.onNodeWithText("查看本次数据").performScrollTo()
+        compose.onNodeWithText("重新测试").performScrollTo()
         shot("老视-08a-结果-底部操作")
-        compose.onNodeWithText("查看本次数据").performClick()
+        compose.onNodeWithText("查看本次数据").performScrollTo().performClick()
         shot("老视-08b-本次测试数据", popup = true)
         // B：戴老花镜测，只评价戴镜后的近视觉
         state.value = result(base.copy(presbyopiaPath = PresbyopiaPath.B, mode = PresbyopiaPath.B.modeLabel,
@@ -173,7 +205,7 @@ class ScreenWalkthroughCapture {
     @Test fun strabismus() {
         val vm = ScreeningTestViewModel(context, CameraController(context), CameraIntrinsicsProvider(context), TestScreeningRecordRepository(context), TestSubjectRepository(), TestExplanationRepository())
         val state = stateOf(vm)
-        val base = ScreeningState(kind = ScreeningKind.STRABISMUS, faceDetected = true, distanceCm = 33f,
+        val base = ScreeningState(cameraFrames = 120, kind = ScreeningKind.STRABISMUS, faceDetected = true, distanceCm = 33f,
             fields = mapOf("年龄" to "8", "协助测试者" to "家长"), lux = 300f, lightSensorAvailable = true)
         state.value = base.copy(step = ScreeningStep.PROFILE)
         compose.setContent { EyeProjectTheme { StrabismusScreen(onBack = {}, onEditSubject = {}, viewModel = vm) } }
@@ -186,7 +218,7 @@ class ScreenWalkthroughCapture {
         shot("斜视-02b-准备-太远")
         state.value = base.copy(step = ScreeningStep.FIXATION, guidePending = true)
         shot("斜视-03-看近映光说明")
-        state.value = base.copy(step = ScreeningStep.FIXATION, secondsLeft = 9, targetX = 1f)
+        state.value = base.copy(step = ScreeningStep.FIXATION, secondsLeft = StrabismusProtocol.FIXATION_SECONDS, targetX = 1f)
         shot("斜视-07-稳定注视")
         state.value = state.value.copy(distanceCm = 26f, gazeWarning = "注视明显偏离，请看着屏幕上的圆点")
         shot("斜视-07a-稳定注视-太近且偏离")
@@ -207,9 +239,9 @@ class ScreenWalkthroughCapture {
             findings = assessment.findings, limitations = assessment.limitations, features = assessment.features,
             evidence = assessment.evidence, result = assessment.displayLines(), savedFile = "strabismus_demo.json")
         shot("斜视-10-结果")
-        compose.onNodeWithText("看近 3D 眼位（上下对称双灯）").performScrollTo().performClick()
-        shot("斜视-11-结果-判断依据展开")
-        compose.onNodeWithText("查看本次数据").performClick()
+        compose.onNodeWithText("判断依据").assertExists()
+        compose.onNodeWithText("看近水平偏斜", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("查看本次数据").performScrollTo().performClick()
         shot("斜视-12-本次测试数据", popup = true)
     }
 

@@ -103,7 +103,7 @@ internal fun RecordsContent(records: List<LocalRecordEntry>, onBack: () -> Unit,
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 EyeIconTile(EyeGlyph.DOCUMENT, EyeTileTone.PRIMARY, 56.dp)
                 EyeText("还没有测试记录", style = typography.subtitle, color = colors.textPrimary)
-                EyeText("在「服务」里做一次自测，结果会保存在这里。", style = typography.body, color = colors.textSecondary)
+                EyeText("可在「服务」里自测", style = typography.body, color = colors.textSecondary)
             }
         }
         records.forEach { record -> RecordRow(record, { onExport(record) }, { onExportReport(record) }) {

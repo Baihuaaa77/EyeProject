@@ -89,4 +89,4 @@ latency 与 fps 统计；`--plot` 生成 EAR（含阈值线）/耗时/帧率三�
 - 按 2026-11-10 最新要求，复用 core:camera 的唯一 face_landmarker.task，不再保存本模块副本；独立分析器与 EAR 实现保留，不影响实验对照。
 - 正式变体不依赖本模块，L2CS-Net、实验 LiteRT 与 gaze_native 不进入 release。
 - Android API 路线的 GPU 版曾有数据处理问题（git 历史），当前 `Accelerator.GPU`；`GazeNativeModelAndroidApiTest`（app androidTest）覆盖该路线
-- 本页为实验/演示用途，不属于生产监测链路；README 的技术文档（L2CS-Net、LiteRT）在 `docs/`
+- 本页为实验/演示用途，不属于生产监测链路；原生依赖与编译入口见 [CMakeLists.txt](src/main/cpp/CMakeLists.txt)

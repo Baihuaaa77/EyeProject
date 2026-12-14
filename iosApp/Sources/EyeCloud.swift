@@ -223,9 +223,9 @@ struct SignInForm: View {
             Text("登录账户").font(EyeStyle.title).foregroundStyle(EyeStyle.text)
             SegmentedPicker(options: [(0, "邮箱"), (1, "手机号"), (2, "微信")], selected: method) { method = $0 }
             if method == 1 {
-                note("手机号一键登录待接入运营商认证。")
+                note("暂不支持手机号登录")
             } else if method == 2 {
-                note("微信一键登录待接入微信开放平台。")
+                note("暂不支持微信登录")
             } else if cloud.bool("configured") || captureMode {
                 SegmentedPicker(options: [(0, "登录"), (1, "注册")], selected: mode) { mode = $0 }
                 field("邮箱") {
@@ -290,7 +290,7 @@ struct CloudSyncPage: View {
             if !cloud.bool("configured") {
                 prompt("云端同步暂不可用", "记录目前保存在本机。")
             } else if !cloud.bool("signedIn") {
-                prompt("登录后开启云端同步", "测试记录和家人资料可以在多台设备之间同步，本机记录始终保留。")
+                prompt("登录后开启云端同步", "同步记录和家人资料，保留本机记录。")
             } else {
                 ListGroup(title: "同步概览") { status }
                 ListGroup(title: "授权管理") {

@@ -68,6 +68,7 @@ import com.zkyjss.eyeproject.core.designsystem.theme.LocalEyeTypography
 import com.zkyjss.eyeproject.core.designsystem.util.screenHorizontalPaddingLarge
 import com.zkyjss.eyeproject.core.ui.component.EyeButton
 import com.zkyjss.eyeproject.core.ui.component.EyeButtonRole
+import com.zkyjss.eyeproject.core.ui.component.EyeGlyph
 import com.zkyjss.eyeproject.core.ui.component.EyeText as BaseEyeText
 import com.zkyjss.eyeproject.core.ui.component.drawFixationTarget
 import com.zkyjss.eyeproject.core.designsystem.theme.LightEyeColors
@@ -88,7 +89,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
     val owner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val pageScroll = rememberScrollState()
-    LaunchedEffect(s.step, s.guidePending) { pageScroll.scrollTo(0) }
+    LaunchedEffect(s.step, s.guidePending, s.glassesCheckPending, s.pushStage, s.visionEye, s.resolutionAdvancePending) { pageScroll.scrollTo(0) }
     val voice = remember(context) { ScreeningVoice(context) }
     val settings = rememberTestSettings()
     LaunchedEffect(settings.speechVolume, settings.speechRate) { voice.configure(settings.speechVolume, settings.speechRate) }
@@ -132,8 +133,8 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         // 选人页不播报：页面标题已写明，开口就问「这次测谁」显得突兀
         ScreeningStep.PROFILE -> ""
         ScreeningStep.ENVIRONMENT -> if (kind == ScreeningKind.PRESBYOPIA) "请正对屏幕，保持约四十厘米。" else "请正对屏幕，保持约三十三厘米。"
-        ScreeningStep.NEAR_VISION -> if (s.nearAwaitingEyeReady) s.instruction else "${s.visionEye.label}测试。保持四十厘米，停稳后显示视标。"
-        ScreeningStep.PUSH_UP -> if (s.pushStage == PushStage.READY) "${pushEyeCue(s.visionEye)}，第${s.nearPoints.count { it.eye == s.visionEye } + 1}次移近。先移到${PresbyopiaProtocol.PUSH_START_MIN_CM.toInt()}厘米以外。"
+        ScreeningStep.NEAR_VISION -> if (s.nearAwaitingEyeReady || !s.presbyopiaCoverReady) s.coverPreparationCue() else "看 E 选方向。"
+        ScreeningStep.PUSH_UP -> if (s.pushStage == PushStage.READY) s.coverPreparationCue()
             else "看着E，慢慢移近。模糊后停一下，仍看不清就点按。"
         // 67 cm 语音明确提示可跳过；50 / 33 cm 提示双眼同时观看。
         ScreeningStep.DISTANCE_CURVE -> if ((PresbyopiaProtocol.CURVE_DISTANCES.getOrNull(s.curveIndex) ?: 0f) >= 60f)
@@ -147,13 +148,12 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         ScreeningStep.RESULT -> "测试完成，请查看结果。"
     }
     val guidance = screeningGuidance(s)
-    val distanceTarget = if (s.guidePending || s.pausedForBackground) null else screeningDistanceTarget(s)
+    val distanceTarget = if (s.guidePending || s.resolutionAdvancePending || s.pausedForBackground) null else screeningDistanceTarget(s)
     val monocularEye = if ((s.step == ScreeningStep.NEAR_VISION && s.visionEye != VisionEye.BOTH) || s.step == ScreeningStep.PUSH_UP) s.visionEye else null
     // 单眼近视力时另一只眼被遮，双眼关键点可能不全：有测距即视为可见
     val faceVisible = s.faceDetected || (s.step in setOf(ScreeningStep.NEAR_VISION, ScreeningStep.COVER, ScreeningStep.PUSH_UP) && s.distanceCm > 0f)
     val distance = distanceTarget?.let { (target, tolerance) ->
         distanceStatus(s.distanceCm, faceVisible, target, tolerance, moving = s.distanceMoveToCm != null, monocularEye = monocularEye) }
-    var voiceAnswersForThisTest by rememberSaveable { mutableStateOf(false) }
     var exitConfirmationOpen by rememberSaveable { mutableStateOf(false) }
     val gestureActive = settings.gestureAnswersEnabled && !settingsOpen && !helpOpen && !exitConfirmationOpen && kind == ScreeningKind.PRESBYOPIA &&
         s.step.acceptsGestureDirection() && !s.guidePending && !s.nearAwaitingEyeReady && !s.stabilityInterrupted
@@ -161,7 +161,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         if (gestureActive) viewModel.startGestureAnswers()
         onDispose { if (gestureActive) viewModel.stopGestureAnswers() }
     }
-    val voiceActive = voiceAnswersForThisTest && !s.guidePending && s.step in setOf(
+    val voiceActive = !exitConfirmationOpen && !s.guidePending && !s.pausedForBackground && !s.stabilityInterrupted && s.step in setOf(
         ScreeningStep.NEAR_VISION, ScreeningStep.FLIPPER, ScreeningStep.DISTANCE_CURVE, ScreeningStep.PUSH_UP)
     val voiceAnswer = rememberVoiceAnswer(voiceActive && !settingsOpen && !helpOpen, voice, settings.answersEnabled) { command ->
         val st = viewModel.state.value
@@ -178,7 +178,12 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         }
     }
     // 引导与告警优先于距离提醒，距离提醒优先于其余提示。
-    val urgent = if (s.stabilityInterrupted) s.stabilityReason else if (s.guidePending) screeningGuideText(s) else s.gazeWarning ?: s.warning
+    val urgent = when {
+        s.stabilityInterrupted -> s.stabilityReason
+        s.guidePending -> screeningGuideText(s)
+        s.resolutionAdvancePending -> s.nearStopReason
+        else -> s.gazeWarning ?: s.warning ?: s.presbyopiaCoverHint
+    }
     val basePrompt = urgent ?: guidance?.takeUnless { it == "保持稳定" || it.startsWith("太近") || it.startsWith("太远") || it.startsWith("请移动到") || it == "请正对屏幕" }
         ?: voicePrompt
     SpeakTestPrompts(voice, voiceEnabled && !settingsOpen && !helpOpen, basePrompt, distance?.takeIf { (kind == ScreeningKind.STRABISMUS || urgent == null) && it.clearlyOff() })
@@ -214,7 +219,8 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
     val gazeTask = activeTest && s.step in setOf(ScreeningStep.FIXATION, ScreeningStep.FAR_FIXATION,
         ScreeningStep.COVER, ScreeningStep.PURSUIT)
     val opticTask = activeTest && !gazeTask
-    val coverWaitingUi = (s.step == ScreeningStep.NEAR_VISION && (s.nearAwaitingEyeReady || !s.presbyopiaCoverReady)) ||
+    val coverWaitingUi = (s.step == ScreeningStep.NEAR_VISION && !s.resolutionAdvancePending &&
+        (s.nearAwaitingEyeReady || !s.presbyopiaCoverReady || s.nearRetryRequired)) ||
         (s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.READY)
     val notice = if (coverWaitingUi) null else s.gazeWarning ?: s.warning ?: guidance?.takeUnless {
         it == "保持稳定" || it == "慢慢移近" || it.startsWith("太近") || it.startsWith("太远") || it.startsWith("请移动到") ||
@@ -228,6 +234,8 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         } else TestSessionLayout(
             title = if (kind == ScreeningKind.PRESBYOPIA) "老视自测" else "眼位自测",
             onBack = { viewModel.stopCamera(); onBack() }, onSettings = { settingsOpen = true },
+            preparing = s.guidePending || coverWaitingUi || s.resolutionAdvancePending,
+            actions = { ScreeningActions(s, viewModel, retryCamera) },
             centered = activeTest, onHelp = openHelp.takeUnless { s.step == ScreeningStep.PROFILE || s.step == ScreeningStep.RESULT }, scroll = pageScroll, progress = screeningProgress(s),
             onExitPromptChanged = { exitConfirmationOpen = it },
             confirmExit = s.step !in setOf(ScreeningStep.PROFILE, ScreeningStep.ENVIRONMENT, ScreeningStep.RESULT),
@@ -237,22 +245,27 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
             // 注视类任务里距离条固定为单行，文字变化不改变高度，避免挤动画布
             status = { distance?.let { DistanceBanner(it, compact = true, singleLine = gazeTask) } },
             // 视标类任务（近视力、移近法、多距离视力、翻转拍）：提示浮在上方淡入，不把视标卡片往下挤
-            overlay = { if (opticTask) TestNoticeOverlay(notice) },
+            overlay = { if (opticTask && !s.resolutionAdvancePending) TestNoticeOverlay(notice ?: voiceAnswer.fallbackHint.takeIf { voiceActive && !coverWaitingUi }) },
         ) {
             // 注视类任务的提示位放在舞台下方：舞台紧贴顶部，提示出现与否不挪动目标
             if (!gazeTask && !opticTask) TestNotice(notice.takeIf { !s.guidePending })
             if (s.guidePending && s.glassesCheckPending) {
-                GlassesCheckContent(PresbyopiaIntake.glassesCheck(s.fields), viewModel::confirmGlasses)
+                GlassesCheckContent(PresbyopiaIntake.glassesCheck(s.fields))
             } else if (s.guidePending) {
-                TestGuide(guideMotion(s.step, s.fields), stepTitle(s.step), screeningGuideText(s), viewModel::confirmGuide)
-                // 远近切换是可选的探索性检查
-                if (s.step == ScreeningStep.FLIPPER) EyeButton("跳过，查看结果", EyeButtonRole.SECONDARY, viewModel::skipFlipper, Modifier.fillMaxWidth())
+                TestGuide(guideMotion(s.step, s.fields), stepTitle(s.step), screeningGuideText(s))
+                if (kind == ScreeningKind.PRESBYOPIA) {
+                    AnswerOptions(voiceAnswer, settings, moving = s.step == ScreeningStep.PUSH_UP)
+                }
+            } else if (s.resolutionAdvancePending) {
+                TestStepCue(EyeGlyph.EYE, "本轮完成", "已测到手机能显示的最小视标")
+            } else if (coverWaitingUi) {
+                CoverPreparation(s, viewModel)
             } else when (s.step) {
                 ScreeningStep.PROFILE -> {
-                    if (kind == ScreeningKind.STRABISMUS) EyeText("诊断视频仅保存在本机，可在测试记录回看和导出。", style = LocalEyeTypography.current.bodySecondary, color = LocalEyeColors.current.textSecondary)
+                    if (kind == ScreeningKind.STRABISMUS) EyeText("视频只存本机，可在测试记录回看、导出。", style = LocalEyeTypography.current.bodySecondary, color = LocalEyeColors.current.textSecondary)
                     ProfileContent(kind, s, viewModel, onEditSubject)
                 }
-                ScreeningStep.ENVIRONMENT -> EnvironmentContent(kind, s, viewModel, retryCamera)
+                ScreeningStep.ENVIRONMENT -> EnvironmentContent(kind, s, viewModel)
                 ScreeningStep.NEAR_VISION -> VisionContent(s, viewModel)
                 ScreeningStep.PUSH_UP -> PushUpContent(s, viewModel)
                 ScreeningStep.DISTANCE_CURVE -> CurveContent(s, viewModel)
@@ -283,9 +296,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
     if (settingsOpen) TestSettingsPage(settings, voiceAnswer, { settingsOpen = false }, speechAvailable = voice.available,
         showGestureAnswers = kind == ScreeningKind.PRESBYOPIA) {
         if (kind == ScreeningKind.PRESBYOPIA) {
-            com.zkyjss.eyeproject.core.ui.component.EyeSwitchRow("本次使用语音作答",
-                voiceAnswersForThisTest && settings.answersEnabled, { voiceAnswersForThisTest = it },
-                enabled = settings.answersEnabled)
+            AnswerOptions(voiceAnswer, settings, moving = s.step == ScreeningStep.PUSH_UP, showGesture = false)
         }
         EyeDisclosure("测量详情") {
             EyeText(s.trackingStatus, typography.bodySecondary, colors.textSecondary)
@@ -319,9 +330,65 @@ internal fun ProfileContent(kind: ScreeningKind, s: ScreeningState, vm: Screenin
 }
 
 @Composable
-private fun EnvironmentContent(kind: ScreeningKind, s: ScreeningState, vm: ScreeningTestViewModel, onRetryCamera: () -> Unit) {
+private fun ScreeningActions(s: ScreeningState, vm: ScreeningTestViewModel, retryCamera: () -> Unit) {
+    when {
+        s.guidePending && s.glassesCheckPending ->
+            TestActions(PresbyopiaIntake.glassesCheck(s.fields).button, vm::confirmGlasses)
+        s.guidePending -> TestActions("准备好了", vm::confirmGuide) {
+            if (s.step == ScreeningStep.FLIPPER) {
+                EyeButton("跳过，查看结果", EyeButtonRole.SECONDARY, vm::skipFlipper, Modifier.fillMaxWidth())
+            }
+        }
+        s.resolutionAdvancePending -> TestActions("继续下一轮", vm::advanceAfterDisplayLimit)
+        s.step == ScreeningStep.ENVIRONMENT ->
+            TestActions("开始测试", vm::begin, s.faceDetected && s.distanceCm > 0f) {
+                if (s.cameraFrames == 0 || !s.faceDetected || s.distanceCm <= 0f) {
+                    EyeButton("重试相机", EyeButtonRole.SECONDARY, retryCamera, Modifier.fillMaxWidth())
+                }
+            }
+        s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.READY ->
+            TestActions("开始第 ${s.pushRound()} 次", vm::startPushTrial,
+                enabled = s.presbyopiaCoverReady && s.distanceCm >= PresbyopiaProtocol.PUSH_START_MIN_CM)
+        s.step == ScreeningStep.NEAR_VISION && !s.resolutionAdvancePending && s.nearRetryRequired &&
+            s.presbyopiaCoverReady && !s.nearAwaitingEyeReady -> TestActions("重做本题", vm::retryNearQuestion)
+    }
+}
+
+private fun ScreeningState.pushRound() =
+    (nearPoints.count { it.eye == visionEye } + 1).coerceAtMost(PresbyopiaProtocol.PUSH_REPEATS)
+
+/** 开始前或换眼时只呈现当前动作。未露出双眼时优先完成相机校准。 */
+@Composable
+private fun CoverPreparation(s: ScreeningState, vm: ScreeningTestViewModel) {
+    val moving = s.step == ScreeningStep.PUSH_UP
+    val cue = s.coverPreparationCue()
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        BaseEyeText(cue, style = LocalEyeTypography.current.title, color = LocalEyeColors.current.textPrimary,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        HeadAlignmentGuide(
+            faceDetected = s.faceDetected,
+            faceCenterX = s.faceCenterX,
+            faceCenterY = s.faceCenterY,
+            yawDeg = s.headPose?.yawDeg,
+            pitchDeg = s.headPose?.pitchDeg,
+            rollDeg = s.headPose?.rollDeg,
+            cameraController = vm.cameraController,
+            monocularEye = s.visionEye.takeUnless { it == VisionEye.BOTH },
+            coverReady = s.presbyopiaCoverReady,
+            yawLimit = if (moving) 25f else 20f,
+            pitchLimit = if (moving) 25f else 20f,
+        )
+        if (moving && s.distanceCm > 0f && s.distanceCm < PresbyopiaProtocol.PUSH_START_MIN_CM) {
+            EyeText("请把手机移远一点", LocalEyeTypography.current.body, LocalEyeColors.current.warning)
+        }
+    }
+}
+
+@Composable
+private fun EnvironmentContent(kind: ScreeningKind, s: ScreeningState, vm: ScreeningTestViewModel) {
     TestGuide(if (kind == ScreeningKind.STRABISMUS) GuideMotion.FIXATE else GuideMotion.POSTURE,
-        "准备测试", if (kind == ScreeningKind.PRESBYOPIA) "正对屏幕，露出双眼；可把手机立在桌面支架上。" else "正对屏幕，露出双眼。")
+        "请露出双眼", "")
     HeadAlignmentGuide(
         faceDetected = s.faceDetected,
         faceCenterX = s.faceCenterX,
@@ -331,10 +398,6 @@ private fun EnvironmentContent(kind: ScreeningKind, s: ScreeningState, vm: Scree
         rollDeg = s.headPose?.rollDeg,
         cameraController = vm.cameraController,
     )
-    if (s.cameraFrames == 0 || !s.faceDetected || s.distanceCm <= 0f) {
-        EyeButton("重试相机", EyeButtonRole.SECONDARY, onRetryCamera, Modifier.fillMaxWidth())
-    }
-    EyeButton("开始测试", EyeButtonRole.PRIMARY, vm::begin, Modifier.fillMaxWidth(), enabled = s.faceDetected && s.distanceCm > 0f)
 }
 
 @Composable
@@ -342,43 +405,9 @@ internal fun VisionContent(s: ScreeningState, vm: ScreeningTestViewModel) {
     val size = with(LocalDensity.current) { s.trialOptotypePx.toDp() }
     TestStageCard(title = "第 ${s.visionEye.ordinal + 1}/3 轮 · ${s.visionEye.label}") {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-            if (s.resolutionAdvancePending) {
-                EyeText(s.nearStopReason.orEmpty(), LocalEyeTypography.current.body, LocalEyeColors.current.textPrimary)
-                EyeButton("继续下一轮", EyeButtonRole.PRIMARY, vm::advanceAfterDisplayLimit)
-            } else if (s.nearAwaitingEyeReady || !s.presbyopiaCoverReady) {
-                EyeText(s.presbyopiaCoverHint ?: "按提示准备，等待相机确认",
-                    LocalEyeTypography.current.subtitle, LocalEyeColors.current.textPrimary)
-                HeadAlignmentGuide(
-                    faceDetected = s.faceDetected,
-                    faceCenterX = s.faceCenterX,
-                    faceCenterY = s.faceCenterY,
-                    yawDeg = s.headPose?.yawDeg,
-                    pitchDeg = s.headPose?.pitchDeg,
-                    rollDeg = s.headPose?.rollDeg,
-                    cameraController = vm.cameraController,
-                    monocularEye = s.visionEye.takeUnless { it == VisionEye.BOTH },
-                    coverReady = s.presbyopiaCoverReady,
-                )
-            } else if (s.nearRetryRequired) {
-                HeadAlignmentGuide(
-                    faceDetected = s.faceDetected,
-                    faceCenterX = s.faceCenterX,
-                    faceCenterY = s.faceCenterY,
-                    yawDeg = s.headPose?.yawDeg,
-                    pitchDeg = s.headPose?.pitchDeg,
-                    rollDeg = s.headPose?.rollDeg,
-                    cameraController = vm.cameraController,
-                    monocularEye = s.visionEye.takeUnless { it == VisionEye.BOTH },
-                    coverReady = s.presbyopiaCoverReady,
-                )
-                EyeButton("重做本题", EyeButtonRole.PRIMARY, vm::retryNearQuestion, Modifier.fillMaxWidth())
-            } else {
-                EyeText("本字号第 ${(s.trialIndex + 1).coerceAtMost(4)}/4 题",
-                    LocalEyeTypography.current.bodySecondary, LocalEyeColors.current.textSecondary)
-                if (!s.trialVisible) EyeText("停稳后视标会自动出现", LocalEyeTypography.current.subtitle, LocalEyeColors.current.textSecondary)
-                OptotypeAnswerPad(s.direction, size, s.trialVisible, gesture = s.gestureFeedback) { vm.answer(it) }
-            }
-            if (!s.resolutionAdvancePending) s.nearStopReason?.let {
+            if (!s.trialVisible) EyeText("停稳后会出现 E", LocalEyeTypography.current.subtitle, LocalEyeColors.current.textSecondary)
+            OptotypeAnswerPad(s.direction, size, s.trialVisible, gesture = s.gestureFeedback) { vm.answer(it) }
+            s.nearStopReason?.let {
                 EyeText(it, LocalEyeTypography.current.bodySecondary, LocalEyeColors.current.textSecondary)
             }
         }
@@ -390,64 +419,31 @@ internal fun PushUpContent(s: ScreeningState, vm: ScreeningTestViewModel) {
     val size = with(LocalDensity.current) { s.trialOptotypePx.toDp() }
     val colors = LocalEyeColors.current
     val typography = LocalEyeTypography.current
-    val done = s.nearPoints.count { it.eye == s.visionEye }
     TestStageCard(title = "第 ${s.visionEye.ordinal + 1}/2 轮 · ${s.visionEye.label}") {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-            EyeText("本眼第 ${(done + 1).coerceAtMost(PresbyopiaProtocol.PUSH_REPEATS)}/${PresbyopiaProtocol.PUSH_REPEATS} 次",
+            EyeText("本眼第 ${s.pushRound()}/${PresbyopiaProtocol.PUSH_REPEATS} 次",
                 typography.bodySecondary, colors.textSecondary)
-            if (s.pushStage == PushStage.READY) {
-                EyeText(s.presbyopiaCoverHint ?: "${pushEyeCue(s.visionEye)}；先把手机移到 ${PresbyopiaProtocol.PUSH_START_MIN_CM.toInt()} cm 以外，再点开始",
-                    typography.body, colors.textPrimary)
-                HeadAlignmentGuide(
-                    faceDetected = s.faceDetected,
-                    faceCenterX = s.faceCenterX,
-                    faceCenterY = s.faceCenterY,
-                    yawDeg = s.headPose?.yawDeg,
-                    pitchDeg = s.headPose?.pitchDeg,
-                    rollDeg = s.headPose?.rollDeg,
-                    cameraController = vm.cameraController,
-                    monocularEye = s.visionEye,
-                    coverReady = s.presbyopiaCoverReady,
-                    yawLimit = 25f,
-                    pitchLimit = 25f,
-                )
-                EyeButton("开始第 ${done + 1} 次", EyeButtonRole.PRIMARY, vm::startPushTrial,
-                    enabled = s.presbyopiaCoverReady && s.distanceCm >= PresbyopiaProtocol.PUSH_START_MIN_CM)
-            } else {
-                EyeText("缓慢移近（约 1–3 cm/秒），持续模糊就点下方按钮", typography.body, colors.textPrimary)
-                if (s.trialVisible) OptotypeSurface(0, size)
-                EyeButton("开始持续模糊", EyeButtonRole.PRIMARY, vm::markPushBlur, Modifier.fillMaxWidth())
-                if (s.distanceCm in 1f..PresbyopiaProtocol.PUSH_MIN_CM) {
-                    EyeButton("仍看得清", EyeButtonRole.SECONDARY, vm::markPushStillClear, Modifier.fillMaxWidth())
-                }
+            EyeText("慢慢移近，每秒约 1–3 cm", typography.body, colors.textPrimary)
+            if (s.trialVisible) OptotypeSurface(0, size)
+            EyeButton("持续模糊，点这里", EyeButtonRole.PRIMARY, vm::markPushBlur, Modifier.fillMaxWidth())
+            if (s.distanceCm in 1f..PresbyopiaProtocol.PUSH_MIN_CM) {
+                EyeButton("仍看得清", EyeButtonRole.SECONDARY, vm::markPushStillClear, Modifier.fillMaxWidth())
             }
-
         }
     }
 }
-
-/** 单眼移近法遮哪只眼（界面与语音共用）。 */
-internal fun pushEyeCue(eye: VisionEye) = if (eye == VisionEye.LEFT) "遮住右眼，用左眼看" else "遮住左眼，用右眼看"
 
 /** 距离—视觉表现：在 67 / 50 / 33 cm 依次停稳，视标自动出现。 */
 @Composable
 private fun CurveContent(s: ScreeningState, vm: ScreeningTestViewModel) {
     val size = with(LocalDensity.current) { s.trialOptotypePx.toDp() }
     val target = PresbyopiaProtocol.CURVE_DISTANCES.getOrElse(s.curveIndex) { 40f }
-    TestStageCard(title = "第 ${s.curveIndex + 1}/${PresbyopiaProtocol.CURVE_DISTANCES.size} 轮（双眼观看）· ${target.toInt()} cm") {
+    TestStageCard(title = "双眼看 · ${target.toInt()} cm") {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-            if (s.resolutionAdvancePending) {
-                EyeButton("继续", EyeButtonRole.PRIMARY, vm::advanceAfterDisplayLimit)
-            } else {
-                EyeText("双眼同时观看（无需遮眼）· 本字号第 ${s.trialIndex + 1}/${PresbyopiaProtocol.CURVE_TRIALS_PER_LEVEL} 题",
-                    LocalEyeTypography.current.bodySecondary, LocalEyeColors.current.textSecondary)
-                if (!s.trialVisible) EyeText("移到 ${target.toInt()} cm 并停稳", LocalEyeTypography.current.body, LocalEyeColors.current.textPrimary)
-                OptotypeAnswerPad(s.direction, size, s.trialVisible, gesture = s.gestureFeedback) { vm.answer(it) }
-                if (target >= 60f) {
-                    EyeText("单人够不到 67 cm 时，可把手机立在桌面并开启语音作答，或跳过此距离",
-                        LocalEyeTypography.current.caption, LocalEyeColors.current.textSecondary)
-                    EyeButton("跳过 67 cm，直接测 50 / 33 cm", EyeButtonRole.SECONDARY, vm::skipCurrentCurveDistance, Modifier.fillMaxWidth())
-                }
+            if (!s.trialVisible) EyeText("移到 ${target.toInt()} cm 并停稳", LocalEyeTypography.current.body, LocalEyeColors.current.textPrimary)
+            OptotypeAnswerPad(s.direction, size, s.trialVisible, gesture = s.gestureFeedback) { vm.answer(it) }
+            if (target >= 60f) {
+                EyeButton("跳过 67 cm，测下一组", EyeButtonRole.SECONDARY, vm::skipCurrentCurveDistance, Modifier.fillMaxWidth())
             }
             s.nearStopReason?.let { EyeText(it, LocalEyeTypography.current.bodySecondary, LocalEyeColors.current.textSecondary) }
         }
@@ -632,11 +628,11 @@ internal fun ScreeningResultContent(s: ScreeningState, vm: ScreeningTestViewMode
     val export = rememberRecordExport(s.savedFile) { vm.engine.lastRecordJson }
     val aiCard by vm.explanation.collectAsStateWithLifecycle()
     ResultReportView(report, export, aiCard = aiCard, onExplain = vm::explain, saveError = s.saveError, actions = {
-        EyeButton("重新测试", if (report.level == ScreeningRiskLevel.UNCERTAIN || !report.valid) EyeButtonRole.PRIMARY else EyeButtonRole.SECONDARY,
-            vm::restart, Modifier.fillMaxWidth())
         // 老视：允许换一种戴镜状态重复检查，各次独立记录、分别解释
         if (s.kind == ScreeningKind.PRESBYOPIA && s.subject != null)
             EyeButton("换一种戴镜方式再测", EyeButtonRole.SECONDARY, vm::retestWithOtherGlasses, Modifier.fillMaxWidth())
+        EyeButton("重新测试", EyeButtonRole.PRIMARY,
+            vm::restart, Modifier.fillMaxWidth())
     }) {
         DataPanel("测试环境") {
             EyeText("光照 ${lightingLabel(s)}", LocalEyeTypography.current.body, LocalEyeColors.current.textSecondary)
@@ -662,17 +658,13 @@ internal fun OptotypeSurface(direction: Int, size: androidx.compose.ui.unit.Dp) 
     }
 }
 
-/** 老视开始前的戴镜确认：示意人物 + 按本次戴镜状态的一句话 + 确认按钮，语音同步播报。与苹果端 GlassesCheckView 一致。 */
+/** 本次戴镜方式，提示文字与语音共用。 */
 @Composable
-private fun GlassesCheckContent(check: PresbyopiaIntake.GlassesCheck, onConfirm: () -> Unit) {
-    val colors = LocalEyeColors.current
-    val typography = LocalEyeTypography.current
-    TestStageCard {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            EyechoGuidePortrait(GuidePose.OPEN, "爱科", Modifier.size(112.dp))
-            EyeText(check.title, typography.title, colors.textPrimary)
-            BaseEyeText(check.prompt, style = typography.body, color = colors.textSecondary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            EyeButton(check.button, EyeButtonRole.PRIMARY, onConfirm, Modifier.fillMaxWidth())
-        }
+private fun GlassesCheckContent(check: PresbyopiaIntake.GlassesCheck) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        EyechoGuidePortrait(GuidePose.OPEN, "爱科", Modifier.size(EyeControlSizes.guideStageHeight))
+        BaseEyeText(check.prompt, style = LocalEyeTypography.current.title, color = LocalEyeColors.current.textPrimary,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }

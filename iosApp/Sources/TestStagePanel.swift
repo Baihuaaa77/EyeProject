@@ -195,11 +195,12 @@ struct ArrowGlyph: Shape {
     }
 }
 
-/// 中央「跳过」：与方向键同尺寸、不加底色的文字键，区分为次要动作。
+/// 中央「看不清」：与方向键同尺寸、不加底色的文字键，区分为次要动作。
 struct SkipKeyStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(EyeStyle.body.weight(.semibold)).foregroundStyle(EyeStyle.secondary)
+            .lineLimit(1).minimumScaleFactor(0.75)
             .frame(width: AnswerKey.size, height: AnswerKey.size)
             .background(configuration.isPressed && enabled ? EyeStyle.surfaceVariant : Color.clear, in: Circle())
             .contentShape(Circle())

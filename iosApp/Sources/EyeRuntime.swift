@@ -32,7 +32,10 @@ final class EyeRuntime: ObservableObject {
     private var gestureActive = false
     private var gestureGeneration = 0
     @Published var voiceAnswersForThisTest = false
-    private var allowsVoiceAnswer: Bool { kind != "PRESBYOPIA" || voiceAnswersForThisTest }
+    private var allowsVoiceAnswer: Bool {
+        voiceAnswersForThisTest && voice.answersEnabled && voice.authorized && isForeground &&
+            !closed && !settingsPresented && !exitConfirmationPresented && bool("voiceActive")
+    }
     private lazy var presentation = FramePresentationMarker { [weak self] id in
         guard let self = self, !self.closed, self.isForeground else { return }
         self.controller.markPresented(trialId: id)
@@ -70,6 +73,7 @@ final class EyeRuntime: ObservableObject {
     init(kind: String) {
         self.kind = kind
         diagnosticVideo = kind == "STRABISMUS" ? StrabismusDiagnosticVideo() : nil
+        voiceAnswersForThisTest = kind == "DRY_EYE" && voice.answersEnabled && voice.authorized
         // 干眼只用关键点与眨眼，不做瞳孔 / 角膜反光测量
         camera.measureOptics = kind == "STRABISMUS" || kind == "PRESBYOPIA"
         camera.opticalPrecision = kind == "STRABISMUS"
@@ -97,8 +101,7 @@ final class EyeRuntime: ObservableObject {
             DispatchQueue.main.async { self?.error = message; self?.controller.cameraFailed(message: message) }
         }
         voice.onAnswer = { [weak self] text, echo in
-            guard let self, self.isForeground, !self.closed, !self.settingsPresented,
-                self.allowsVoiceAnswer, self.voice.answersEnabled else { return 0 }
+            guard let self, self.allowsVoiceAnswer else { return 0 }
             return Int(self.controller.voiceAnswer(text: text, echoOf: echo))
         }
     }
@@ -109,7 +112,7 @@ final class EyeRuntime: ObservableObject {
         controller.configureDisplay(widthPixels: Int32(screen.bounds.width * screen.scale),
             heightPixels: Int32(screen.bounds.height * screen.scale), pixelsPerMm: pixelsPerMm)
         controller.selectTest(name: kind)
-        voice.prepareForTest(); feedback.prepare()
+        voice.prepareForTest(useVoice: voiceAnswersForThisTest); feedback.prepare()
         let task = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.refresh() }
         timer = task; RunLoop.main.add(task, forMode: .common)
         refresh()
@@ -131,7 +134,7 @@ final class EyeRuntime: ObservableObject {
             state = Self.object(snapshot)
         }
         speakPrompts()
-        voice.setListening(isForeground && !settingsPresented && allowsVoiceAnswer && bool("voiceActive"))
+        voice.setListening(allowsVoiceAnswer)
         updateGestureAnswers()
     }
 
@@ -160,6 +163,9 @@ final class EyeRuntime: ObservableObject {
     /// 与安卓同一套播报：距离偏离优先，持续偏离每 6 秒换一种说法；回到合适距离先肯定一句，主提示有变化再接着说。
     private func speakPrompts() {
         let phase = string("phase")
+        let coverCue = string("presbyopiaCoverHint")
+        let aligning = !bool("guidePending") && !coverCue.isEmpty &&
+            (phase == "NEAR_VISION" || (phase == "PUSH_UP" && string("pushStage") == "READY"))
         let base: String
         // 选人页不播报：页面标题已写明（与安卓一致）
         if phase == "Profile" || phase == "PROFILE" { base = "" }
@@ -174,14 +180,18 @@ final class EyeRuntime: ObservableObject {
             let tip = string("restTip")
             base = Int(number("secondsLeft")) <= 1 ? "请睁开眼睛" : (tip.isEmpty ? "请闭上眼睛休息" : tip)
         } else if phase == "OpenCue" {
-            base = "先舒服眨两下眼，准备好后点击我明白了，进入持续睁眼阶段。"
+            base = ScreeningInstructions.shared.openTransitionSpeech
+        } else if aligning {
+            base = coverCue
         } else if phase == "DISTANCE_CURVE" && !bool("guidePending") && bool("canSkipCurve67") {
             base = "当前测六十七厘米，双眼同时观看。如果手臂够不到，可以点击下方跳过，直接测五十和三十三厘米。"
         } else if phase == "COVER" && !bool("guidePending") {
             // 与安卓同一读法：保持期间不重复播报，保持结束只读下一动作。
             base = string("coverPrompt")
         } else { base = string("instruction") }
-        let zone = (state["distanceZone"] as? NSNumber)?.int32Value ?? 0
+        // 建立双眼基线时，单眼未识别的语音不能盖过“请露出双眼”。
+        let detectedZone = (state["distanceZone"] as? NSNumber)?.int32Value ?? 0
+        let zone: Int32 = aligning && detectedZone >= 2 ? 0 : detectedZone
         // 换目标距离途中：67 cm 同步播报可选跳过提示；其余距离播报「请移动到 xx 厘米处」
         let moveTo = (state["distanceMoveToCm"] as? NSNumber)?.intValue
         let distanceText = moveTo.map { cm in
@@ -276,7 +286,7 @@ final class EyeRuntime: ObservableObject {
     }
     func resume() {
         isForeground = true; _ = controller.feedbackJson(enabled: false); lastPrompt = ""
-        voice.prepareForTest(); feedback.prepare(); controller.resume(); refresh()
+        voice.prepareForTest(useVoice: voiceAnswersForThisTest); feedback.prepare(); controller.resume(); refresh()
     }
     func setHelpPresented(_ value: Bool) {
         controller.setHelpPresented(presented: value)

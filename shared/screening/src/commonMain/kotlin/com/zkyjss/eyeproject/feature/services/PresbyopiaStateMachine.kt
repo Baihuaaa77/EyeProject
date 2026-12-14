@@ -41,13 +41,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
         }
         approachUncoveredSinceMs = null
         val ready = coverIsCurrent(s, time)
-        val hint = when {
-            ready -> null
-            !coverDetector.hasBaseline -> "先移开遮挡，双眼睁开并正对屏幕"
-            s.visionEye == VisionEye.BOTH -> "请移开遮挡，用双眼看屏幕"
-            s.visionEye == VisionEye.RIGHT -> "请轻遮左眼，露出右眼"
-            else -> "请轻遮右眼，露出左眼"
-        }
+        val hint = if (!ready && !coverDetector.hasBaseline) "请露出双眼" else null
         if (ready) {
             nearCoverLostSinceMs = null
             nearExplicitWrongSinceMs = null
@@ -301,11 +295,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
                 _state.update { it.copy(visionEye = next, nearAwaitingEyeReady = true,
                     presbyopiaCoverReady = false, presbyopiaCoverHint = null,
                 nearDescending = false, trialVisible = false, trialIndex = 0, visionLevel = 0.2f,
-                direction = Random.nextInt(4), nearStopReason = null, instruction = when (next) {
-                    VisionEye.LEFT -> "请轻遮右眼，露出左眼，等待相机确认。"
-                    VisionEye.BOTH -> "请移开遮盖，用双眼看屏幕，等待相机确认。"
-                    else -> ""
-                }) }
+                direction = Random.nextInt(4), nearStopReason = null, instruction = ScreeningInstructions.coverCueFor(next, PresbyopiaProtocol.NEAR_DISTANCE_CM)) }
             }
         }
     }
@@ -341,9 +331,8 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
         }
     }
 
-    fun pushInstruction(eye: VisionEye) = with(host) {
-        "${if (eye == VisionEye.RIGHT) "遮住左眼，用右眼" else "遮住右眼，用左眼"}看 E：从 ${PresbyopiaProtocol.PUSH_START_MIN_CM.toInt()} cm 以外慢慢移近，E 模糊后停一下仍看不清就点按。这只眼做 ${PresbyopiaProtocol.PUSH_REPEATS} 次。"
-    }
+    fun pushInstruction(eye: VisionEye) =
+        ScreeningInstructions.coverCueFor(eye, PresbyopiaProtocol.PUSH_START_MIN_CM)
 
     fun startPushTrial() {
         with(host) {
@@ -353,7 +342,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             if (!coverIsCurrent(s, now)) return
             val distance = distanceTracker.estimate(now)?.distanceCm
             if (distance == null || distance < PresbyopiaProtocol.PUSH_START_MIN_CM) {
-                _state.update { it.copy(warning = "请先把手机移到 ${PresbyopiaProtocol.PUSH_START_MIN_CM.toInt()} cm 以外再开始") }
+                _state.update { it.copy(warning = "${ScreeningInstructions.pushReady} 再开始") }
                 return
             }
             // 视标物理尺寸固定：按 40 cm 处的角大小换算一次
@@ -577,7 +566,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             if (!_state.value.glassesCheckPending) return
             platform.feedback(ScreeningFeedbackCue.ANSWER)
             _state.update { it.copy(glassesCheckPending = false, glassesConfirmed = true,
-                instruction = "先遮住左眼，露出右眼；每级 4 题，停稳后再显示视标。") }
+                instruction = ScreeningInstructions.coverCueFor(VisionEye.RIGHT, PresbyopiaProtocol.NEAR_DISTANCE_CM)) }
         }
     }
 

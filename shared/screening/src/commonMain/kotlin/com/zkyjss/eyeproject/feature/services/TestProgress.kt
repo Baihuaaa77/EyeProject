@@ -8,7 +8,10 @@ import kotlin.math.roundToInt
  * 固定时长的阶段按实际倒计时推进；作答次数不定的阶段（视力阶梯、移近、遮盖）按经验时长估算。
  * 引导页不计时长：停留时进度不动。问卷、环境检查和结果页不显示进度。
  */
-data class TestProgress(val fraction: Float, val remainingSeconds: Int) {
+data class TestProgress(val fraction: Float, val remainingSeconds: Int, val stage: String = "") {
+    /** 顶栏说明整个流程，舞台内的倒计时只表示当前环节。 */
+    val displayText: String get() = if (stage.isEmpty()) remainingText else "$stage · 全程$remainingText"
+
     /** 「剩余约 3 分钟」「剩余约 40 秒」：一分钟以上按分钟取整，以下按 5 秒向上取整。 */
     val remainingText: String get() {
         val rounded = ceil(remainingSeconds / 5.0).toInt() * 5
@@ -35,10 +38,10 @@ object TestProgressEstimate {
 
 private class Stage(val seconds: Float, val doneSeconds: Float)
 
-private fun progressOf(stages: List<Stage>): TestProgress {
+private fun progressOf(stages: List<Stage>, label: String): TestProgress {
     val total = stages.sumOf { it.seconds.toDouble() }.toFloat().coerceAtLeast(1f)
     val done = stages.sumOf { it.doneSeconds.coerceIn(0f, it.seconds).toDouble() }.toFloat()
-    return TestProgress((done / total).coerceIn(0f, 1f), ceil(total - done).toInt().coerceAtLeast(0))
+    return TestProgress((done / total).coerceIn(0f, 1f), ceil(total - done).toInt().coerceAtLeast(0), label)
 }
 
 /** [order] 为当前所处阶段序号：之前的阶段记满，之后的记零，当前阶段记 [elapsed]。 */
@@ -67,15 +70,22 @@ fun dryEyeProgress(s: DryEyeTestUiState): TestProgress? {
     val current = when (s.phase) {
         DryEyePhase.PracticeGuide -> DryEyePhase.Practice
         DryEyePhase.FormalGuide -> DryEyePhase.Countdown
+        DryEyePhase.OpenCue -> DryEyePhase.Open
         else -> s.phase
     }
     val order = keys.indexOf(current).takeIf { it >= 0 } ?: return null
     val elapsed = when (s.phase) {
-        DryEyePhase.PracticeGuide, DryEyePhase.FormalGuide -> 0f
+        DryEyePhase.PracticeGuide, DryEyePhase.FormalGuide, DryEyePhase.OpenCue -> 0f
         DryEyePhase.Countdown -> (3 - s.remainingSeconds).toFloat()
         else -> s.progressFraction * durations[order]
     }
-    return progressOf(stagesAt(durations, order, elapsed))
+    val label = when (current) {
+        DryEyePhase.Practice -> "练习"
+        DryEyePhase.Rest -> "休息"
+        DryEyePhase.Open -> "第 2/2 步"
+        else -> "第 1/2 步"
+    }
+    return progressOf(stagesAt(durations, order, elapsed), label)
 }
 
 fun screeningProgress(s: ScreeningState): TestProgress? {
@@ -84,9 +94,11 @@ fun screeningProgress(s: ScreeningState): TestProgress? {
     return if (s.kind == ScreeningKind.PRESBYOPIA) {
         // 顺序：近视力 → 多距离视力 →（A1 / A2）单眼移近法 → 远近切换（可选）
         val pushTrials = PresbyopiaProtocol.PUSH_REPEATS * PresbyopiaProtocol.PUSH_EYES.size
+        val extra = s.step == ScreeningStep.FLIPPER
+        val hasPush = s.presbyopiaPath?.standardAmplitude == true || s.step == ScreeningStep.PUSH_UP || extra
         val durations = buildList {
             add(est.NEAR_VISION_PER_EYE * 3); add(est.CURVE_PER_DISTANCE * PresbyopiaProtocol.CURVE_DISTANCES.size)
-            if (s.presbyopiaPath?.standardAmplitude == true) { add(est.PUSH_UP_PER_TRIAL * pushTrials); add(PresbyopiaProtocol.FLIPPER_SECONDS.toFloat()) }
+            if (hasPush) add(est.PUSH_UP_PER_TRIAL * pushTrials)
         }
         val (order, elapsed) = when (s.step) {
             ScreeningStep.NEAR_VISION -> 0 to (s.visionEye.ordinal * est.NEAR_VISION_PER_EYE +
@@ -99,7 +111,12 @@ fun screeningProgress(s: ScreeningState): TestProgress? {
                 if (s.pushStage == PushStage.APPROACH) est.PUSH_UP_PER_TRIAL / 2 else 0f)
             else -> 3 to if (s.guidePending || s.flipperCheck) 0f else (PresbyopiaProtocol.FLIPPER_SECONDS - s.secondsLeft).toFloat()
         }
-        progressOf(stagesAt(durations, order.coerceAtMost(durations.lastIndex), elapsed))
+        // 可选加测独立计时，避免必做步骤完成时总进度倒退。
+        if (extra) {
+            return progressOf(stagesAt(listOf(PresbyopiaProtocol.FLIPPER_SECONDS.toFloat()), 0, elapsed), "可选加测")
+        }
+        val label = "第 ${order + 1}/${durations.size} 步"
+        progressOf(stagesAt(durations, order, elapsed), label)
     } else {
         // 精简三环节（对齐 StrabismusLab）：看近对称光码 8s → 看远越屏光码 8s → 动态遮盖 4 步
         val durations = listOf(StrabismusProtocol.FIXATION_SECONDS.toFloat(),
@@ -109,6 +126,6 @@ fun screeningProgress(s: ScreeningState): TestProgress? {
             ScreeningStep.FAR_FIXATION -> 1 to if (s.guidePending || s.farWaiting) 0f else (StrabismusProtocol.FAR_FIXATION_SECONDS - s.secondsLeft).toFloat()
             else -> 2 to s.coverMarks.size * est.COVER_TOTAL / StrabismusProtocol.COVER_SEQUENCE.size
         }
-        progressOf(stagesAt(durations, order, elapsed))
+        progressOf(stagesAt(durations, order, elapsed), "第 ${order + 1}/${durations.size} 步")
     }
 }

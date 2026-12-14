@@ -203,7 +203,8 @@ private struct ServicesPage: View {
                     Text("转转眼睛").font(EyeStyle.navigationTitle).foregroundStyle(EyeStyle.text).frame(maxWidth: .infinity).padding(.vertical, 12)
                 }
             }.buttonStyle(.plain).frame(maxWidth: .infinity)
-            WarmDisclosure(title: "自测方法") { DemoHeroCard() }
+            Text("自测方法").font(EyeStyle.subtitle).foregroundStyle(EyeStyle.text).padding(.top, EyeSpacing.xs)
+            DemoHeroCard()
         }.fullScreenCover(isPresented: $restOpen) { OfflineSessionCover(session: .rest) }
     }
     private var serviceWeek: [Int?] {
@@ -244,20 +245,23 @@ private struct DemoHeroCard: View {
             let clip = order[(segment + skip) % order.count]
             let scene = GuideScene.scene(clip.motion)
             EyeHeroCard(padding: 16, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("示范：\(clip.name)").font(EyeStyle.subtitle).foregroundStyle(EyeStyle.text)
-                    Text(clip.line).font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.secondary)
-                }
-                .padding(.horizontal, 4)
-                .id(clip.name).transition(.opacity)
-                .animation(.easeOut(duration: 0.28), value: clip.name)
-                if !reduceMotion {
-                    HStack {
-                        Spacer()
-                        Button(pausedAt == nil ? "暂停示范" : "播放示范") {
+                HStack(spacing: EyeSpacing.sm) {
+                    VStack(alignment: .leading, spacing: EyeSpacing.xxs) {
+                        Text(clip.name).font(EyeStyle.subtitle).foregroundStyle(EyeStyle.text)
+                        Text(clip.line).font(EyeStyle.body).foregroundStyle(EyeStyle.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .id(clip.name).transition(.opacity)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: clip.name)
+                    if !reduceMotion {
+                        Button {
                             if let paused = pausedAt { pausedDuration += Date().timeIntervalSince(paused); pausedAt = nil }
                             else { pausedAt = Date() }
-                        }.font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.primaryDark).frame(minHeight: 44)
+                        } label: {
+                            Image(systemName: pausedAt == nil ? "pause" : "play")
+                                .font(EyeStyle.subtitle).frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(pausedAt == nil ? "暂停示范" : "播放示范")
                     }
                 }
                 GuideFrame(motion: clip.motion, phase: reduceMotion ? scene.keyframe : elapsed.truncatingRemainder(dividingBy: scene.cycle) / scene.cycle)

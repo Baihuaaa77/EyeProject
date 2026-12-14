@@ -1,19 +1,18 @@
 # backend/server — 账号与测试记录服务
 
 Ktor 3 API 服务：账号、家庭成员（被测者）及其健康资料、分项同意、测试记录同步、历史与对比、导出、注销、审计与保留期清理，以及 AI 解读与 AI 综合建议（知识库检索 + DeepSeek）。
-设计依据与路线见 [`docs/后端与智能评估设计-2026-10-15.md`](../../docs/后端与智能评估设计-2026-10-15.md)。
+设计依据与路线见 [`docs/archive/services/后端与智能评估设计-2026-10-15.md`](../../docs/archive/services/后端与智能评估设计-2026-10-15.md)。
 
 ## 运行与测试
 
 ```powershell
-.\gradlew.bat -p backend/server test   # 27 项接口、安全与 AI 输出校验测试（内存 H2）
+.\gradlew.bat -p backend/server test   # 接口、安全与 AI 输出校验测试（内存 H2）
 .\gradlew.bat -p backend/server run    # 开发模式：http://localhost:8080，数据在 backend/server/data/
 ```
 
 本机若有 `E:\Android\gradle-cache\gradle.properties` 写死的旧代理端口导致下载失败，命令后加 `-Dhttp.proxyPort=<端口> -Dhttps.proxyPort=<端口>` 覆盖。
 
-iOS 连本机服务：在「我的 → 右上角人像（账户）→ 服务器地址」（未登录时可改；退出登录立即生效，不等服务器）填电脑的局域网地址（如 `http://192.168.1.5:8080`），手机与电脑连同一 Wi-Fi；
-首次连接时允许「本地网络」权限。客户端逻辑见 `shared/sync` 的 `client/CloudClient`。
+客户端地址取值见[网络模块](../../core/network/NETWORK.md)。联调前核对目标构建的实际地址。iOS 查 `shared/sync` 的 `client/CloudClient` 和平台存储，安卓可在调试构建指定 `eyeproject.apiBaseUrl`。
 
 安卓调试包连本机服务：在根 `local.properties` 写 `eyeproject.apiBaseUrl=http://10.0.2.2:8080`（模拟器）或局域网地址（真机），见 `core/network/NETWORK.md`。
 

@@ -214,10 +214,9 @@ private fun Viewfinder(running: Boolean, modifier: Modifier, live: @Composable B
 
 internal const val SHOW_LANDMARKS = "显示眼部关键点"
 
-internal const val LIVE_HELP = "用前摄估计眨眼与观看距离。画面只在本机处理。安卓退出首页后仍可检测，可从通知栏停止。" +
-    "「显示眼部关键点」只决定预览上是否画出眼睑轮廓和虹膜圈，不影响检测。" +
-    "开始后离开首页或退到后台也会继续检测，通知栏会一直显示；点「停止检测」、点通知里的「停止」或从最近任务划掉应用即停止，熄屏时自动暂停。" +
-    "画面只在本机实时处理，不保存、不上传。"
+internal const val LIVE_HELP = "前摄估计眨眼和距离，画面仅在本机处理，不保存、不上传。\n" +
+    "后台继续检测，熄屏暂停。可在通知栏停止。\n" +
+    "显示眼部关键点只影响预览。"
 
 private fun status(state: LiveEyeUiState): Pair<String, StatusTone> {
     val s = state.snapshot

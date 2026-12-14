@@ -45,7 +45,7 @@ window.createColorGame = function (body, onDone, save, onRestart) {
       '<p class="cg-intro">找个光线均匀的地方，关闭夜览、护眼色温和颜色滤镜。看彩色圆点，选出里面的数字或动物。</p>' +
       '<p class="cg-count">1 张练习图 · ' + numberTotal + ' 张数字图 · ' + animalTotal + ' 张动物图</p></header>' +
       '<div class="cg-cover">' + plateCanvas('准备页练习点阵', true) + '</div>' +
-      button('begin', '开始自测', 'primary'), drawings.example);
+      button('begin', '开始试玩', 'primary'), drawings.example);
   }
 
   function pauseClock() {
@@ -57,7 +57,7 @@ window.createColorGame = function (body, onDone, save, onRestart) {
   function showPlate(next) {
     page = 'plate'; index = next; spent = 0;
     const plate = plates[index], animal = plate.kind === 'animal';
-    const progress = index ? '正式图 · ' + index + ' / ' + drawings.questions.length : '练习图 · 1 / 1';
+    const progress = index ? '试玩图 · ' + index + ' / ' + drawings.questions.length : '练习图 · 1 / 1';
     const title = animal ? '你看到哪种动物？' : '你看到哪个数字？';
     const prior = answers[index]?.value;
     const answersMarkup = choices[index].map(value => button('answer', value, 'choice' +
@@ -89,7 +89,7 @@ window.createColorGame = function (body, onDone, save, onRestart) {
     const misses = plates.slice(1).filter((plate, idx) => plate.kind === 'number' && answers[idx + 1] && !answers[idx + 1].correct);
     numbers.protanErrors = misses.filter(plate => plate.type === 'PROTAN').length;
     numbers.deutanErrors = misses.filter(plate => plate.type === 'DEUTAN').length;
-    const titles = { UNKNOWN: '数字题暂无法评估', LOW: '数字图辨认顺利', MEDIUM: '数字图有几张未辨认', HIGH: '多张数字图未辨认' };
+    const titles = { UNKNOWN: '本次试玩情况', LOW: '数字图辨认顺利', MEDIUM: '数字图有几张未辨认', HIGH: '多张数字图未辨认' };
     const responses = plates.map((plate, idx) => ({
       id: plate.id, kind: plate.kind, example: idx === 0, target: plate.answer,
       ...(answers[idx] || { value: null, skipped: false, correct: null, rtMs: null })
@@ -119,14 +119,14 @@ window.createColorGame = function (body, onDone, save, onRestart) {
   function results(focus = true) {
     page = 'result'; pauseClock();
     const r = report(), n = r.numbers, a = r.animals;
-    const detail = n.valid ? (n.risk === 'LOW' ? '' : '共辨认出 ' + n.correct + ' / ' + n.total + ' 张数字图。可在光线均匀时复测，或到眼科做规范检查。') :
+    const detail = n.valid ? (n.risk === 'LOW' ? '' : '共辨认出 ' + n.correct + ' / ' + n.total + ' 张数字图。可在光线均匀时做正式自测，或到眼科做规范检查。') :
       !r.example?.correct ? '练习图尚未正确辨认，本次只展示作答记录。' : '完成全部数字图后，可以查看数字题提示。';
     const numericDetail = n.valid ? '辨认正确 / 共 ' + n.total + ' 张' : '已作答 ' + n.answered + ' / ' + n.total + ' 张';
     const animalDetail = a.answered ? '已作答 ' + a.answered + ' / ' + a.total + ' 张' : '尚无动物题作答';
     let groups = '';
     if (n.valid) {
       const diff = n.protanErrors - n.deutanErrors;
-      const direction = n.errors >= 2 ? '<p>' + (Math.abs(diff) < 2 ? '两组错题接近，本次未能区分倾向。' :
+      const direction = n.errors >= 2 ? '<p>' + (Math.abs(diff) < 2 ? '两组答错的张数接近。' :
         (diff > 0 ? '红色觉组' : '绿色觉组') + '的错题较多。') + '</p>' : '';
       groups = '<details class="cg-breakdown"><summary>数字图分组</summary><ul><li>红色觉组<b>' + n.protanErrors +
         ' / 4 张未辨认</b></li><li>绿色觉组<b>' + n.deutanErrors + ' / 4 张未辨认</b></li></ul>' + direction + '</details>';
@@ -134,7 +134,7 @@ window.createColorGame = function (body, onDone, save, onRestart) {
     const outstanding = unfinished();
     recordStatus.update(member,runTime,r,n.answered + a.answered > 0);
     const controls = (outstanding.length ? button('continue', outstanding.every(i => answers[i]?.skipped) ? '补做跳过的图' : '继续作答', 'primary') : '') +
-      button('done',recordStatus.finishLabel,outstanding.length ? 'secondary' : 'primary') + button('again','重新测试','text');
+      button('done',recordStatus.finishLabel,outstanding.length ? 'secondary' : 'primary') + button('again','再玩一次','text');
     draw('<header><h3 class="cg-title" tabindex="-1">' + r.answer + '</h3>' +
       (detail ? '<p class="cg-intro">' + detail + '</p>' : '') + '</header>' +
       '<div class="cg-stats">' + stat('number','数字辨认', n.correct + ' 张答对',numericDetail) +

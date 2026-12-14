@@ -6,7 +6,7 @@ import kotlin.math.pow
 /*
  * 干眼功能性连续视力测试协议（对齐《智能眼科-整合9.18》研究内容一）。
  *
- * 原文明确：40 cm、提示佩戴最佳矫正眼镜、练习 10–15 秒（0.3 起，错/无反应增大一档，
+ * 原始方案（当前计时以本对象常量为准）：40 cm、提示佩戴最佳矫正眼镜、练习 10–15 秒（0.3 起，错/无反应增大一档，
  * 答对后同大小再显示一次、再次答对缩小一档）、正式 60 秒自然眨眼 + 转段提示 + 20 秒睁眼，
  * 每个视标显示 2 秒、2 秒内无反应记错；可延长至 3–5 分钟；可闭眼休息 1 分钟后复测；
  * 平均眨眼 10–16 次/分钟为正常、正常眨眼间隔 > 10 秒。
@@ -14,18 +14,19 @@ import kotlin.math.pow
  * 原文未定、本原型的实现约定（待专家确认，均集中在此处便于修改）：
  * - 正式测试沿用练习的阶梯规则，从练习结束时的档位开始；双眼同时观看
  * - 档位为小数视力 0.1–1.2 的 0.1 logMAR 等级；超出本机像素能力的小视标自动封顶
- * - 作答后间隔 300 ms 出下一题（不强制占满 2 秒）
- * - 「正常眨眼间隔 > 10 秒」解释为 20 秒睁眼阶段的最长持续睁眼时间（2026-10-29 专家已确认）
+ * - 单题限时见 TRIAL_TIMEOUT_MS，答题后间隔 INTER_TRIAL_MS 再出下一题
+ * - 「正常眨眼间隔 > 10 秒」解释为睁眼阶段的最长持续睁眼时间（2026-10-29 专家已确认）
  * - 视觉维持率 = 正式测试平均视力（按呈现时长加权的 logMAR 换算）/ 练习结束视力
  * - 视力下降时间 = 睁眼阶段视标较该阶段起始下降 ≥ 2 档的时刻
  */
 object DryEyeProtocol {
     const val TARGET_DISTANCE_CM = 40f
     const val DISTANCE_TOLERANCE_CM = 5f
-    /** 经临床体验反馈优化：缩短单次时长减轻疲劳、放宽单题时限与转段缓冲、放大起始视标。 */
+    /** 练习后进入正式测试。自然眨眼结束后等待用户确认，再计时持续睁眼。 */
     const val PRACTICE_SECONDS = 8
     const val NATURAL_SECONDS = 30
     const val EXTENDED_NATURAL_SECONDS = 180
+    /** 保留在导出记录中的旧缓冲参数，不参与转段计时。 */
     const val OPEN_CUE_MS = 4_500L
     const val OPEN_SECONDS = 15
     const val REST_SECONDS = 60
@@ -37,10 +38,10 @@ object DryEyeProtocol {
 
     /** 闭眼休息期间的分段护眼语音小贴士（按剩余秒数触发，两端共用）。 */
     val REST_TIPS: List<Pair<Int, String>> = listOf(
-        56 to "请轻轻闭上眼睛放松，闭眼时泪膜正在均匀覆盖角膜，帮助眼表锁住水分。",
-        41 to "干眼小贴士：平时看屏幕记得每 20 分钟向 6 米外远眺 20 秒，让睫状肌和眼表都歇一歇。",
-        25 to "专注看手机时眨眼次数会减少一半以上，日常可以有意识地多做完整眨眼，不要只眨一半。",
-        10 to "空调房或干燥环境会加速泪液蒸发，可以适当增加室内湿度，或遵医嘱使用不含防腐剂的人工泪液。",
+        56 to "轻轻闭眼，放松双肩。",
+        41 to "平时每看屏幕 20 分钟，向 6 米外看 20 秒。",
+        25 to "平时看屏幕，记得完整眨眼。",
+        10 to "室内干燥时，可适当加湿。",
     )
 
     /** 根据剩余秒数返回当前应播报/展示的休息护眼贴士。 */
@@ -112,7 +113,7 @@ data class DryEyeTrial(
     val byVoice: Boolean = false,
     /**
      * 从发出显示到界面回报「已画出」的毫秒数；null 表示界面未回报（切后台、测试替身），
-     * 此时反应时与 2 秒时限从发出时刻起算。仅说明计时起点，不是屏幕发光时刻的硬件测量。
+     * 此时反应时与单题时限从发出时刻起算。仅说明计时起点，不是屏幕发光时刻的硬件测量。
      */
     val presentDelayMs: Long? = null,
     val byGesture: Boolean = false,
@@ -233,6 +234,7 @@ object DryEyeAssessment {
         val blinkStatus = combineStatus(listOf(rateStatus, openStatus))
         val blinkEvidence = Evidence(
             key = "blink", title = "眨眼情况", status = blinkStatus,
+            components = mapOf("rate" to rateStatus, "open" to openStatus),
             summary = when {
                 !blinkReliable -> "相机每秒只分析约 ${fps!!.toInt()} 帧，眨眼可能漏记，本次不评估眨眼"
                 rateStatus == EvidenceStatus.ABNORMAL -> "眨眼明显偏多（每分钟约 ${blinkRate.toInt()} 次）"
@@ -260,6 +262,7 @@ object DryEyeAssessment {
         val visualStatus = combineStatus(listOf(naturalVisual, openVisual))
         val visualEvidence = Evidence(
             key = "visual", title = "看 E 时视力是否变差", status = visualStatus,
+            components = mapOf("natural" to naturalVisual, "open" to openVisual),
             summary = when {
                 visualUnavailable != null -> visualUnavailable
                 openVisual == EvidenceStatus.ABNORMAL -> "坚持睁眼时视力明显变差（${VisualStability.lines(fit!!.openChange)}）"
@@ -271,7 +274,7 @@ object DryEyeAssessment {
                 fit?.let {
                     add("起始视力估计约 ${VisualStability.acuityText(it.thetaLogMar, answered.filter { t -> t.correct }.maxOfOrNull { t -> t.level.toDouble() })}")
                     add("自然眨眼 ${session.naturalSeconds} 秒内：${VisualStability.lines(it.naturalChange)}，明显变差的把握 ${pct(it.naturalDeclineProbability)}：${naturalVisual.label}")
-                    add("坚持睁眼 20 秒内：${VisualStability.lines(it.openChange)}，明显变差的把握 ${pct(it.openDeclineProbability)}：${openVisual.label}")
+                    add("坚持睁眼 ${DryEyeProtocol.OPEN_SECONDS} 秒内：${VisualStability.lines(it.openChange)}，明显变差的把握 ${pct(it.openDeclineProbability)}：${openVisual.label}")
                 }
                 if (unanswered.isNotEmpty()) add("连续未作答 ${unanswered.size} 题，已从视力分析中剔除（不当作看不清）")
                 add("判定：变差超过约 1 行且把握 ≥ 90% 为异常，60%–90% 为不确定")

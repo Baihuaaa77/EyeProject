@@ -1,7 +1,11 @@
 import SwiftUI
+import EyeScreening
+
+/// 只取正式协议的动作顺序。教学循环均分时长，便于看清每一步。
+private let coverDemoActions = ScreeningInstructions.shared.coverActions
 
 /// 测试前的方法演示：爱科数字人图片分镜与操作简图，和安卓保持一致。
-/// 只出现在准备阶段，不参与正式刺激呈现或计时；系统减弱动态效果时停在关键帧并展示全部步骤。
+/// 只出现在准备阶段，不参与正式刺激呈现或计时；系统减弱动态效果时停在关键帧。
 enum GuideMotion { case posture, acuity, fva, blink, open, near, move, curve, flip, fixate, far, cover, coverSelf, follow, rest, lighting
     static func forHelp(_ motion: String) -> GuideMotion {
         switch motion {
@@ -42,98 +46,54 @@ struct TestGuideView: View {
     let motion: GuideMotion
     let title: String
     let cue: String
-    let readyTitle: String
-    let onReady: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date()
 
-    init(motion: GuideMotion, title: String, cue: String, readyTitle: String = "准备好了", onReady: (() -> Void)? = nil) {
-        self.motion = motion; self.title = title; self.cue = cue; self.readyTitle = readyTitle; self.onReady = onReady
-    }
-
     var body: some View {
         let scene = GuideScene.scene(motion)
-        TimelineView(.animation(paused: reduceMotion)) { timeline in
-            content(scene, phase: phase(scene, at: timeline.date))
-        }
-        .padding(16).frame(maxWidth: .infinity)
-        .eyeGlass()
-        .onChange(of: motion) { _ in start = Date() }
-    }
-
-    private func phase(_ scene: GuideScene, at date: Date) -> Double {
-        if reduceMotion { return scene.keyframe }
-        return progress(scene, at: date)
-    }
-
-    private func content(_ scene: GuideScene, phase: Double) -> some View {
-        let active = scene.beats.lastIndex(where: { phase >= $0.start }) ?? 0
-        return VStack(spacing: 14) {
-            Text(title).font(EyeStyle.title).foregroundStyle(EyeStyle.text).frame(maxWidth: .infinity, alignment: .leading)
-            GuideStage(scene: scene, phase: phase).accessibilityHidden(true)
-            Text(cue).font(EyeStyle.body).foregroundStyle(EyeStyle.text).multilineTextAlignment(.center)
-            DisclosureGroup("演示步骤") {
-                VStack(spacing: 6) {
-                    ForEach(Array(scene.beats.enumerated()), id: \.offset) { index, beat in
-                        GuideBeatRow(label: beat.label, active: reduceMotion || index == active, done: !reduceMotion && index < active)
-                    }
-                }
-            }.font(EyeStyle.body).tint(EyeStyle.primary)
-            if let onReady { Button(readyTitle, action: onReady).buttonStyle(EyeButtonStyle()) }
-        }
-    }
-
-    private func progress(_ scene: GuideScene, at date: Date) -> Double {
-        (date.timeIntervalSince(start) / scene.cycle).truncatingRemainder(dividingBy: 1)
+        VStack(spacing: EyeSpacing.md) {
+            Text(title).font(EyeStyle.title).frame(maxWidth: .infinity, alignment: .leading)
+            TimelineView(.animation(paused: reduceMotion)) { timeline in
+                let elapsed = timeline.date.timeIntervalSince(start)
+                let phase = reduceMotion ? scene.keyframe : (elapsed / scene.cycle).truncatingRemainder(dividingBy: 1)
+                GuideStage(scene: scene, phase: phase)
+            }
+            .accessibilityHidden(true)
+            .onChange(of: motion) { _ in start = Date() }
+            Text(cue).font(EyeStyle.body).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity)
     }
 }
 
-/// 分镜行：当前步骤主色高亮，已完成步骤弱化。
-private struct GuideBeatRow: View {
-    let label: String
-    let active: Bool
-    let done: Bool
-    var body: some View {
-        Text(label).font(EyeStyle.body)
-            .foregroundStyle(active ? EyeStyle.text : EyeStyle.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(active ? EyeStyle.primarySoft : EyeStyle.panel, in: RoundedRectangle(cornerRadius: 12))
-            .animation(.easeInOut(duration: 0.25), value: active)
-            .accessibilityValue(active ? "当前步骤" : "")
-    }
-}
-
-/// 爱科图片分镜；只用于方法教学，不参与正式刺激与计时。
+/// 教学动画周期与减弱动态效果时的静帧，不参与正式计时。
 struct GuideScene {
-    struct Beat { let start: Double; let label: String }
     let motion: GuideMotion
     let cycle: Double
-    let beats: [Beat]
     let keyframe: Double
+
     static func scene(_ motion: GuideMotion) -> GuideScene {
         switch motion {
-        case .lighting: GuideScene(motion: motion, cycle: 5.0, beats: [.init(start: 0, label: "① 手机固定在支架上，正对双眼"), .init(start: 0.35, label: "② 按提示遮眼"), .init(start: 0.7, label: "③ 不要压眼球")], keyframe: 0.5)
-        case .rest: GuideScene(motion: motion, cycle: 4.0, beats: [.init(start: 0, label: "① 轻轻闭眼，放松休息"), .init(start: 0.5, label: "② 倒计时结束后再睁眼")], keyframe: 0.5)
-        case .posture: GuideScene(motion: motion, cycle: 5.2, beats: [.init(start: 0.0, label: "① 正对屏幕，露出双眼"), .init(start: 0.25, label: "② 前后微调到提示的距离"), .init(start: 0.6, label: "③ 光线均匀，避免逆光")], keyframe: 0.7)
-        case .blink: GuideScene(motion: motion, cycle: 4.2, beats: [.init(start: 0.0, label: "① 正对屏幕，保持放松"), .init(start: 0.15, label: "② 像平时一样自然眨眼"), .init(start: 0.55, label: "③ 应用自动记录眨眼")], keyframe: 0.6)
-        case .open: GuideScene(motion: motion, cycle: 4.8, beats: [.init(start: 0.0, label: "① 轻松睁开双眼"), .init(start: 0.15, label: "② 尽量保持睁眼，看着屏幕"), .init(start: 0.86, label: "③ 不舒服就眨眼，随时可停止")], keyframe: 0.5)
-        case .near: GuideScene(motion: motion, cycle: 5.6, beats: [.init(start: 0.0, label: "① 用手掌遮住左眼（不压眼球）"), .init(start: 0.2, label: "② 用右眼看 E 的开口方向"), .init(start: 0.28, label: "③ 点选对应方向；之后换眼再做")], keyframe: 0.35)
-        case .move: GuideScene(motion: motion, cycle: 7.6, beats: [.init(start: 0.0, label: "① 从 45 cm 外开始，看着 E"), .init(start: 0.15, label: "② 慢慢移近（每秒不超过 5 cm）"), .init(start: 0.6, label: "③ E 一开始持续模糊就点按，记录近点")], keyframe: 0.66)
-        case .flip: GuideScene(motion: motion, cycle: 6.4, beats: [.init(start: 0.0, label: "① 远处停稳，点选 E 的开口"), .init(start: 0.15, label: "② 移近停稳，再点选一次"), .init(start: 0.55, label: "③ 移远，远近交替进行")], keyframe: 0.45)
-        case .fixate: GuideScene(motion: motion, cycle: 4.0, beats: [.init(start: 0.0, label: "① 看着屏幕圆点"), .init(start: 0.45, label: "② 头和手机都保持不动")], keyframe: 0.5)
-        case .far: GuideScene(motion: motion, cycle: 5.2, beats: [.init(start: 0.0, label: "① 手机留在眼前约 33 cm，略低于视线"), .init(start: 0.3, label: "② 眼睛越过手机，看 6 米外的目标"), .init(start: 0.65, label: "③ 看约 10 秒，头和手机都不动")], keyframe: 0.5)
-        case .coverSelf: GuideScene(motion: motion, cycle: 12.0, beats: [.init(start: 0.0, label: "① 遮右眼 2 秒 → 移开，双眼注视 2 秒"), .init(start: 0.3333333333333333, label: "② 遮左眼 2 秒 → 移开，双眼注视 2 秒"), .init(start: 0.6666666666666666, label: "③ 右眼、左眼各遮 1 秒，快速交替两轮")], keyframe: 0.12)
-        case .cover: GuideScene(motion: motion, cycle: 12.0, beats: [.init(start: 0.0, label: "① 遮右眼 2 秒 → 移开，双眼注视 2 秒"), .init(start: 0.3333333333333333, label: "② 遮左眼 2 秒 → 移开，双眼注视 2 秒"), .init(start: 0.6666666666666666, label: "③ 右眼、左眼各遮 1 秒，快速交替两轮")], keyframe: 0.12)
-        case .follow: GuideScene(motion: motion, cycle: 7.2, beats: [.init(start: 0.0, label: "① 水平：只用眼睛跟随圆点"), .init(start: 0.36, label: "② 垂直：头保持不动"), .init(start: 0.72, label: "③ 斜向：继续跟随")], keyframe: 0.2)
-        case .acuity: GuideScene(motion: motion, cycle: 6.0, beats: [.init(start: 0.0, label: "① 看 E 的开口方向"), .init(start: 0.1, label: "② 2 秒内点选对应方向"), .init(start: 0.4, label: "③ 连对两次变小，答错或超时变大")], keyframe: 0.12)
-        case .fva: GuideScene(motion: motion, cycle: 7.0, beats: [.init(start: 0.0, label: "① 全程看 E，点选开口方向"), .init(start: 0.12, label: "② 前一段像平时一样自然眨眼"), .init(start: 0.68, label: "③ 看到提示后，尽量保持睁眼")], keyframe: 0.3)
-        case .curve: GuideScene(motion: motion, cycle: 6.6, beats: [.init(start: 0.0, label: "① 移到提示的距离并停稳"), .init(start: 0.12, label: "② 点选 E 的开口方向"), .init(start: 0.36, label: "③ 依次换到下一个距离")], keyframe: 0.2)
+        case .lighting: GuideScene(motion: motion, cycle: 5.0, keyframe: 0.5)
+        case .rest: GuideScene(motion: motion, cycle: 4.0, keyframe: 0.5)
+        case .posture: GuideScene(motion: motion, cycle: 5.2, keyframe: 0.7)
+        case .blink: GuideScene(motion: motion, cycle: 4.2, keyframe: 0.6)
+        case .open: GuideScene(motion: motion, cycle: 4.8, keyframe: 0.5)
+        case .near: GuideScene(motion: motion, cycle: 5.6, keyframe: 0.35)
+        case .move: GuideScene(motion: motion, cycle: 7.6, keyframe: 0.66)
+        case .flip: GuideScene(motion: motion, cycle: 6.4, keyframe: 0.45)
+        case .fixate: GuideScene(motion: motion, cycle: 4.0, keyframe: 0.5)
+        case .far: GuideScene(motion: motion, cycle: 5.2, keyframe: 0.5)
+        case .coverSelf, .cover: GuideScene(motion: motion, cycle: 12.0, keyframe: 0.12)
+        case .follow: GuideScene(motion: motion, cycle: 7.2, keyframe: 0.2)
+        case .acuity: GuideScene(motion: motion, cycle: 6.0, keyframe: 0.12)
+        case .fva: GuideScene(motion: motion, cycle: 7.0, keyframe: 0.3)
+        case .curve: GuideScene(motion: motion, cycle: 6.6, keyframe: 0.2)
         }
     }
 }
 
-private enum GuidePose: String {
+enum GuidePose: String {
     case open, blink, left, right
     case lightingOpen = "lighting_open", lightingLeft = "lighting_left", lightingRight = "lighting_right"
     case sideFar = "side_far", sideNear = "side_near"
@@ -147,7 +107,7 @@ private enum GuidePose: String {
         case .lightingOpen: "双眼注视 · 屏幕映光"
         case .lightingLeft: "本人遮左眼 · 屏幕映光"
         case .lightingRight: "本人遮右眼 · 屏幕映光"
-        case .sideFar: "自己遮左眼 · 从远处开始"
+        case .sideFar: "遮左眼 · \(ScreeningInstructions.shared.pushReady)"
         case .sideNear: "保持遮眼 · 慢慢移近手机"
         }
     }
@@ -157,13 +117,10 @@ private enum GuidePose: String {
         if motion == .rest { return .blink }
         if motion == .lighting { return .open }
         if motion == .cover || motion == .coverSelf {
-            let pose: GuidePose
-            switch Int(p * 12) {
-            case 0, 1, 8, 10: pose = .right
-            case 4, 5, 9, 11: pose = .left
-            default: pose = .open
-            }
-            return pose
+            let action = coverDemoActions[Int(p * Double(coverDemoActions.count))]
+            if action.covered == .right { return .right }
+            if action.covered == .left { return .left }
+            return .open
         }
         if motion == .near {
             if p < 0.06 || (p >= 0.62 && p <= 0.68) || p >= 0.94 { return .open }
@@ -228,15 +185,15 @@ struct GuideFrame: View {
 private func guideDiagramLabel(_ motion: GuideMotion, _ p: Double) -> String {
     switch motion {
     case .posture: "调整到提示距离"
-    case .acuity: Int(p * 5) == 2 ? "超时后视标变大" : "2 秒内点选方向"
-    case .fva: p < 0.68 ? "自然眨眼 · 辨认 E" : "保持睁眼 · 辨认 E"
+    case .acuity: Int(p * 5) == 2 ? "超时后视标变大" : "\(ScreeningInstructions.shared.trialWindow)内选方向"
+    case .fva: p < 0.68 ? "自然眨眼" : "确认后睁眼"
     case .near: "看 E · 点选方向"
     case .move: p < 0.68 ? "慢慢移近" : "持续模糊时确认"
     case .curve: p < 0.34 ? "67 cm" : p < 0.68 ? "50 cm" : "33 cm"
     case .flip: p < 0.3 || p >= 0.7 ? "远处停稳作答" : "近处停稳作答"
-    case .fixate: "看圆点 · 头不动"
+    case .fixate: "看准星 · 头不动"
     case .follow: "跟随圆点 · 头不动"
-    case .far: "越过手机看 6 米外"
+    case .far: ScreeningInstructions.shared.farTarget
     default: ""
     }
 }

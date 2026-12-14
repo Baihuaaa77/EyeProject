@@ -70,7 +70,7 @@ internal data class HomeActions(
     val careCheckIn: (String) -> Unit = {},
 )
 
-internal const val USAGE_HELP_ANDROID = "需要在系统设置里允许「使用情况访问」，才能统计每天用屏多久、连续用了多久和夜间使用；统计只在本机进行。"
+internal const val USAGE_HELP_ANDROID = "在系统设置中允许「使用情况访问」，用屏时长只在本机统计。"
 
 /**
  * 首页（2026-11-08 视觉改版）：日期 +「今日」与右上角账户头像 → 主卡（实心圆环包住的眼健康指数、一句结论、「做 1 分钟护眼操」）→ 今日数据（用屏时长整行带近 7

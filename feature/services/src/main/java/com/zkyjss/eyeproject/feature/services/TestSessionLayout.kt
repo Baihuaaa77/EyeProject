@@ -122,6 +122,8 @@ internal fun TestSessionLayout(
     confirmExit: Boolean = false,
     diagnosticSaved: Boolean = false,
     statusAtBottom: Boolean = false,
+    preparing: Boolean = false,
+    actions: @Composable () -> Unit = {},
     scroll: ScrollState = rememberScrollState(),
     progress: TestProgress? = null,
     onHelp: (() -> Unit)? = null,
@@ -156,11 +158,13 @@ internal fun TestSessionLayout(
             val density = LocalDensity.current
             val available = maxHeight - 16.dp
             val flex = remember { StageFlex() }
-            Column(Modifier.fillMaxWidth().verticalScroll(scroll).heightIn(min = maxHeight).padding(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp, if (centered) Alignment.CenterVertically else Alignment.Top)) {
+            // 引导共用上方起点，短屏和大字号只滚动正文，不推走底部按钮。
+            val inset = if (preparing) (maxHeight * 0.12f).coerceAtMost(84.dp) else 8.dp
+            Column(Modifier.fillMaxWidth().verticalScroll(scroll).heightIn(min = maxHeight).padding(top = inset, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp, if (centered && !preparing) Alignment.CenterVertically else Alignment.Top)) {
                 // 进行中的任务：把内容区剩余高度交给舞台里可伸展的刺激区，避免卡片上下大片留白；
                 // 内容放不下时不再伸展，仍可滚动。
-                CompositionLocalProvider(LocalStageFlex provides flex.takeIf { centered }) {
+                CompositionLocalProvider(LocalStageFlex provides flex.takeIf { centered && !preparing }) {
                     Column(Modifier.fillMaxWidth().onSizeChanged { size ->
                         val natural = with(density) { size.height.toDp() }
                         val base = natural - if (flex.consumers > 0) flex.extra else 0.dp
@@ -173,6 +177,7 @@ internal fun TestSessionLayout(
             overlay()
         }
         if (statusAtBottom) Box(Modifier.padding(bottom = 8.dp)) { status() }
+        actions()
     }
 }
 
@@ -211,7 +216,7 @@ private fun TestProgressBar(progress: TestProgress?) {
                 drawRoundRect(colors.neutralSoft, cornerRadius = radius)
                 drawRoundRect(colors.primary, size = Size(size.width * fraction.coerceIn(0f, 1f), size.height), cornerRadius = radius)
             }
-            EyeText(last.remainingText, style = LocalEyeTypography.current.bodySecondary, color = colors.textSecondary)
+            EyeText(last.displayText, style = LocalEyeTypography.current.bodySecondary, color = colors.textSecondary)
         }
     }
 }

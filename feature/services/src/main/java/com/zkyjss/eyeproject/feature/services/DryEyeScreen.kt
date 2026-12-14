@@ -55,9 +55,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.platform.LocalContext
@@ -91,11 +88,10 @@ import com.zkyjss.eyeproject.core.ui.component.AiCardState
 import com.zkyjss.eyeproject.core.ui.component.EyeButton
 import com.zkyjss.eyeproject.core.ui.component.EyeButtonRole
 import com.zkyjss.eyeproject.core.ui.component.EyeDisclosure
-import com.zkyjss.eyeproject.core.ui.component.EyeSectionCard
 import com.zkyjss.eyeproject.core.ui.component.EyeText
 
 /**
- * 干眼自测页：问卷 → 40 cm 准备 → 视标练习 → 60 秒自然眨眼 + 紧接 20 秒持续睁眼（全程辨认视标）→ 结果。
+ * 干眼自测页：问卷 → 40 cm 准备 → 视标练习 → 自然眨眼 → 手动确认 → 持续睁眼（全程辨认视标）→ 结果。
  * 结果页可延长测试或闭眼休息 1 分钟后复测。
  */
 @Composable
@@ -152,9 +148,11 @@ fun DryEyeScreen(
         onDispose { if (gestureActive) viewModel.stopGestureAnswers() }
     }
     val voiceAnswer = rememberVoiceAnswer(
-        active = !settingsOpen && !helpOpen && state.phase in setOf(DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open),
+        active = !settingsOpen && !helpOpen && !exitConfirmationOpen && !state.paused &&
+            state.phase in setOf(DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open),
         voice = voice,
         enabled = settings.answersEnabled,
+        useIfGranted = true,
     ) { command ->
         when (command) {
             is VoiceCommand.Direction -> viewModel.answer(command.direction, byVoice = true)
@@ -165,10 +163,10 @@ fun DryEyeScreen(
     val basePrompt = when (state.phase) {
         // 选人页不播报：页面标题已写明
         DryEyePhase.Profile -> ""
-        DryEyePhase.Setup -> "建议佩戴最佳矫正视力眼镜，手机可立在桌面上。准备好后开始"
+        DryEyePhase.Setup -> "戴眼镜，正对手机。"
         DryEyePhase.PracticeGuide -> guideCueDryEyePractice
-        DryEyePhase.FormalGuide -> "正式测试。先自然眨眼${state.naturalSeconds}秒，看到屏幕提示后尽量保持睁眼${DryEyeProtocol.OPEN_SECONDS}秒"
-        DryEyePhase.OpenCue -> "先舒服眨两下眼，准备保持睁眼"
+        DryEyePhase.FormalGuide -> ScreeningInstructions.formalCue(state.naturalSeconds)
+        DryEyePhase.OpenCue -> ScreeningInstructions.openTransitionSpeech
         DryEyePhase.Open -> "现在尽量保持睁眼"
         DryEyePhase.Rest -> if (state.remainingSeconds <= 1) "请睁开眼睛" else (DryEyeProtocol.restTipFor(state.remainingSeconds) ?: "请闭上眼睛休息")
         DryEyePhase.Result -> "测试完成"
@@ -200,13 +198,29 @@ fun DryEyeScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    val pageScroll = rememberScrollState()
+    LaunchedEffect(state.phase) { pageScroll.scrollTo(0) }
     val running = state.phase in setOf(DryEyePhase.Practice, DryEyePhase.Countdown, DryEyePhase.Natural, DryEyePhase.OpenCue, DryEyePhase.Open, DryEyePhase.Rest)
     Box(modifier.fillMaxSize()) {
         TestSessionLayout("干眼自测", onBack, { settingsOpen = true }, running, onHelp = openHelp.takeUnless { state.phase == DryEyePhase.Profile || state.phase == DryEyePhase.Result }, progress = dryEyeProgress(state),
             onExitPromptChanged = { exitConfirmationOpen = it },
+            scroll = pageScroll,
+            preparing = state.phase in setOf(DryEyePhase.PracticeGuide, DryEyePhase.FormalGuide, DryEyePhase.OpenCue),
+            actions = {
+                when (state.phase) {
+                    DryEyePhase.Setup -> TestActions("开始测试", viewModel::startTest, state.gateReady) {
+                        if (!state.faceDetected) EyeButton("重试相机", EyeButtonRole.SECONDARY,
+                            { viewModel.stopMonitoring(); ensureCamera() }, Modifier.fillMaxWidth())
+                    }
+                    DryEyePhase.PracticeGuide -> TestActions("准备好了", viewModel::confirmPracticeGuide)
+                    DryEyePhase.FormalGuide -> TestActions("开始正式测试", viewModel::confirmFormalGuide, state.gateReady)
+                    DryEyePhase.OpenCue -> TestActions("我明白了", viewModel::confirmOpenCue)
+                    else -> Unit
+                }
+            },
             confirmExit = state.phase !in setOf(DryEyePhase.Profile, DryEyePhase.Setup, DryEyePhase.Result),
             status = {
-                if (running && state.phase != DryEyePhase.Rest) DistanceBanner(distance, compact = true)
+                if (running && state.phase != DryEyePhase.Rest && state.phase != DryEyePhase.OpenCue) DistanceBanner(distance, compact = true)
             }) {
             when (state.phase) {
                 DryEyePhase.Profile -> {
@@ -226,16 +240,19 @@ fun DryEyeScreen(
                         },
                     )
                 }
-                DryEyePhase.Setup -> {
-                    SetupGate(state, cameraController = viewModel.cameraController, onStart = viewModel::startTest)
-                    if (!state.faceDetected) EyeButton("重试相机", EyeButtonRole.SECONDARY, { viewModel.stopMonitoring(); ensureCamera() }, Modifier.fillMaxWidth())
+                DryEyePhase.Setup -> SetupGate(state, viewModel.cameraController)
+                DryEyePhase.PracticeGuide -> {
+                    TestGuide(GuideMotion.ACUITY, "视标练习 · 约 ${DryEyeProtocol.PRACTICE_SECONDS} 秒", guideCueDryEyePractice)
+                    AnswerOptions(voiceAnswer, settings)
                 }
-                DryEyePhase.PracticeGuide -> TestGuide(GuideMotion.ACUITY, "视标练习 · 约 ${DryEyeProtocol.PRACTICE_SECONDS} 秒", guideCueDryEyePractice, viewModel::confirmPracticeGuide)
-                DryEyePhase.FormalGuide -> FormalGuideContent(state, viewModel::confirmFormalGuide)
+                DryEyePhase.FormalGuide -> {
+                    FormalGuideContent(state)
+                    AnswerOptions(voiceAnswer, settings)
+                }
                 DryEyePhase.Countdown -> CountdownContent(state.instruction, state.remainingSeconds)
-                DryEyePhase.OpenCue -> Unit
+                DryEyePhase.OpenCue -> OpenEyeCue(state.instruction)
                 DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open -> {
-                    TrialContent(state) { viewModel.answer(it) }
+                    TrialContent(state, voiceAnswer.fallbackHint) { viewModel.answer(it) }
                 }
                 DryEyePhase.Rest -> RestContent(state)
                 DryEyePhase.Result -> ResultContent(state, viewModel::startExtended, viewModel::startRestRetest, viewModel::restartAll,
@@ -244,21 +261,6 @@ fun DryEyeScreen(
             }
         }
         if (distanceMatters) DistanceEdgeGlow(distance.zone)
-        if (state.phase == DryEyePhase.OpenCue) {
-            val colors = LocalEyeColors.current
-            val typography = LocalEyeTypography.current
-            Box(Modifier.fillMaxSize().background(colors.appBackground)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                .screenHorizontalPaddingLarge().semantics { liveRegion = LiveRegionMode.Polite }, contentAlignment = Alignment.Center) {
-                TestStageCard(title = "即将进入：持续睁眼 · ${DryEyeProtocol.OPEN_SECONDS} 秒") {
-                    EyeText(state.instruction, style = typography.title, color = colors.textPrimary,
-                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp))
-                    EyeText("准备好后点击下方按钮开始持续睁眼计时", style = typography.body, color = colors.textSecondary,
-                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp))
-                    EyeButton("我明白了", EyeButtonRole.PRIMARY, viewModel::confirmOpenCue, Modifier.fillMaxWidth())
-                }
-            }
-        }
         if (state.paused) PauseDialog(state.pauseReason, state.gateReady, { ensureCamera(); viewModel.resumeFromPause() }) {
             viewModel.backToSetup("已结束，本次结果不计入")
         }
@@ -268,6 +270,7 @@ fun DryEyeScreen(
         showGestureAnswers = true,
         onStop = if (running) { { viewModel.backToSetup("已停止，本次结果不计入") } } else null,
     ) {
+        AnswerOptions(voiceAnswer, settings, showGesture = false)
         EyeDisclosure("测量详情") {
             EyeText("距离 ${formatDistanceCm(state.distanceCm)}", style = LocalEyeTypography.current.bodySecondary)
             EyeText("环境光 ${state.lux?.let { "%.0f lux".format(it) } ?: "无传感器读数"}", style = LocalEyeTypography.current.bodySecondary)
@@ -276,18 +279,17 @@ fun DryEyeScreen(
     }
 }
 
-internal const val guideCueDryEyePractice = "先练习一下：3 秒内点选 E 的开口方向；练习不计入结果"
+internal val guideCueDryEyePractice = ScreeningInstructions.practiceCue
 
-/** 准备页：最佳矫正提示 + 实时镜像摄像头对准视窗 + 40 cm 门禁 + 开始按钮。 */
+/** 准备页：戴镜提示 + 实时镜像摄像头对准视窗 + 40 cm 门禁 + 开始按钮。 */
 @Composable
 internal fun SetupGate(
     state: DryEyeTestUiState,
     cameraController: com.zkyjss.eyeproject.core.camera.CameraController? = null,
-    onStart: () -> Unit,
 ) {
     val colors = LocalEyeColors.current
     val typography = LocalEyeTypography.current
-    TestGuide(GuideMotion.POSTURE, "准备测试", "戴平时看得清的眼镜，正对屏幕；可把手机立在桌面上，双手更轻松。")
+    TestGuide(GuideMotion.POSTURE, "戴眼镜", "")
     HeadAlignmentGuide(
         faceDetected = state.faceDetected,
         faceCenterX = state.faceCenterX,
@@ -298,7 +300,6 @@ internal fun SetupGate(
         cameraController = cameraController,
     )
     DistanceBanner(distanceStatus(state.distanceCm, state.faceDetected, DryEyeProtocol.TARGET_DISTANCE_CM, DryEyeProtocol.DISTANCE_TOLERANCE_CM))
-    EyeButton("开始测试", EyeButtonRole.PRIMARY, onStart, Modifier.fillMaxWidth(), state.gateReady)
     state.error?.let { EyeText(it, style = typography.body, color = colors.danger) }
 }
 
@@ -313,16 +314,15 @@ private fun NoticeCard(text: String) {
 
 /** 正式说明：两段任务连续进行，先讲清楚再开始。 */
 @Composable
-private fun FormalGuideContent(state: DryEyeTestUiState, onStart: () -> Unit) {
+private fun FormalGuideContent(state: DryEyeTestUiState) {
     val colors = LocalEyeColors.current
-    if (state.afterRest) NoticeCard("休息结束，下面进行复测，流程与首次相同")
+    if (state.afterRest) NoticeCard("休息结束，准备复测")
     DistanceBanner(distanceStatus(state.distanceCm, state.faceDetected, DryEyeProtocol.TARGET_DISTANCE_CM, DryEyeProtocol.DISTANCE_TOLERANCE_CM), compact = true)
     TestGuide(
         GuideMotion.FVA,
         "正式测试 · ${state.naturalSeconds} 秒 + ${DryEyeProtocol.OPEN_SECONDS} 秒",
-        "全程看 E 选方向（每题 3.5 秒）。前 ${state.naturalSeconds} 秒自然眨眼，随后有 4.5 秒提示缓冲，再尽量保持睁眼 ${DryEyeProtocol.OPEN_SECONDS} 秒",
+        ScreeningInstructions.formalCue(state.naturalSeconds),
     )
-    EyeButton("开始正式测试", EyeButtonRole.PRIMARY, onStart, Modifier.fillMaxWidth(), state.gateReady)
     state.error?.let { EyeText(it, style = LocalEyeTypography.current.body, color = colors.danger) }
 }
 
@@ -372,9 +372,9 @@ private fun TimerRing(progress: () -> Float, modifier: Modifier = Modifier, cont
     }
 }
 
-/** 练习/正式测试中：阶段 + 剩余时间 + 2 秒限时视标 + 方向按键。 */
+/** 练习/正式测试中：阶段 + 剩余时间 + 限时视标 + 方向按键。 */
 @Composable
-internal fun TrialContent(state: DryEyeTestUiState, onAnswer: (Int) -> Unit) {
+internal fun TrialContent(state: DryEyeTestUiState, voiceHint: String? = null, onAnswer: (Int) -> Unit) {
     val colors = LocalEyeColors.current
     val typography = LocalEyeTypography.current
     val stageLabel = when (state.phase) {
@@ -392,12 +392,12 @@ internal fun TrialContent(state: DryEyeTestUiState, onAnswer: (Int) -> Unit) {
             OptotypeAnswerPad(state.direction, size, state.trialVisible,
                 gesture = state.gestureFeedback,
                 belowStimulus = { TrialTimer(state.trialId, state.trialVisible) }, onAnswer = onAnswer)
-            TestNotice(state.qualityWarning)
+            TestNotice(state.qualityWarning ?: voiceHint)
         }
     }
 }
 
-/** 每题 2 秒限时条：随题目重置。 */
+/** 每题限时条：随题目重置。 */
 @Composable
 private fun TrialTimer(trialId: Int, visible: Boolean) {
     val colors = LocalEyeColors.current
@@ -427,7 +427,7 @@ private fun RestContent(state: DryEyeTestUiState) {
             EyeText("${state.remainingSeconds}", style = typography.headline.copy(fontSize = 56.sp), color = colors.primary)
         }
         EyeText(
-            DryEyeProtocol.restTipFor(state.remainingSeconds) ?: "请闭上眼睛，慢慢放松双肩与眼周肌肉",
+            DryEyeProtocol.restTipFor(state.remainingSeconds) ?: "轻轻闭眼，放松双肩。",
             style = typography.body,
             color = colors.textSecondary,
             textAlign = TextAlign.Center,
@@ -450,12 +450,12 @@ private fun ResultContent(
     val report = ResultReports.dryEye(state) ?: return
     ResultReportView(report, onExport, aiCard = aiCard, onExplain = onExplain, saveError = state.saveError, actions = {
         if (state.canExtend) {
-            EyeButton("延长测试（3 分钟）", EyeButtonRole.PRIMARY, onExtend, Modifier.fillMaxWidth())
+            EyeButton("延长测试（3 分钟）", EyeButtonRole.SECONDARY, onExtend, Modifier.fillMaxWidth())
         }
         if (state.canRestRetest) {
             EyeButton("闭眼休息 1 分钟后再测", EyeButtonRole.SECONDARY, onRest, Modifier.fillMaxWidth())
         }
-        EyeButton("重新检测", if (state.canExtend) EyeButtonRole.SECONDARY else EyeButtonRole.PRIMARY, onRestart, Modifier.fillMaxWidth())
+        EyeButton("重新检测", EyeButtonRole.PRIMARY, onRestart, Modifier.fillMaxWidth())
     }) {
         DataPanel("眨眼分布") {
             EyeText("自然眨眼", style = LocalEyeTypography.current.bodySecondary, color = colors.textSecondary)
@@ -560,24 +560,22 @@ internal fun DryEyeResultForTest(state: DryEyeTestUiState) = ResultContent(state
 internal fun DryEyeTimerForTest(state: DryEyeTestUiState) =
     if (state.phase == DryEyePhase.Rest) RestContent(state) else CountdownContent(state.instruction, state.remainingSeconds)
 
-/**
- * 测试中异常暂停的弹窗（方案二）：计时已停、不出题；说明原因并实时显示是否已恢复，
- * 恢复正常后点「继续测试」接着计时与作答。盖住整页，背景不可点。与苹果端 DryEyePauseView 同一文案。
- */
+/** 暂停时遮住答题区域，恢复前保留原进度。 */
 @Composable
 internal fun PauseDialog(reason: String?, ready: Boolean, onResume: () -> Unit, onStop: () -> Unit) {
     val colors = LocalEyeColors.current
     val typography = LocalEyeTypography.current
-    Box(Modifier.fillMaxSize().background(colors.ink.copy(alpha = 0.55f))
+    Column(Modifier.fillMaxSize().background(colors.appBackground)
         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-        .padding(24.dp), contentAlignment = Alignment.Center) {
-        Column(Modifier.fillMaxWidth().clip(EyeShapes.panel).background(colors.panelBackground).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        .navigationBarsPadding().screenHorizontalPaddingLarge()) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 48.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             EyeText("测试已暂停", style = typography.title, color = colors.textPrimary)
-            EyeText("计时已停止，恢复后接着测。", style = typography.body, color = colors.textSecondary)
-            EyeText(if (ready) "已回到合适位置，可以继续了" else reason ?: "请正对屏幕，保持约 40 cm",
-                style = typography.subtitle, color = if (ready) colors.testReady else colors.warning)
-            EyeButton("继续测试", EyeButtonRole.PRIMARY, onResume, Modifier.fillMaxWidth(), enabled = ready)
+            GuideIllustration(GuideMotion.POSTURE, "正对手机")
+            EyeText(if (ready) "可以继续了" else reason ?: "请正对手机",
+                style = typography.subtitle, color = if (ready) colors.testReady else colors.warning, textAlign = TextAlign.Center)
+        }
+        TestActions("继续测试", onResume, ready) {
             EyeButton("结束测试", EyeButtonRole.SECONDARY, onStop, Modifier.fillMaxWidth())
         }
     }

@@ -24,6 +24,29 @@ class LocalRecordCatalogTest {
         assertEquals("需要重测", invalid.badge)
     }
 
+    @Test fun uncertainSnapshotKeepsItsOwnMessageInHistoryAndShare() {
+        val record = """{"kind":"DRY_EYE","valid":true,"riskLevel":"UNCERTAIN",
+            "report":{"title":"干眼评估：低风险","badge":"低风险","dataStatus":"结果待确认","advice":"建议延长测试。",
+            "sections":[{"title":"采集情况","rows":[{"label":"相机","value":"记录不足"}]}]}}"""
+        val entry = LocalRecordCatalog.entry("dryeye_1.json", record)!!
+        assertEquals("UNCERTAIN", entry.level)
+        assertEquals(listOf("干眼评估：低风险（结果待确认）"), entry.lines)
+        val text = entry.reportText("测试时间")
+        assertTrue("建议延长测试" in text && "记录不足" in text && "风险较低" !in text)
+    }
+
+    @Test fun missingEyePositionShowsRetestAndKeepsTheRawGradeInDetails() {
+        val record = """{"kind":"STRABISMUS","assessment":{"riskLevel":"UNCERTAIN"},"summary":["评估依据：低风险"],
+            "report":{"title":"这次没能看清眼位","badge":"需要重测","dataStatus":"需要重测","advice":"请正对手机。",
+            "sections":[{"title":"分级记录","rows":[{"label":"原始分级","value":"低风险（缺少可判读画面）"}]}]}}"""
+        val entry = LocalRecordCatalog.entry("strabismus_1.json", record)!!
+        assertEquals("UNCERTAIN", entry.level)
+        assertEquals("需要重测", entry.badge)
+        assertTrue(entry.lines.none { "低风险" in it })
+        val text = entry.reportText("测试时间")
+        assertTrue("当时结论：需要重测" in text && "原始分级：低风险" in text)
+    }
+
     @Test fun unreadableRecordsAreSkipped() {
         assertNull(LocalRecordCatalog.entry("notes.json", "{}"))
         assertNull(LocalRecordCatalog.entry("dryeye_1.json", "not json"))

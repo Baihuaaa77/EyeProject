@@ -844,13 +844,6 @@ internal fun ExerciseCompletion(
             EyeText("完成啦！", style = typography.displayCompact, color = colors.textPrimary)
             Spacer(Modifier.height(EyeSpacing.xs))
             EyeText(
-                if (usedCamera) "共 $total 步，检测到你做到了 $seen 步" else "共 $total 步，做完啦",
-                style = typography.body,
-                color = colors.textPrimary.copy(alpha = 0.88f),
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(6.dp))
-            EyeText(
                 summaryLine,
                 style = typography.bodySecondary,
                 color = colors.textSecondary,

@@ -488,7 +488,7 @@ private struct ConsultCard: View {
 
 // MARK: - 亮度与蓝光
 
-private let blueLightHelp = "目前没有证据表明手机屏幕的蓝光会损伤眼睛，但晚上看屏幕会影响睡眠节律。夜间模式让屏幕颜色偏暖，更适合晚上使用。"
+private let blueLightHelp = "夜间模式让屏幕偏暖。晚上看屏幕可能影响睡眠。"
 
 /// 亮度与蓝光：当前屏幕亮度、评估与做法，可在这里直接调节屏幕亮度。
 struct BrightnessPage: View {
@@ -743,7 +743,7 @@ struct EyeExerciseView: View {
 
                 WarmCard(padding: 20, spacing: 14) {
                     Text("帮小猫头鹰寻回 8 颗星").font(EyeStyle.title).foregroundStyle(EyeStyle.text)
-                    Text("头保持不动，只转眼睛看发光的星星；集齐星图后一起闭眼小憩。")
+                    Text("头别动，眼睛跟着亮起的星星走。")
                         .font(EyeStyle.body).foregroundStyle(EyeStyle.secondary)
                     HStack(spacing: 8) {
                         introChip("1", "眼看星星")
@@ -1465,12 +1465,6 @@ struct ExerciseCompletionView: View {
                         .font(EyeStyle.displayCompact)
                         .foregroundStyle(EyeStyle.text)
                         .padding(.top, EyeSpacing.sm)
-
-                    Text(usedCamera ? "共 \(total) 步，检测到你做到了 \(seen) 步" : "共 \(total) 步，做完啦")
-                        .font(EyeStyle.body)
-                        .foregroundStyle(EyeStyle.text.opacity(0.88))
-                        .multilineTextAlignment(.center)
-                        .padding(.top, EyeSpacing.xs)
 
                     Text(StarOwlScene.rankSummary(total: total, seen: seen, bestStreak: bestStreak, usedCamera: usedCamera))
                         .font(EyeStyle.bodySecondary)

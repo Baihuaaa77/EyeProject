@@ -1,4 +1,5 @@
 import SwiftUI
+import EyeScreening
 import UIKit
 import XCTest
 @testable import EyeProject
@@ -6,6 +7,24 @@ import XCTest
 /// 验证 XcodeGen 真正把共用图片放进应用，并保留透明通道。
 @MainActor
 final class GuideAssetsTests: XCTestCase {
+    func testGuidePosesMatchSharedInstructions() {
+        let instructions = ScreeningInstructions.shared
+        XCTAssertEqual(instructions.openTransition, "下面15s请尽量保持睁眼")
+        XCTAssertEqual(GuidePose.at(.near, 0.3), .left)
+        XCTAssertEqual(GuidePose.at(.near, 0.8), .right)
+        XCTAssertEqual(GuidePose.at(.move, 0.1), .sideFar)
+        XCTAssertEqual(GuidePose.at(.move, 0.7), .sideNear)
+        for motion in [GuideMotion.cover, .coverSelf] {
+            let actions = instructions.coverActions
+            XCTAssertFalse(actions.isEmpty)
+            for (index, action) in actions.enumerated() {
+                let phase = (Double(index) + 0.5) / Double(actions.count)
+                let expected: GuidePose = action.covered == .left ? .left : action.covered == .right ? .right : .open
+                XCTAssertEqual(GuidePose.at(motion, phase), expected)
+            }
+        }
+    }
+
     func testEveryGuidePoseIsBundledWithExpectedBackground() throws {
         for pose in ["open", "blink", "left", "right", "lighting_open", "lighting_left", "lighting_right", "side_far", "side_near"] {
             let name = "eyecho_guide_" + pose
@@ -47,7 +66,7 @@ final class GuideAssetsTests: XCTestCase {
 
     func testHelpAndCompletionViewsRender() async throws {
         for dark in [false, true] {
-            let help = TestHelpView(motion: .coverSelf, title: "交替遮盖", cue: "本人按提示遮眼，屏幕白点提供映光。", onClose: {})
+            let help = TestHelpView(motion: .coverSelf, title: "动态遮盖", cue: ScreeningInstructions.shared.coverCue, onClose: {})
             let helpImage = try await windowImage(help, dark: dark)
             XCTAssertGreaterThan(try skinPixels(helpImage, minX: 0, maxX: helpImage.cgImage!.width), 500)
             attach(helpImage, name: "当前环节问号-\(dark ? "深色" : "浅色")")
