@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -289,7 +290,9 @@ internal fun SetupGate(
 ) {
     val colors = LocalEyeColors.current
     val typography = LocalEyeTypography.current
-    TestGuide(GuideMotion.POSTURE, "戴眼镜", "")
+    // 为标题、测距条和上下间距留出位置。
+    TestGuide(GuideMotion.POSTURE, "戴眼镜", "",
+        illustration = Modifier.heightIn(max = alignmentArtworkHeight(reserved = 148.dp, minimum = 88.dp)))
     HeadAlignmentGuide(
         faceDetected = state.faceDetected,
         faceCenterX = state.faceCenterX,

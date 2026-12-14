@@ -15,6 +15,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.geometry.CornerRadius
@@ -157,6 +158,7 @@ internal fun TestSessionLayout(
         BoxWithConstraints(Modifier.weight(1f).testTag("test-content")) {
             val density = LocalDensity.current
             val available = maxHeight - 16.dp
+            val viewport = DpSize(maxWidth, available)
             val flex = remember { StageFlex() }
             // 引导共用上方起点，短屏和大字号只滚动正文，不推走底部按钮。
             val inset = if (preparing) (maxHeight * 0.12f).coerceAtMost(84.dp) else 8.dp
@@ -164,7 +166,10 @@ internal fun TestSessionLayout(
                 verticalArrangement = Arrangement.spacedBy(8.dp, if (centered && !preparing) Alignment.CenterVertically else Alignment.Top)) {
                 // 进行中的任务：把内容区剩余高度交给舞台里可伸展的刺激区，避免卡片上下大片留白；
                 // 内容放不下时不再伸展，仍可滚动。
-                CompositionLocalProvider(LocalStageFlex provides flex.takeIf { centered && !preparing }) {
+                CompositionLocalProvider(
+                    LocalStageFlex provides flex.takeIf { centered && !preparing },
+                    LocalTestViewport provides viewport,
+                ) {
                     Column(Modifier.fillMaxWidth().onSizeChanged { size ->
                         val natural = with(density) { size.height.toDp() }
                         val base = natural - if (flex.consumers > 0) flex.extra else 0.dp
@@ -189,6 +194,9 @@ internal class StageFlex {
 }
 
 internal val LocalStageFlex = staticCompositionLocalOf<StageFlex?> { null }
+
+/** 滚动前的正文可见区域，已扣除顶栏、底部操作和内边距。 */
+internal val LocalTestViewport = staticCompositionLocalOf<DpSize?> { null }
 
 /** 舞台中可伸展的元素（刺激区、注视画布）调用：返回应额外增加的高度。每屏只应有一个伸展元素。 */
 @Composable
