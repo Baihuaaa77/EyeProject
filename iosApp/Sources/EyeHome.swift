@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import EyeScreening
 
 // 首页与它的二级页面（用眼趋势、健康建议、亮度与蓝光、休息一下）。与安卓 feature:home 同一顺序、排版与文案。
@@ -488,7 +489,7 @@ private struct ConsultCard: View {
 
 // MARK: - 亮度与蓝光
 
-private let blueLightHelp = "目前没有证据表明手机屏幕的蓝光会损伤眼睛，但晚上看屏幕会影响睡眠节律。夜间模式让屏幕颜色偏暖，更适合晚上使用。"
+private let blueLightHelp = "夜间模式让屏幕偏暖。晚上看屏幕可能影响睡眠。"
 
 /// 亮度与蓝光：当前屏幕亮度、评估与做法，可在这里直接调节屏幕亮度。
 struct BrightnessPage: View {
@@ -743,7 +744,7 @@ struct EyeExerciseView: View {
 
                 WarmCard(padding: 20, spacing: 14) {
                     Text("帮小猫头鹰寻回 8 颗星").font(EyeStyle.title).foregroundStyle(EyeStyle.text)
-                    Text("头保持不动，只转眼睛看发光的星星；集齐星图后一起闭眼小憩。")
+                    Text("头别动，眼睛跟着亮起的星星走。")
                         .font(EyeStyle.body).foregroundStyle(EyeStyle.secondary)
                     HStack(spacing: 8) {
                         introChip("1", "眼看星星")
@@ -1010,7 +1011,7 @@ struct EyeExerciseView: View {
     }
 }
 
-/// 护眼操互动小游戏「暖夜寻星」的纯矢量场景绘制与文案（与安卓 EyeExerciseGameScene.kt 逐项对应）。
+/// 护眼操互动小游戏「暖夜寻星」的原生场景绘制与文案（与安卓 EyeExerciseGameScene.kt 逐项对应）。
 private enum StarOwlScene {
     private static let bgStars: [(CGFloat, CGFloat, CGFloat)] = [
         (0.11, 0.10, 1.4), (0.24, 0.07, 1.0), (0.38, 0.13, 1.2),
@@ -1051,61 +1052,89 @@ private enum StarOwlScene {
         return "眼睛已经跟着星光热身放松啦"
     }
 
+    private static let valley = UIImage(named: "game_owl_valley.jpg")
+
     static func backdrop(_ ctx: GraphicsContext, size: CGSize, twinkle: CGFloat, resting: Bool) {
         let w = size.width, h = size.height
-        let rect = CGRect(origin: .zero, size: size)
-        ctx.fill(
-            Path(rect),
-            with: .linearGradient(
-                Gradient(stops: [
-                    .init(color: EyeStyle.background, location: 0),
-                    .init(color: EyeStyle.background, location: 0.72),
-                    .init(color: EyeStyle.panel.opacity(resting ? 0.45 : 0.72), location: 1),
-                ]),
-                startPoint: CGPoint(x: w * 0.5, y: 0),
-                endPoint: CGPoint(x: w * 0.5, y: h)
-            )
-        )
-        let glowCenter = CGPoint(x: w * 0.5, y: h * 0.48)
-        let glowR = min(w, h) * 0.52
-        let glowAlpha = resting ? 0.08 : 0.16
-        ctx.fill(
-            Path(ellipseIn: CGRect(x: glowCenter.x - glowR, y: glowCenter.y - glowR, width: glowR * 2, height: glowR * 2)),
-            with: .radialGradient(
-                Gradient(stops: [
-                    .init(color: EyeStyle.glow.opacity(glowAlpha), location: 0),
-                    .init(color: EyeStyle.panel.opacity(glowAlpha * 0.4), location: 0.65),
-                    .init(color: .clear, location: 1),
-                ]),
-                center: glowCenter, startRadius: 0, endRadius: glowR
-            )
-        )
+        guard w > 0, h > 0 else { return }
+        let bounds = Path(CGRect(origin: .zero, size: size))
+        let shade = EyeStyle.background
+        ctx.fill(bounds, with: .color(shade))
+        // 保留左侧小屋，底栏之前收住画面，竖屏远山位于屏幕高度的约七成处。
+        let valleyHeight: CGFloat = 0.92
+        if let image = valley {
+            let limit = h * valleyHeight
+            let scale = max(w / image.size.width, limit / image.size.height)
+            let height = image.size.height * scale
+            let crop = CGRect(x: 0, y: (limit - height) / 2, width: image.size.width * scale, height: height)
+            var forest = ctx
+            forest.clip(to: Path(CGRect(x: 0, y: 0, width: w, height: limit)))
+            forest.draw(Image(uiImage: image), in: crop)
+        }
+        ctx.fill(bounds, with: .linearGradient(
+            Gradient(stops: [
+                .init(color: shade.opacity(0.64), location: 0),
+                .init(color: shade.opacity(0.18), location: 0.15),
+                .init(color: shade.opacity(0.23), location: 0.52),
+                .init(color: shade.opacity(0.14), location: 0.75),
+                .init(color: shade.opacity(0.33), location: 0.82),
+                .init(color: shade, location: valleyHeight),
+                .init(color: shade, location: 1),
+            ]),
+            startPoint: .zero, endPoint: CGPoint(x: 0, y: h)
+        ))
+        ctx.fill(bounds, with: .radialGradient(
+            Gradient(colors: [shade.opacity(0.72), shade.opacity(0)]),
+            center: CGPoint(x: w * 0.5, y: h * 0.48), startRadius: 0, endRadius: min(w, h) * 0.62
+        ))
+        if resting { ctx.fill(bounds, with: .color(shade.opacity(0.42))) }
         let baseR = min(max(min(w, h) * 0.0042, 1.5), 3.6)
         for (idx, item) in bgStars.enumerated() {
             let phase = (Double(idx) * 0.37 + Double(twinkle)) * 2 * .pi
-            let a = (resting ? 0.18 : 0.32) + 0.14 * ((sin(phase) + 1) * 0.5)
+            let a = (resting ? 0.07 : 0.15) + 0.07 * ((sin(phase) + 1) * 0.5)
             let r = item.2 * baseR
             let pt = CGPoint(x: w * item.0, y: h * item.1)
             let color = (idx % 3 == 0 ? EyeStyle.moodGold : EyeStyle.glassEdgeTop).opacity(a)
             ctx.fill(Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)), with: .color(color))
         }
-        var backHill = Path()
-        backHill.move(to: CGPoint(x: 0, y: h))
-        backHill.addLine(to: CGPoint(x: 0, y: h * 0.87))
-        backHill.addQuadCurve(to: CGPoint(x: w * 0.56, y: h * 0.86), control: CGPoint(x: w * 0.28, y: h * 0.78))
-        backHill.addQuadCurve(to: CGPoint(x: w, y: h * 0.83), control: CGPoint(x: w * 0.80, y: h * 0.92))
-        backHill.addLine(to: CGPoint(x: w, y: h))
-        backHill.closeSubpath()
-        ctx.fill(backHill, with: .color(EyeStyle.panel.opacity(resting ? 0.42 : 0.65)))
+    }
 
-        var frontHill = Path()
-        frontHill.move(to: CGPoint(x: 0, y: h))
-        frontHill.addLine(to: CGPoint(x: 0, y: h * 0.92))
-        frontHill.addQuadCurve(to: CGPoint(x: w * 0.64, y: h * 0.93), control: CGPoint(x: w * 0.32, y: h * 0.86))
-        frontHill.addQuadCurve(to: CGPoint(x: w, y: h * 0.90), control: CGPoint(x: w * 0.85, y: h * 0.97))
-        frontHill.addLine(to: CGPoint(x: w, y: h))
-        frontHill.closeSubpath()
-        ctx.fill(frontHill, with: .color(EyeStyle.surfaceVariant.opacity(resting ? 0.35 : 0.52)))
+    private static func disk(_ center: CGPoint, _ radius: CGFloat) -> Path {
+        Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+    }
+
+    /// 铜质星盘的光泽与短刻线只负责装饰，校准弧和八颗星位沿用原来的坐标。
+    private static func brassDial(_ ctx: GraphicsContext, center: CGPoint, radius: CGFloat, resting: Bool) {
+        let strength = resting ? 0.48 : 1.0
+        let rim = GraphicsContext.Shading.linearGradient(
+            Gradient(stops: [
+                .init(color: EyeStyle.moodWarm.opacity(0.74 * strength), location: 0),
+                .init(color: EyeStyle.glow.opacity(0.32 * strength), location: 0.38),
+                .init(color: EyeStyle.borderSubtle.opacity(strength), location: 0.68),
+                .init(color: EyeStyle.moodWarm.opacity(0.68 * strength), location: 1),
+            ]),
+            startPoint: CGPoint(x: center.x - radius, y: center.y - radius),
+            endPoint: CGPoint(x: center.x + radius, y: center.y + radius)
+        )
+        let dial = disk(center, radius)
+        ctx.fill(dial, with: .radialGradient(
+            Gradient(stops: [
+                .init(color: EyeStyle.glow.opacity(0.26 * strength), location: 0),
+                .init(color: EyeStyle.panel.opacity(0.62), location: 0.63),
+                .init(color: EyeStyle.background.opacity(0.82), location: 1),
+            ]), center: center, startRadius: 0, endRadius: radius
+        ))
+        ctx.stroke(dial, with: rim, lineWidth: radius * 0.017)
+        ctx.stroke(disk(center, radius * 0.83), with: .color(EyeStyle.glow.opacity(0.24 * strength)), lineWidth: radius * 0.01)
+        var marks = Path()
+        for i in 0..<32 where i % 4 != 0 {
+            let angle = CGFloat.pi * CGFloat(i) / 16
+            let dx = radius * cos(angle), dy = radius * sin(angle)
+            let inner: CGFloat = i % 2 == 0 ? 0.86 : 0.91
+            marks.move(to: CGPoint(x: center.x + dx * inner, y: center.y + dy * inner))
+            marks.addLine(to: CGPoint(x: center.x + dx * 0.95, y: center.y + dy * 0.95))
+        }
+        ctx.stroke(marks, with: rim, style: StrokeStyle(lineWidth: radius * 0.014, lineCap: .round))
     }
 
     static func constellationRing(
@@ -1121,12 +1150,7 @@ private enum StarOwlScene {
         restPulse: CGFloat
     ) {
         let count = max(1, totalSteps)
-        let ringRect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
-        ctx.stroke(
-            Path(ellipseIn: ringRect),
-            with: .color(EyeStyle.borderSubtle.opacity(resting ? 0.25 : 0.48)),
-            style: StrokeStyle(lineWidth: max(1.5, radius * 0.022), dash: [radius * 0.08, radius * 0.07])
-        )
+        brassDial(ctx, center: center, radius: radius, resting: resting)
         if showCalibrateRing {
             var arc = Path()
             arc.addArc(
@@ -1166,6 +1190,11 @@ private enum StarOwlScene {
             let done = idx < stepResults.count
             let caught = done && stepResults[idx]
             let guidedLit = done && !usedCamera
+            if caught || guidedLit {
+                let setting = disk(pt, radius * 0.135)
+                ctx.fill(setting, with: .color(EyeStyle.panel))
+                ctx.stroke(setting, with: .color(EyeStyle.moodWarm.opacity(resting ? 0.24 : 0.50)), lineWidth: radius * 0.013)
+            }
             if caught {
                 let hr = radius * 0.13
                 ctx.fill(Path(ellipseIn: CGRect(x: pt.x - hr, y: pt.y - hr, width: hr * 2, height: hr * 2)),
@@ -1188,6 +1217,104 @@ private enum StarOwlScene {
         }
     }
 
+    /// 坐标以猫头鹰半径为单位，翼尖随原有庆祝状态张开。
+    private static func plumage(_ ctx: GraphicsContext, spread: CGFloat) {
+        ctx.fill(Path(ellipseIn: CGRect(x: -0.65, y: 0.64, width: 1.3, height: 0.19)), with: .color(EyeStyle.ink.opacity(0.72)))
+        var wing = Path()
+        wing.move(to: CGPoint(x: 0.51, y: -0.2))
+        wing.addCurve(to: CGPoint(x: 0.92 + spread, y: 0.44 - spread),
+                      control1: CGPoint(x: 0.87, y: -0.12), control2: CGPoint(x: 0.91 + spread, y: 0.2 - spread))
+        wing.addQuadCurve(to: CGPoint(x: 0.78, y: 0.49), control: CGPoint(x: 0.91, y: 0.58))
+        wing.addQuadCurve(to: CGPoint(x: 0.51, y: 0.52), control: CGPoint(x: 0.74, y: 0.66))
+        wing.closeSubpath()
+        var ear = Path()
+        ear.move(to: CGPoint(x: 0.19, y: -0.55))
+        ear.addQuadCurve(to: CGPoint(x: 0.66, y: -0.86), control: CGPoint(x: 0.45, y: -0.64))
+        ear.addQuadCurve(to: CGPoint(x: 0.62, y: -0.22), control: CGPoint(x: 0.72, y: -0.64))
+        ear.closeSubpath()
+        let featherShade = GraphicsContext.Shading.linearGradient(
+            Gradient(colors: [EyeStyle.glow, EyeStyle.borderSubtle, EyeStyle.panel]),
+            startPoint: CGPoint(x: 0.93, y: -0.07), endPoint: CGPoint(x: 0.68, y: 0.58)
+        )
+        for side: CGFloat in [-1, 1] {
+            var part = ctx
+            part.scaleBy(x: side, y: 1)
+            part.fill(wing, with: featherShade)
+            part.stroke(wing, with: .color(EyeStyle.glassEdgeTop.opacity(0.55)), style: StrokeStyle(lineWidth: 0.022, lineJoin: .round))
+            part.fill(ear, with: .color(EyeStyle.glow))
+            let tuft = Cartoon.segment(CGPoint(x: 0.56, y: -0.64), CGPoint(x: 0.48, y: -0.42))
+            part.stroke(tuft, with: .color(EyeStyle.surfaceVariant), style: StrokeStyle(lineWidth: 0.095, lineCap: .round))
+        }
+        let body = Path(ellipseIn: CGRect(x: -0.75, y: -0.68, width: 1.5, height: 1.43))
+        ctx.fill(body, with: .radialGradient(
+            Gradient(colors: [EyeStyle.glassEdgeTop, EyeStyle.glow, EyeStyle.borderSubtle, EyeStyle.panel]),
+            center: CGPoint(x: -0.2, y: -0.44), startRadius: 0, endRadius: 1.19
+        ))
+        ctx.stroke(body, with: .color(EyeStyle.glassEdgeTop.opacity(0.56)), lineWidth: 0.026)
+        let belly = Path(ellipseIn: CGRect(x: -0.49, y: 0.04, width: 0.98, height: 0.67))
+        ctx.fill(belly, with: .linearGradient(
+            Gradient(colors: [EyeStyle.borderSubtle, EyeStyle.glassEdgeTop, EyeStyle.glow]),
+            startPoint: CGPoint(x: 0, y: 0.12), endPoint: CGPoint(x: 0, y: 0.68)
+        ))
+        var feathers = Path()
+        for row in 0...1 {
+            let y = 0.32 + CGFloat(row) * 0.15
+            for i in 0...(2 - row) {
+                let x = (CGFloat(i) - 1 + CGFloat(row) * 0.5) * 0.25
+                feathers.move(to: CGPoint(x: x - 0.07, y: y))
+                feathers.addQuadCurve(to: CGPoint(x: x + 0.07, y: y), control: CGPoint(x: x, y: y + 0.13))
+            }
+        }
+        ctx.stroke(feathers, with: .color(EyeStyle.borderSubtle.opacity(0.72)), style: StrokeStyle(lineWidth: 0.046, lineCap: .round))
+        for side: CGFloat in [-1, 1] {
+            let foot = Path(ellipseIn: CGRect(x: side * 0.27 - 0.125, y: 0.64, width: 0.25, height: 0.12))
+            ctx.fill(foot, with: .color(EyeStyle.moodWarm))
+        }
+    }
+
+    /// 眼眶和虹膜分层，双眼共用左上方的星光反射。
+    private static func owlEyes(
+        _ ctx: GraphicsContext, gazeX: CGFloat, gazeY: CGFloat, sleeping: Bool, happy: Bool, excited: Bool
+    ) {
+        let face = GraphicsContext.Shading.linearGradient(
+            Gradient(colors: [EyeStyle.tooFar, EyeStyle.glassEdgeTop, EyeStyle.glow]),
+            startPoint: CGPoint(x: 0, y: -0.45), endPoint: CGPoint(x: 0, y: 0.29)
+        )
+        let eyeR: CGFloat = 0.27
+        let shift = eyeR * 0.34
+        for side: CGFloat in [-1, 1] {
+            let eye = CGPoint(x: side * 0.30, y: -0.10)
+            ctx.fill(disk(eye, 0.365), with: face)
+            let cheek = Path(ellipseIn: CGRect(x: side * 0.46 - 0.09, y: 0.105, width: 0.18, height: 0.085))
+            ctx.fill(cheek, with: .color(EyeStyle.flowEnd))
+            if sleeping || happy {
+                var lid = Path()
+                lid.move(to: CGPoint(x: eye.x - 0.17, y: eye.y + 0.045))
+                lid.addQuadCurve(to: CGPoint(x: eye.x + 0.17, y: eye.y + 0.045),
+                                 control: CGPoint(x: eye.x, y: eye.y + (sleeping ? 0.19 : -0.18)))
+                ctx.stroke(lid, with: .color(EyeStyle.ink), style: StrokeStyle(lineWidth: 0.066, lineCap: .round))
+            } else {
+                ctx.fill(disk(eye, eyeR), with: .color(EyeStyle.surfaceVariant))
+                ctx.fill(disk(eye, eyeR * 0.89), with: .color(EyeStyle.text.opacity(0.78)))
+                let iris = CGPoint(x: eye.x + min(1, max(-1, gazeX)) * shift, y: eye.y + min(1, max(-1, gazeY)) * shift)
+                let irisR = eyeR * (excited ? 0.72 : 0.66)
+                // 极限斜向注视时只裁切虹膜边缘，保持原有目光偏移量。
+                var lens = ctx
+                lens.clip(to: disk(eye, eyeR * 0.89))
+                lens.fill(disk(iris, irisR), with: .linearGradient(
+                    Gradient(colors: [EyeStyle.ink, EyeStyle.borderSubtle, EyeStyle.primary]),
+                    startPoint: CGPoint(x: iris.x, y: iris.y - irisR),
+                    endPoint: CGPoint(x: iris.x, y: iris.y + irisR)
+                ))
+                lens.fill(disk(iris, irisR * 0.79), with: .color(EyeStyle.ink))
+                let key = CGPoint(x: iris.x - irisR * 0.31, y: iris.y - irisR * 0.32)
+                let glint = CGPoint(x: iris.x + irisR * 0.37, y: iris.y + irisR * 0.26)
+                lens.fill(disk(key, irisR * 0.24), with: .color(EyeStyle.text.opacity(0.88)))
+                lens.fill(disk(glint, irisR * 0.115), with: .color(EyeStyle.moodWarm))
+            }
+        }
+    }
+
     static func owl(
         _ ctx: GraphicsContext,
         center: CGPoint,
@@ -1199,89 +1326,20 @@ private enum StarOwlScene {
         excited: Bool = false
     ) {
         let r = size * 0.5
-        ctx.fill(
-            Path(ellipseIn: CGRect(x: center.x - r * 0.62, y: center.y + r * 0.64, width: r * 1.24, height: r * 0.22)),
-            with: .color(EyeStyle.panel.opacity(0.85))
-        )
-        let wingSpread: CGFloat = happy ? 0.24 : (excited ? 0.12 : 0)
-        for side: CGFloat in [-1, 1] {
-            var wing = Path()
-            wing.move(to: CGPoint(x: center.x + side * r * 0.62, y: center.y - r * 0.06))
-            wing.addCurve(
-                to: CGPoint(x: center.x + side * r * 0.52, y: center.y + r * 0.56),
-                control1: CGPoint(x: center.x + side * r * (0.98 + wingSpread), y: center.y + r * (0.04 - wingSpread * 0.7)),
-                control2: CGPoint(x: center.x + side * r * (0.94 + wingSpread * 0.7), y: center.y + r * 0.50)
-            )
-            wing.closeSubpath()
-            ctx.fill(wing, with: .color(EyeStyle.surfaceVariant))
-            ctx.stroke(wing, with: .color(EyeStyle.glassEdgeTop.opacity(0.55)), style: StrokeStyle(lineWidth: r * 0.045, lineJoin: .round))
-        }
-        let bodyRect = CGRect(x: center.x - r * 0.72, y: center.y - r * 0.68, width: r * 1.44, height: r * 1.40)
-        ctx.fill(Path(ellipseIn: bodyRect), with: .color(EyeStyle.panel))
-        ctx.stroke(Path(ellipseIn: bodyRect), with: .color(EyeStyle.glassEdgeTop.opacity(0.72)), lineWidth: r * 0.045)
-
-        for side: CGFloat in [-1, 1] {
-            var ear = Path()
-            ear.move(to: CGPoint(x: center.x + side * r * 0.26, y: center.y - r * 0.56))
-            ear.addLine(to: CGPoint(x: center.x + side * r * 0.62, y: center.y - r * 0.88))
-            ear.addLine(to: CGPoint(x: center.x + side * r * 0.60, y: center.y - r * 0.34))
-            ear.closeSubpath()
-            ctx.fill(ear, with: .color(EyeStyle.surfaceVariant))
-            ctx.stroke(ear, with: .color(EyeStyle.glassEdgeTop.opacity(0.72)), style: StrokeStyle(lineWidth: r * 0.04, lineJoin: .round))
-        }
-        ctx.fill(
-            Path(ellipseIn: CGRect(x: center.x - r * 0.44, y: center.y + r * 0.04, width: r * 0.88, height: r * 0.60)),
-            with: .color(EyeStyle.surfaceVariant.opacity(0.9))
-        )
-        fourPointStar(ctx, center: CGPoint(x: center.x, y: center.y - r * 0.44), radius: r * 0.09,
-                      color: EyeStyle.moodGold.opacity(sleeping ? 0.45 : 0.9))
-
-        let eyeR = r * 0.27
-        let eyeY = center.y - r * 0.10
-        for side: CGFloat in [-1, 1] {
-            let eyeC = CGPoint(x: center.x + side * r * 0.30, y: eyeY)
-            let outerR = eyeR * 1.18
-            ctx.fill(Path(ellipseIn: CGRect(x: eyeC.x - outerR, y: eyeC.y - outerR, width: outerR * 2, height: outerR * 2)),
-                     with: .color(EyeStyle.glassEdgeTop.opacity(0.28)))
-            let eyeRect = CGRect(x: eyeC.x - eyeR, y: eyeC.y - eyeR, width: eyeR * 2, height: eyeR * 2)
-            ctx.fill(Path(ellipseIn: eyeRect), with: .color(EyeStyle.background))
-            ctx.stroke(Path(ellipseIn: eyeRect), with: .color(EyeStyle.glassEdgeTop.opacity(0.8)), lineWidth: r * 0.036)
-            if sleeping {
-                var closed = Path()
-                closed.move(to: CGPoint(x: eyeC.x - eyeR * 0.56, y: eyeC.y + eyeR * 0.04))
-                closed.addQuadCurve(to: CGPoint(x: eyeC.x + eyeR * 0.56, y: eyeC.y + eyeR * 0.04),
-                                    control: CGPoint(x: eyeC.x, y: eyeC.y + eyeR * 0.46))
-                ctx.stroke(closed, with: .color(EyeStyle.moodWarm), style: StrokeStyle(lineWidth: r * 0.055, lineCap: .round))
-            } else if happy {
-                var smile = Path()
-                smile.move(to: CGPoint(x: eyeC.x - eyeR * 0.54, y: eyeC.y + eyeR * 0.12))
-                smile.addQuadCurve(to: CGPoint(x: eyeC.x + eyeR * 0.54, y: eyeC.y + eyeR * 0.12),
-                                   control: CGPoint(x: eyeC.x, y: eyeC.y - eyeR * 0.44))
-                ctx.stroke(smile, with: .color(EyeStyle.moodGold), style: StrokeStyle(lineWidth: r * 0.06, lineCap: .round))
-            } else {
-                let scleraR = eyeR * 0.86
-                ctx.fill(Path(ellipseIn: CGRect(x: eyeC.x - scleraR, y: eyeC.y - scleraR, width: scleraR * 2, height: scleraR * 2)),
-                         with: .color(Color.white.opacity(0.94)))
-                let shift = eyeR * 0.34
-                let pupilC = CGPoint(x: eyeC.x + min(1, max(-1, gazeX)) * shift, y: eyeC.y + min(1, max(-1, gazeY)) * shift)
-                let irisR = eyeR * (excited ? 0.58 : 0.52)
-                ctx.fill(Path(ellipseIn: CGRect(x: pupilC.x - irisR, y: pupilC.y - irisR, width: irisR * 2, height: irisR * 2)),
-                         with: .color(EyeStyle.primary))
-                let pr = irisR * 0.62
-                ctx.fill(Path(ellipseIn: CGRect(x: pupilC.x - pr, y: pupilC.y - pr, width: pr * 2, height: pr * 2)),
-                         with: .color(EyeStyle.ink))
-                let hl = irisR * 0.24
-                ctx.fill(Path(ellipseIn: CGRect(x: pupilC.x - irisR * 0.22 - hl, y: pupilC.y - irisR * 0.22 - hl, width: hl * 2, height: hl * 2)),
-                         with: .color(.white))
-            }
-        }
+        var art = ctx
+        art.translateBy(x: center.x, y: center.y)
+        art.scaleBy(x: r, y: r)
+        plumage(art, spread: happy ? 0.24 : (excited ? 0.12 : 0))
+        owlEyes(art, gazeX: gazeX, gazeY: gazeY, sleeping: sleeping, happy: happy, excited: excited)
+        fourPointStar(art, center: CGPoint(x: 0, y: -0.48), radius: 0.085, color: EyeStyle.moodGold.opacity(sleeping ? 0.45 : 0.9))
         var beak = Path()
-        beak.move(to: CGPoint(x: center.x, y: center.y - r * 0.02))
-        beak.addLine(to: CGPoint(x: center.x + r * 0.11, y: center.y + r * 0.10))
-        beak.addLine(to: CGPoint(x: center.x, y: center.y + r * 0.22))
-        beak.addLine(to: CGPoint(x: center.x - r * 0.11, y: center.y + r * 0.10))
-        beak.closeSubpath()
-        ctx.fill(beak, with: .color(EyeStyle.primary))
+        beak.move(to: CGPoint(x: -0.102, y: 0.064))
+        beak.addQuadCurve(to: CGPoint(x: 0.102, y: 0.064), control: CGPoint(x: 0, y: -0.04))
+        beak.addQuadCurve(to: CGPoint(x: 0, y: 0.23), control: CGPoint(x: 0.065, y: 0.19))
+        beak.addQuadCurve(to: CGPoint(x: -0.102, y: 0.064), control: CGPoint(x: -0.065, y: 0.19))
+        art.fill(beak, with: .linearGradient(Gradient(colors: [EyeStyle.moodGold, EyeStyle.primary]),
+                                              startPoint: .zero, endPoint: CGPoint(x: 0, y: 0.2)))
+        art.stroke(beak, with: .color(EyeStyle.onPrimary.opacity(0.64)), lineWidth: 0.018)
 
         if sleeping {
             crescentMoon(ctx, center: CGPoint(x: center.x + r * 0.94, y: center.y - r * 0.96), radius: r * 0.22)
@@ -1465,12 +1523,6 @@ struct ExerciseCompletionView: View {
                         .font(EyeStyle.displayCompact)
                         .foregroundStyle(EyeStyle.text)
                         .padding(.top, EyeSpacing.sm)
-
-                    Text(usedCamera ? "共 \(total) 步，检测到你做到了 \(seen) 步" : "共 \(total) 步，做完啦")
-                        .font(EyeStyle.body)
-                        .foregroundStyle(EyeStyle.text.opacity(0.88))
-                        .multilineTextAlignment(.center)
-                        .padding(.top, EyeSpacing.xs)
 
                     Text(StarOwlScene.rankSummary(total: total, seen: seen, bestStreak: bestStreak, usedCamera: usedCamera))
                         .font(EyeStyle.bodySecondary)

@@ -1,7 +1,11 @@
 import SwiftUI
+import EyeScreening
+
+/// 只取正式协议的动作顺序。教学循环均分时长，便于看清每一步。
+private let coverDemoActions = ScreeningInstructions.shared.coverActions
 
 /// 测试前的方法演示：阳光湖景小芽浇水与月夜森林萤火虫趣味情景动画，和安卓保持一致。
-/// 只出现在准备阶段，不参与正式刺激呈现或计时；系统减弱动态效果时停在关键帧并展示全部步骤。
+/// 只出现在准备阶段，不参与正式刺激呈现或计时；系统减弱动态效果时停在关键帧。
 enum GuideMotion { case posture, acuity, fva, blink, open, near, move, curve, flip, fixate, far, cover, coverSelf, follow, rest, lighting
     var isFireflyTheme: Bool {
         [.fixate, .far, .cover, .coverSelf, .follow, .lighting].contains(self)
@@ -47,98 +51,54 @@ struct TestGuideView: View {
     let motion: GuideMotion
     let title: String
     let cue: String
-    let readyTitle: String
-    let onReady: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date()
 
-    init(motion: GuideMotion, title: String, cue: String, readyTitle: String = "准备好了", onReady: (() -> Void)? = nil) {
-        self.motion = motion; self.title = title; self.cue = cue; self.readyTitle = readyTitle; self.onReady = onReady
-    }
-
     var body: some View {
         let scene = GuideScene.scene(motion)
-        TimelineView(.animation(paused: reduceMotion)) { timeline in
-            content(scene, phase: phase(scene, at: timeline.date))
-        }
-        .padding(16).frame(maxWidth: .infinity)
-        .eyeGlass()
-        .onChange(of: motion) { _ in start = Date() }
-    }
-
-    private func phase(_ scene: GuideScene, at date: Date) -> Double {
-        if reduceMotion { return scene.keyframe }
-        return progress(scene, at: date)
-    }
-
-    private func content(_ scene: GuideScene, phase: Double) -> some View {
-        let active = scene.beats.lastIndex(where: { phase >= $0.start }) ?? 0
-        return VStack(spacing: 14) {
-            Text(title).font(EyeStyle.title).foregroundStyle(EyeStyle.text).frame(maxWidth: .infinity, alignment: .leading)
-            GuideStage(scene: scene, phase: phase).accessibilityHidden(true)
-            Text(cue).font(EyeStyle.body).foregroundStyle(EyeStyle.text).multilineTextAlignment(.center)
-            DisclosureGroup("演示步骤") {
-                VStack(spacing: 6) {
-                    ForEach(Array(scene.beats.enumerated()), id: \.offset) { index, beat in
-                        GuideBeatRow(label: beat.label, active: reduceMotion || index == active, done: !reduceMotion && index < active)
-                    }
-                }
-            }.font(EyeStyle.body).tint(EyeStyle.primary)
-            if let onReady { Button(readyTitle, action: onReady).buttonStyle(EyeButtonStyle()) }
-        }
-    }
-
-    private func progress(_ scene: GuideScene, at date: Date) -> Double {
-        (date.timeIntervalSince(start) / scene.cycle).truncatingRemainder(dividingBy: 1)
+        VStack(spacing: EyeSpacing.md) {
+            Text(title).font(EyeStyle.title).frame(maxWidth: .infinity, alignment: .leading)
+            TimelineView(.animation(paused: reduceMotion)) { timeline in
+                let elapsed = timeline.date.timeIntervalSince(start)
+                let phase = reduceMotion ? scene.keyframe : (elapsed / scene.cycle).truncatingRemainder(dividingBy: 1)
+                GuideStage(scene: scene, phase: phase)
+            }
+            .accessibilityHidden(true)
+            .onChange(of: motion) { _ in start = Date() }
+            Text(cue).font(EyeStyle.body).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity)
     }
 }
 
-/// 分镜行：当前步骤主色高亮，已完成步骤弱化。
-private struct GuideBeatRow: View {
-    let label: String
-    let active: Bool
-    let done: Bool
-    var body: some View {
-        Text(label).font(EyeStyle.body)
-            .foregroundStyle(active ? EyeStyle.text : EyeStyle.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(active ? EyeStyle.primarySoft : EyeStyle.panel, in: RoundedRectangle(cornerRadius: 12))
-            .animation(.easeInOut(duration: 0.25), value: active)
-            .accessibilityValue(active ? "当前步骤" : "")
-    }
-}
-
-/// 趣味动画演示节拍；只用于方法教学，不参与正式刺激与计时。
+/// 教学动画周期与减弱动态效果时的静帧，不参与正式计时。
 struct GuideScene {
-    struct Beat { let start: Double; let label: String }
     let motion: GuideMotion
     let cycle: Double
-    let beats: [Beat]
     let keyframe: Double
+
     static func scene(_ motion: GuideMotion) -> GuideScene {
         switch motion {
-        case .lighting: GuideScene(motion: motion, cycle: 5.0, beats: [.init(start: 0, label: "① 手机固定在支架上，正对双眼"), .init(start: 0.35, label: "② 按提示遮眼"), .init(start: 0.7, label: "③ 不要压眼球")], keyframe: 0.5)
-        case .rest: GuideScene(motion: motion, cycle: 4.0, beats: [.init(start: 0, label: "① 轻轻闭眼，放松休息"), .init(start: 0.5, label: "② 倒计时结束后再睁眼")], keyframe: 0.5)
-        case .posture: GuideScene(motion: motion, cycle: 5.2, beats: [.init(start: 0.0, label: "① 正对屏幕，露出双眼"), .init(start: 0.25, label: "② 前后微调到提示的距离"), .init(start: 0.6, label: "③ 光线均匀，避免逆光")], keyframe: 0.7)
-        case .blink: GuideScene(motion: motion, cycle: 4.2, beats: [.init(start: 0.0, label: "① 正对屏幕，保持放松"), .init(start: 0.15, label: "② 像平时一样自然眨眼"), .init(start: 0.55, label: "③ 应用自动记录眨眼")], keyframe: 0.6)
-        case .open: GuideScene(motion: motion, cycle: 4.8, beats: [.init(start: 0.0, label: "① 轻松睁开双眼"), .init(start: 0.15, label: "② 尽量保持睁眼，看着屏幕"), .init(start: 0.86, label: "③ 不舒服就眨眼，随时可停止")], keyframe: 0.5)
-        case .near: GuideScene(motion: motion, cycle: 5.6, beats: [.init(start: 0.0, label: "① 用手掌遮住左眼（不压眼球）"), .init(start: 0.2, label: "② 用右眼看 E 的开口方向"), .init(start: 0.28, label: "③ 点选对应方向；之后换眼再做")], keyframe: 0.35)
-        case .move: GuideScene(motion: motion, cycle: 7.6, beats: [.init(start: 0.0, label: "① 从 45 cm 外开始，看着 E"), .init(start: 0.15, label: "② 慢慢移近（每秒不超过 5 cm）"), .init(start: 0.6, label: "③ E 一开始持续模糊就点按，记录近点")], keyframe: 0.66)
-        case .flip: GuideScene(motion: motion, cycle: 6.4, beats: [.init(start: 0.0, label: "① 远处停稳，点选 E 的开口"), .init(start: 0.15, label: "② 移近停稳，再点选一次"), .init(start: 0.55, label: "③ 移远，远近交替进行")], keyframe: 0.45)
-        case .fixate: GuideScene(motion: motion, cycle: 4.0, beats: [.init(start: 0.0, label: "① 看着屏幕圆点"), .init(start: 0.45, label: "② 头和手机都保持不动")], keyframe: 0.5)
-        case .far: GuideScene(motion: motion, cycle: 5.2, beats: [.init(start: 0.0, label: "① 手机留在眼前约 33 cm，略低于视线"), .init(start: 0.3, label: "② 眼睛越过手机，看 6 米外的目标"), .init(start: 0.65, label: "③ 看约 10 秒，头和手机都不动")], keyframe: 0.5)
-        case .coverSelf: GuideScene(motion: motion, cycle: 12.0, beats: [.init(start: 0.0, label: "① 遮右眼 2 秒 → 移开，双眼注视 2 秒"), .init(start: 0.3333333333333333, label: "② 遮左眼 2 秒 → 移开，双眼注视 2 秒"), .init(start: 0.6666666666666666, label: "③ 右眼、左眼各遮 1 秒，快速交替两轮")], keyframe: 0.12)
-        case .cover: GuideScene(motion: motion, cycle: 12.0, beats: [.init(start: 0.0, label: "① 遮右眼 2 秒 → 移开，双眼注视 2 秒"), .init(start: 0.3333333333333333, label: "② 遮左眼 2 秒 → 移开，双眼注视 2 秒"), .init(start: 0.6666666666666666, label: "③ 右眼、左眼各遮 1 秒，快速交替两轮")], keyframe: 0.12)
-        case .follow: GuideScene(motion: motion, cycle: 7.2, beats: [.init(start: 0.0, label: "① 水平：只用眼睛跟随圆点"), .init(start: 0.36, label: "② 垂直：头保持不动"), .init(start: 0.72, label: "③ 斜向：继续跟随")], keyframe: 0.2)
-        case .acuity: GuideScene(motion: motion, cycle: 6.0, beats: [.init(start: 0.0, label: "① 看 E 的开口方向"), .init(start: 0.1, label: "② 2 秒内点选对应方向"), .init(start: 0.4, label: "③ 连对两次变小，答错或超时变大")], keyframe: 0.12)
-        case .fva: GuideScene(motion: motion, cycle: 7.0, beats: [.init(start: 0.0, label: "① 全程看 E，点选开口方向"), .init(start: 0.12, label: "② 前一段像平时一样自然眨眼"), .init(start: 0.68, label: "③ 看到提示后，尽量保持睁眼")], keyframe: 0.3)
-        case .curve: GuideScene(motion: motion, cycle: 6.6, beats: [.init(start: 0.0, label: "① 移到提示的距离并停稳"), .init(start: 0.12, label: "② 点选 E 的开口方向"), .init(start: 0.36, label: "③ 依次换到下一个距离")], keyframe: 0.2)
+        case .lighting: GuideScene(motion: motion, cycle: 5.0, keyframe: 0.5)
+        case .rest: GuideScene(motion: motion, cycle: 4.0, keyframe: 0.5)
+        case .posture: GuideScene(motion: motion, cycle: 5.2, keyframe: 0.7)
+        case .blink: GuideScene(motion: motion, cycle: 4.2, keyframe: 0.6)
+        case .open: GuideScene(motion: motion, cycle: 4.8, keyframe: 0.5)
+        case .near: GuideScene(motion: motion, cycle: 5.6, keyframe: 0.35)
+        case .move: GuideScene(motion: motion, cycle: 7.6, keyframe: 0.66)
+        case .flip: GuideScene(motion: motion, cycle: 6.4, keyframe: 0.45)
+        case .fixate: GuideScene(motion: motion, cycle: 4.0, keyframe: 0.5)
+        case .far: GuideScene(motion: motion, cycle: 5.2, keyframe: 0.5)
+        case .coverSelf, .cover: GuideScene(motion: motion, cycle: 12.0, keyframe: 0.12)
+        case .follow: GuideScene(motion: motion, cycle: 7.2, keyframe: 0.2)
+        case .acuity: GuideScene(motion: motion, cycle: 6.0, keyframe: 0.12)
+        case .fva: GuideScene(motion: motion, cycle: 7.0, keyframe: 0.3)
+        case .curve: GuideScene(motion: motion, cycle: 6.6, keyframe: 0.2)
         }
     }
 }
 
-private enum GuidePose {
+enum GuidePose {
     case open, blink, left, right
     case lightingOpen, lightingLeft, lightingRight
     case sideFar, sideNear
@@ -152,7 +112,7 @@ private enum GuidePose {
         case .lightingOpen: "双眼注视 · 屏幕映光"
         case .lightingLeft: "本人遮左眼 · 屏幕映光"
         case .lightingRight: "本人遮右眼 · 屏幕映光"
-        case .sideFar: "自己遮左眼 · 从远处开始"
+        case .sideFar: "遮左眼 · \(ScreeningInstructions.shared.pushReady)"
         case .sideNear: "保持遮眼 · 慢慢移近手机"
         }
     }
@@ -163,11 +123,10 @@ private enum GuidePose {
         if motion == .rest { return .blink }
         if motion == .lighting { return .open }
         if motion == .cover || motion == .coverSelf {
-            switch Int(p * 12) {
-            case 0, 1, 8, 10: return .right
-            case 4, 5, 9, 11: return .left
-            default: return .open
-            }
+            let action = coverDemoActions[Int(p * Double(coverDemoActions.count))]
+            if action.covered == .right { return .right }
+            if action.covered == .left { return .left }
+            return .open
         }
         if motion == .near {
             if p < 0.06 || (p >= 0.62 && p <= 0.68) || p >= 0.94 { return .open }
@@ -245,7 +204,7 @@ private func guideStageBadge(_ motion: GuideMotion, _ phase: Double, _ pose: Gui
     case .lighting: return "固定支架 · 正对双眼"
     case .cover, .coverSelf: return pose.label
     case .near: return "\(pose.label) · 看 E 浇水"
-    case .move: return phase < 0.68 ? "\(pose.label) · 67→25 cm" : "持续模糊 · 点击确认"
+    case .move: return phase < 0.68 ? pose.label : "持续模糊 · 点击确认"
     default:
         let label = guideDiagramLabel(motion, phase)
         return label.isEmpty ? pose.label : label
@@ -255,15 +214,15 @@ private func guideStageBadge(_ motion: GuideMotion, _ phase: Double, _ pose: Gui
 private func guideDiagramLabel(_ motion: GuideMotion, _ p: Double) -> String {
     switch motion {
     case .posture: "调整到提示距离"
-    case .acuity: Int(p * 5) == 2 ? "超时后视标变大" : "2 秒内点选方向"
-    case .fva: p < 0.68 ? "自然眨眼 · 辨认 E" : "保持睁眼 · 辨认 E"
+    case .acuity: Int(p * 5) == 2 ? "超时后视标变大" : "\(ScreeningInstructions.shared.trialWindow)内选方向"
+    case .fva: p < 0.68 ? "自然眨眼" : "确认后睁眼"
     case .near: "看 E · 点选方向"
     case .move: p < 0.68 ? "慢慢移近" : "持续模糊时确认"
     case .curve: p < 0.34 ? "67 cm" : p < 0.68 ? "50 cm" : "33 cm"
     case .flip: p < 0.3 || p >= 0.7 ? "远处停稳作答" : "近处停稳作答"
     case .fixate: "看萤火虫 · 头不动"
     case .follow: "跟随萤火虫 · 头不动"
-    case .far: "越过手机看 6 米外"
+    case .far: ScreeningInstructions.shared.farTarget
     default: ""
     }
 }
@@ -295,7 +254,7 @@ struct FireflySetupCardView: View {
             let wave: CGFloat = reduceMotion ? 0.35 : CGFloat(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.2) / 3.2)
             ZStack {
                 Canvas { ctx, size in
-                    MoonlitFireflyRenderer.backdrop(ctx, size: size, phase: wave)
+                    GameLandscape.forest.draw(ctx, size: size)
                 }
                 VStack(spacing: 10) {
                     Text("←  请保持 \(Int(targetCm))cm  →")
@@ -310,7 +269,7 @@ struct FireflySetupCardView: View {
                         Text(subtitle).font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Firefly.moon).multilineTextAlignment(.center)
 
                         Canvas { ctx, size in
-                            MoonlitFireflyRenderer.backdrop(ctx, size: size, phase: wave)
+                            GameLandscape.forest.draw(ctx, size: size)
                             let w = size.width, h = size.height
                             let flyX = w * 0.50 + sin(wave * 2 * .pi) * w * 0.08
                             let flyY = h * 0.34 + cos(wave * 4 * .pi) * h * 0.04
@@ -381,7 +340,7 @@ struct SproutGlassesMascotCardView: View {
             let wave: CGFloat = reduceMotion ? 0.25 : CGFloat(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.8) / 2.8)
             Canvas { ctx, size in
                 let w = size.width, h = size.height, u = min(w, h)
-                SproutSceneRenderer.drawBackdrop(ctx, size: size, mode: .scenic, wave: wave)
+                GameLandscape.lake.draw(ctx, size: size)
                 SproutSceneRenderer.drawPottedSprout(ctx, center: CGPoint(x: w * 0.30, y: h * 0.88),
                                                      scale: min(max(u / 145, 0.65), 1.15), growthStage: 2, wilted: false, wave: wave, bounce: 1)
                 let bob = sin(wave * 2 * .pi) * 3.5
@@ -473,7 +432,7 @@ fileprivate enum GuideAnimationRenderer {
 
     private static func drawSproutWatering(_ ctx: GraphicsContext, size: CGSize, motion: GuideMotion, p: CGFloat, pose: GuidePose) {
         let w = size.width, h = size.height, u = min(w, h)
-        SproutSceneRenderer.drawBackdrop(ctx, size: size, mode: .scenic, wave: p)
+        GameLandscape.lake.draw(ctx, size: size)
 
         let step = min(4, max(0, Int(p * 5)))
         let localP = p * 5 - CGFloat(step)
@@ -485,7 +444,8 @@ fileprivate enum GuideAnimationRenderer {
         let bounce: CGFloat = (wt >= 0.45 && wt <= 0.95) ? (1 + 0.14 * sin(((wt - 0.45) / 0.50) * .pi)) : 1
 
         let sproutC = CGPoint(x: w * 0.20, y: h * 0.80)
-        let sproutScale = min(max(u / 230, 0.65), 1.05)
+        let hasEyeBadge = motion == .near || motion == .fva
+        let sproutScale = min(max(u / 230, 0.65), 1.05) * (hasEyeBadge ? 0.80 : 1)
         SproutSceneRenderer.drawPottedSprout(ctx, center: sproutC, scale: sproutScale, growthStage: growthStage, wilted: isTimeoutEvap, wave: p, bounce: bounce)
 
         let cheer: CGFloat = wt < 0.65 ? sin((wt / 0.65) * .pi) : 0
@@ -501,7 +461,7 @@ fileprivate enum GuideAnimationRenderer {
             return u * 0.19
         }()
         ctx.fill(RoundedRectangle(cornerRadius: u * 0.05).path(in: CGRect(x: dialC.x - u * 0.16, y: dialC.y - u * 0.16, width: u * 0.32, height: u * 0.32)),
-                 with: .color(EyeStyle.Game.Sprout.arrowDark.opacity(0.20)))
+                 with: .color(EyeStyle.Game.Sprout.arrowDark.opacity(0.58)))
         Cartoon.tumblingE(ctx, color: EyeStyle.Game.Sprout.cloudWhite, center: dialC, edge: eEdge, direction: direction)
 
         let arrowDist = u * 0.25, arrowSize = u * 0.14
@@ -592,7 +552,7 @@ fileprivate enum GuideAnimationRenderer {
 
     private static func drawSproutMove(_ ctx: GraphicsContext, size: CGSize, p: CGFloat) {
         let w = size.width, h = size.height, u = min(w, h)
-        SproutSceneRenderer.drawBackdrop(ctx, size: size, mode: .scenic, wave: p)
+        GameLandscape.approach.draw(ctx, size: size)
         let approach: CGFloat = p < 0.15 ? 0 : p < 0.68 ? (p - 0.15) / 0.53 : p < 0.85 ? 1 : max(0, (1 - p) / 0.15)
         let blurred = p >= 0.64 && p <= 0.88
 
@@ -602,7 +562,7 @@ fileprivate enum GuideAnimationRenderer {
         ctx.fill(RoundedRectangle(cornerRadius: u * 0.016).path(in: CGRect(x: barL, y: barY - u * 0.016, width: barW * (0.08 + approach * 0.92), height: u * 0.032)),
                  with: .color(EyeStyle.Game.Sprout.leafBright))
 
-        let sproutC = CGPoint(x: w * 0.50, y: h * 0.77)
+        let sproutC = CGPoint(x: w * 0.32, y: h * 0.73)
         SproutSceneRenderer.drawLakeIslandSprout(ctx, center: sproutC, scale: min(max(u / 230, 0.65), 1.0), growthStage: 2, wilted: false, wave: p, bounce: 1)
         for i in 0..<3 {
             let t = (p * 2 + CGFloat(i) * 0.33).truncatingRemainder(dividingBy: 1)
@@ -637,7 +597,7 @@ fileprivate enum GuideAnimationRenderer {
 
     private static func drawSproutBlinkOpen(_ ctx: GraphicsContext, size: CGSize, motion: GuideMotion, p: CGFloat, pose: GuidePose) {
         let w = size.width, h = size.height, u = min(w, h)
-        SproutSceneRenderer.drawBackdrop(ctx, size: size, mode: .scenic, wave: p)
+        GameLandscape.lake.draw(ctx, size: size)
         let blinking = pose == .blink
         let isOpenHold = motion == .open && !blinking
         let eyesC = CGPoint(x: w * 0.50, y: h * 0.37)
@@ -659,7 +619,7 @@ fileprivate enum GuideAnimationRenderer {
 
     private static func drawRest(_ ctx: GraphicsContext, size: CGSize, p: CGFloat) {
         let w = size.width, h = size.height, u = min(w, h)
-        MoonlitFireflyRenderer.backdrop(ctx, size: size, phase: p)
+        GameLandscape.forest.draw(ctx, size: size)
         let eyesC = CGPoint(x: w * 0.50, y: h * 0.40)
         let breath = 0.85 + 0.15 * sin(p * 2 * .pi)
         let gr = u * 0.46 * breath
@@ -678,7 +638,7 @@ fileprivate enum GuideAnimationRenderer {
 
     private static func drawPosture(_ ctx: GraphicsContext, size: CGSize, p: CGFloat) {
         let w = size.width, h = size.height, u = min(w, h)
-        SproutSceneRenderer.drawBackdrop(ctx, size: size, mode: .scenic, wave: p)
+        GameLandscape.lake.draw(ctx, size: size)
         let aligned = p >= 0.48
         let drift: CGFloat = aligned ? 0 : sin((1 - p / 0.48) * .pi) * u * 0.14
         let ringC = CGPoint(x: w * 0.50, y: h * 0.39)
@@ -703,7 +663,7 @@ fileprivate enum GuideAnimationRenderer {
 
     private static func drawFireflyFixate(_ ctx: GraphicsContext, size: CGSize, motion: GuideMotion, p: CGFloat) {
         let w = size.width, h = size.height, u = min(w, h)
-        MoonlitFireflyRenderer.backdrop(ctx, size: size, phase: p)
+        GameLandscape.forest.draw(ctx, size: size)
         let flyC = CGPoint(x: w * 0.50, y: h * 0.28 + sin(p * 2 * .pi) * u * 0.025)
         MoonlitFireflyRenderer.firefly(ctx, center: flyC, radius: u * 0.125, wingPhase: (p * 6).truncatingRemainder(dividingBy: 1),
                                        glowIntensity: Double(0.85 + 0.15 * sin(p * 4 * .pi)), tiltDeg: -14)
@@ -722,7 +682,7 @@ fileprivate enum GuideAnimationRenderer {
 
     private static func drawFireflyFar(_ ctx: GraphicsContext, size: CGSize, p: CGFloat) {
         let w = size.width, h = size.height, u = min(w, h)
-        MoonlitFireflyRenderer.backdrop(ctx, size: size, phase: p)
+        GameLandscape.forest.draw(ctx, size: size)
         let starC = CGPoint(x: w * 0.50, y: h * 0.20)
         let glow = 0.78 + 0.22 * sin(p * 2 * .pi)
         let gr = u * 0.26
@@ -746,7 +706,7 @@ fileprivate enum GuideAnimationRenderer {
 
     private static func drawFireflyCover(_ ctx: GraphicsContext, size: CGSize, p: CGFloat, pose: GuidePose) {
         let w = size.width, h = size.height, u = min(w, h)
-        MoonlitFireflyRenderer.backdrop(ctx, size: size, phase: p)
+        GameLandscape.forest.draw(ctx, size: size)
         let flyC = CGPoint(x: w * 0.50, y: h * 0.24 + sin(p * 4 * .pi) * u * 0.02)
         MoonlitFireflyRenderer.firefly(ctx, center: flyC, radius: u * 0.11, wingPhase: (p * 12).truncatingRemainder(dividingBy: 1), glowIntensity: 1, tiltDeg: -14)
         let coverSide: GuideEyeSide? = pose == .right ? .right : pose == .left ? .left : nil
@@ -755,7 +715,7 @@ fileprivate enum GuideAnimationRenderer {
 
     private static func drawFireflyFollow(_ ctx: GraphicsContext, size: CGSize, p: CGFloat) {
         let w = size.width, h = size.height, u = min(w, h)
-        MoonlitFireflyRenderer.backdrop(ctx, size: size, phase: p)
+        GameLandscape.forest.draw(ctx, size: size)
         func posAt(_ tRaw: CGFloat) -> CGPoint {
             let t = (tRaw + 1).truncatingRemainder(dividingBy: 1)
             let twoPi: CGFloat = 2 * .pi
@@ -821,7 +781,10 @@ fileprivate enum GuideAnimationRenderer {
                            style: StrokeStyle(lineWidth: eyeRadius * 0.24, lineCap: .round))
             } else {
                 let rect = CGRect(x: ec.x - eyeRadius, y: ec.y - eyeRadius, width: eyeRadius * 2, height: eyeRadius * 2)
-                ctx.fill(Path(ellipseIn: rect), with: .color(EyeStyle.Game.Sprout.cloudWhite))
+                ctx.fill(Path(ellipseIn: rect), with: .radialGradient(Gradient(stops: [
+                    .init(color: EyeStyle.Game.Sprout.cloudWhite, location: 0.58),
+                    .init(color: EyeStyle.Game.Sprout.skyCleanTop, location: 1),
+                ]), center: CGPoint(x: ec.x, y: ec.y - eyeRadius * 0.16), startRadius: 0, endRadius: eyeRadius * 1.15))
                 ctx.stroke(Path(ellipseIn: rect),
                            with: .color(darkTheme ? EyeStyle.Game.Firefly.moonHalo.opacity(0.72) : EyeStyle.Game.Sprout.arrowDark.opacity(0.45)),
                            lineWidth: eyeRadius * 0.13)
@@ -830,8 +793,12 @@ fileprivate enum GuideAnimationRenderer {
                 let dist = sqrt(dx * dx + dy * dy)
                 let shift = min(eyeRadius * 0.34, dist * 0.08)
                 let pc = CGPoint(x: ec.x + cos(ang) * shift, y: ec.y + sin(ang) * shift)
-                let pr = eyeRadius * 0.48
-                ctx.fill(Path(ellipseIn: CGRect(x: pc.x - pr, y: pc.y - pr, width: pr * 2, height: pr * 2)), with: .color(EyeStyle.Game.Sprout.arrowDark))
+                let ir = eyeRadius * 0.55, pr = eyeRadius * 0.36
+                let iris = Path(ellipseIn: CGRect(x: pc.x - ir, y: pc.y - ir, width: ir * 2, height: ir * 2))
+                ctx.fill(iris, with: .linearGradient(Gradient(colors: [
+                    EyeStyle.Game.Sprout.arrowDark, EyeStyle.Game.Sprout.lakeDeep, EyeStyle.Game.Sprout.dropBlue,
+                ]), startPoint: CGPoint(x: pc.x, y: pc.y - ir), endPoint: CGPoint(x: pc.x, y: pc.y + ir)))
+                ctx.fill(Path(ellipseIn: CGRect(x: pc.x - pr, y: pc.y - pr, width: pr * 2, height: pr * 2)), with: .color(EyeStyle.Game.Sprout.glassSurface))
                 let h1 = eyeRadius * 0.17, h2 = eyeRadius * 0.08
                 ctx.fill(Path(ellipseIn: CGRect(x: pc.x - eyeRadius * 0.16 - h1, y: pc.y - eyeRadius * 0.16 - h1, width: h1 * 2, height: h1 * 2)),
                          with: .color(EyeStyle.Game.Sprout.cloudWhite))

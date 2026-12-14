@@ -1,0 +1,7 @@
+# 只控制 ripgrep 的默认搜索，不影响 Git、构建或显式打开文件。
+# 查历史材料用 rg --no-ignore '关键词' docs/archive
+/docs/archive/
+/docs/references/
+/眼健康-V16四项自测-完整离线包/
+/experiments/StrabismusLab/simulation/blender/output*/
+/experiments/StrabismusLab/Benchtop_Experiments/Strabismus_Physical_Phantom/iris/iris_print_sheet_A4.svg

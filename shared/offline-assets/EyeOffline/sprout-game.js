@@ -66,7 +66,7 @@ window.createSproutGame=function(body,onDone,save,onRestart){
   }
   function prep(){
     let controls;
-    if(entryMode==='demo')controls=btn('demo','开始练习');
+    if(entryMode==='demo')controls=btn('demo','开始试玩');
     else if(entryMode==='camera')controls=btn('practice','开始练习','primary','disabled')+btn('again','重新检查眼睛位置','primary','hidden');
     else controls=btn('camera','开启前置相机')+btn('practice','开始练习','primary','hidden')+btn('demo','直接试玩 · 不使用相机','quiet');
     return header('陪小芽长大','<span class="sg-camera-status" role="status"></span>')+
@@ -118,7 +118,7 @@ window.createSproutGame=function(body,onDone,save,onRestart){
       recordStatus.markup(btn('save','重试保存','quiet'))+
       scene('<div class="sg-result-flower" data-stage="'+level+'">'+sprout(level)+'</div>','sg-flower-scene')+
       '<div class="sg-tally">'+tally(Math.floor(garden.growth)+'%','生长进度')+tally(garden.deliveries+' 次','成功照料')+tally(garden.collected+' 枚','收集金币')+'</div>'+
-      '<div class="sg-actions">'+btn('done',recordStatus.finishLabel)+btn('again','再体验一次','quiet')+'</div>';
+      '<div class="sg-actions">'+btn('done',recordStatus.finishLabel)+btn('again','再玩一次','quiet')+'</div>';
   }
   function paint(focus=true){
     releaseInteraction();

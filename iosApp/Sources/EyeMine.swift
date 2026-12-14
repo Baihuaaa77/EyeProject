@@ -99,9 +99,9 @@ struct PermissionsPage: View {
     var body: some View {
         SubPage(title: "权限与通知") {
             ListGroup(title: "测试与检测") {
-                row("相机", .camera, .primary, "检测眼部关键点、眨眼与距离", camera)
-                row("麦克风", .mic, .success, "测试中用语音作答", microphone)
-                row("语音识别", .chat, .success, "把「上、下、左、右」转成答案", speech, divider: false)
+                row("相机", .camera, .primary, "检测眼位、眨眼和距离", camera)
+                row("麦克风", .mic, .success, "语音作答", microphone)
+                row("语音识别", .chat, .success, "识别说出的方向", speech, divider: false)
             }
             ListGroup(title: "主动护眼") {
                 row("通知", .bell, .accent, "休息提醒", notifications, divider: false, notificationsPage: true)

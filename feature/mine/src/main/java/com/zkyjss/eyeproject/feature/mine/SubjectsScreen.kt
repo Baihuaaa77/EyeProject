@@ -35,7 +35,7 @@ import com.zkyjss.eyeproject.core.ui.component.EyeText
 import com.zkyjss.eyeproject.feature.services.SubjectProfile
 import com.zkyjss.eyeproject.feature.services.SubjectProfiles
 
-internal const val MEMBERS_HELP = "每位家人一份资料（年龄、戴镜、眼病史等）。测试开始时只需选「这次测谁」，资料自动带入，结果也归到这个人名下。"
+internal const val MEMBERS_HELP = "选好家人后，自动填入资料，结果存入对应档案。"
 
 /** 「我的 → 档案列表」完整页面：每人一行（头像字 · 称呼 · 关系与年龄），点开编辑；末行添加成员。与苹果端同一排版。 */
 @Composable

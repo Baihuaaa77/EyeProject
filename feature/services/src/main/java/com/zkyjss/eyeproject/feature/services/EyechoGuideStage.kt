@@ -70,16 +70,15 @@ private fun GuideMotion.isFireflyTheme(): Boolean = this in setOf(
  */
 @Composable
 internal fun EyechoGuidePortrait(pose: GuidePose, description: String, modifier: Modifier = Modifier) {
-    Canvas(
+    LandscapeCanvas(GameLandscape.LAKE,
         modifier
             .clip(EyeShapes.medium)
             .semantics { contentDescription = description },
     ) {
-        drawSproutBackdrop(style = SproutBackdropStyle.SCENIC, wave = 0.25f)
         val u = min(size.width, size.height)
         drawPottedSprout(
             center = Offset(size.width * 0.36f, size.height * 0.86f),
-            scale = (u / 130f).coerceIn(0.45f, 1.3f),
+            scale = (u / 130f).coerceIn(0.45f * density, 1.3f * density),
             growthStage = 2,
             wilted = false,
             wave = 0.25f,
@@ -108,7 +107,7 @@ internal fun SproutGlassesMascotCard(modifier: Modifier = Modifier) {
             label = "戴镜微动",
         )
     }
-    Canvas(
+    LandscapeCanvas(GameLandscape.LAKE,
         modifier
             .size(width = 216.dp, height = 128.dp)
             .clip(EyeShapes.large)
@@ -118,10 +117,9 @@ internal fun SproutGlassesMascotCard(modifier: Modifier = Modifier) {
         val w = size.width
         val h = size.height
         val u = min(w, h)
-        drawSproutBackdrop(style = SproutBackdropStyle.SCENIC, wave = wave)
         drawPottedSprout(
             center = Offset(w * 0.30f, h * 0.88f),
-            scale = (u / 145f).coerceIn(0.65f, 1.15f),
+            scale = (u / 145f).coerceIn(0.65f * density, 1.15f * density),
             growthStage = 2,
             wilted = false,
             wave = wave,
@@ -207,164 +205,6 @@ internal fun FarStarFireflyBadge(modifier: Modifier = Modifier) {
 }
 
 /**
- * 斜视自测 33 cm 月夜森林萤火虫准备与校准卡（与干眼/老视的 [SproutSetupCard] 形成双主题呼应）。
- */
-@Composable
-internal fun FireflySetupCard(
-    title: String,
-    subtitle: String,
-    distanceCm: Float,
-    targetCm: Float = 33f,
-    toleranceCm: Float = 5f,
-    faceDetected: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val typography = LocalEyeTypography.current
-    val reducedMotion = rememberReducedMotion()
-    val infinite = rememberInfiniteTransition(label = "准备萤火虫")
-    val wave by if (reducedMotion) remember { mutableStateOf(0.35f) } else {
-        infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(3200, easing = LinearEasing), RepeatMode.Restart),
-            label = "萤火虫漂浮",
-        )
-    }
-    val inRange = faceDetected && distanceCm > 0f && abs(distanceCm - targetCm) <= toleranceCm
-    val distanceLabel = when {
-        !faceDetected || distanceCm <= 0f -> "当前距离：检测中…"
-        inRange -> "当前距离：${distanceCm.toInt()} cm · 已稳定"
-        distanceCm < targetCm - toleranceCm -> "当前距离：${distanceCm.toInt()} cm · 请微调远一点至 ${targetCm.toInt()} cm"
-        else -> "当前距离：${distanceCm.toInt()} cm · 请微调近一点至 ${targetCm.toInt()} cm"
-    }
-    val sliderRatio = if (faceDetected && distanceCm > 0f) {
-        ((distanceCm - 15f) / 36f).coerceIn(0.05f, 0.95f)
-    } else 0.5f
-
-    Box(
-        modifier
-            .fillMaxWidth()
-            .clip(EyeShapes.hero)
-            .border(1.dp, EyeGamePalette.Firefly.moonHalo.copy(alpha = 0.45f), EyeShapes.hero),
-    ) {
-        Canvas(
-            Modifier
-                .matchParentSize()
-                .semantics { contentDescription = "月夜萤火虫眼位自测准备与校准卡片" },
-        ) {
-            drawMoonlitForestBackdrop(phase = wave)
-        }
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                Modifier
-                    .clip(EyeShapes.chip)
-                    .background(EyeGamePalette.Firefly.skyTop.copy(alpha = 0.78f))
-                    .border(1.dp, EyeGamePalette.Firefly.moonHalo.copy(alpha = 0.32f), EyeShapes.chip)
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-            ) {
-                EyeText(
-                    "←  请保持 ${targetCm.toInt()}cm  →",
-                    style = typography.caption,
-                    color = EyeGamePalette.Firefly.glowCore,
-                )
-            }
-
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(EyeShapes.large)
-                    .background(EyeGamePalette.Firefly.skyTop.copy(alpha = 0.76f))
-                    .border(1.dp, EyeGamePalette.Firefly.moonHalo.copy(alpha = 0.26f), EyeShapes.large)
-                    .padding(14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                EyeText(title, style = typography.title, color = EyeGamePalette.Firefly.glowCore, textAlign = TextAlign.Center)
-                EyeText(subtitle, style = typography.caption, color = EyeGamePalette.Firefly.moon, textAlign = TextAlign.Center)
-
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(142.dp)
-                        .clip(EyeShapes.medium)
-                        .border(1.5.dp, EyeGamePalette.Firefly.moonHalo.copy(alpha = 0.40f), EyeShapes.medium),
-                ) {
-                    Canvas(Modifier.fillMaxSize()) {
-                        drawMoonlitForestBackdrop(phase = wave)
-                        val w = size.width
-                        val h = size.height
-                        val flyX = w * 0.50f + sin(wave * 2f * PI.toFloat()) * w * 0.08f
-                        val flyY = h * 0.34f + cos(wave * 4f * PI.toFloat()) * h * 0.04f
-                        drawMoonlitFirefly(
-                            center = Offset(flyX, flyY),
-                            radius = min(w, h) * 0.13f,
-                            wingPhase = (wave * 5f) % 1f,
-                            glowIntensity = 1f,
-                            tiltDeg = -14f + sin(wave * 2f * PI.toFloat()) * 10f,
-                        )
-                        drawCuteEyesPair(
-                            center = Offset(w * 0.50f, h * 0.74f),
-                            eyeRadius = min(w, h) * 0.115f,
-                            lookTarget = Offset(flyX, flyY),
-                            blinking = false,
-                            cover = null,
-                            darkTheme = true,
-                        )
-                    }
-                }
-
-                Column(
-                    Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        EyeText("标准测试距离：${targetCm.toInt()}cm", style = typography.chip, color = EyeGamePalette.Firefly.glowCore)
-                        EyeText("正对屏幕 · 露出双眼", style = typography.caption, color = EyeGamePalette.Firefly.moon)
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(CircleShape)
-                            .background(EyeGamePalette.Firefly.moon.copy(alpha = 0.22f)),
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth(sliderRatio)
-                                .height(8.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            EyeGamePalette.Firefly.glowOuter,
-                                            if (inRange) EyeGamePalette.Sprout.badgeStable else EyeGamePalette.Firefly.glowCore,
-                                        ),
-                                    ),
-                                ),
-                        )
-                    }
-                    EyeText(
-                        distanceLabel,
-                        style = typography.bodySecondary,
-                        color = if (inRange) EyeGamePalette.Sprout.leafBright else EyeGamePalette.Firefly.moon,
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
  * 游戏版全套方法演示趣味动画舞台：
  * - 干眼 / 老视 / 通用场景：阳光蓝天湖景鲜花草坪 + 陶土盆小芽 + 水滴精灵「小露」动态演示；
  * - 斜视场景：深蓝月夜森林 + 弯月 + 月光小溪 + 发光萤火虫 + 灵动双眼动态演示。
@@ -376,6 +216,7 @@ internal fun GuideStage(scene: GuideScene, phase: () -> Float, description: Stri
     val pose by remember(scene, phase) { derivedStateOf { guidePoseAt(scene.motion, phase()) } }
     val caption by remember(scene, phase) { derivedStateOf { guideStageBadge(scene.motion, phase(), pose) } }
     val isFirefly = scene.motion.isFireflyTheme()
+    val night = isFirefly || scene.motion == GuideMotion.REST
     val borderColor = if (isFirefly) {
         EyeGamePalette.Firefly.moonHalo.copy(alpha = 0.40f)
     } else {
@@ -393,7 +234,12 @@ internal fun GuideStage(scene: GuideScene, phase: () -> Float, description: Stri
             .clip(EyeShapes.large)
             .border(1.dp, borderColor, EyeShapes.large),
     ) {
-        Canvas(
+        LandscapeCanvas(
+            when {
+                night -> GameLandscape.FOREST
+                scene.motion == GuideMotion.MOVE -> GameLandscape.APPROACH
+                else -> GameLandscape.LAKE
+            },
             Modifier
                 .fillMaxSize()
                 .semantics { contentDescription = "趣味动画演示：$caption。$description" },
@@ -430,22 +276,22 @@ private fun guideStageBadge(motion: GuideMotion, phase: Float, pose: GuidePose):
     GuideMotion.LIGHTING -> "固定支架 · 正对双眼"
     GuideMotion.COVER, GuideMotion.COVER_SELF -> guidePoseLabel(pose)
     GuideMotion.NEAR -> "${guidePoseLabel(pose)} · 看 E 浇水"
-    GuideMotion.MOVE -> if (phase < 0.68f) "${guidePoseLabel(pose)} · 67→25 cm" else "持续模糊 · 点击确认"
+    GuideMotion.MOVE -> if (phase < 0.68f) guidePoseLabel(pose) else "持续模糊 · 点击确认"
     else -> guideDiagramLabel(motion, phase).ifEmpty { guidePoseLabel(pose) }
 }
 
 /** 文字按步骤更新，连续移动只在画布绘制阶段读取，避免整卡逐帧重组。 */
 internal fun guideDiagramLabel(motion: GuideMotion, phase: Float): String = when (motion) {
     GuideMotion.POSTURE -> "调整到提示距离"
-    GuideMotion.ACUITY -> if ((phase * 5).toInt() == 2) "超时后视标变大" else "2 秒内点选方向"
-    GuideMotion.FVA -> if (phase < 0.68f) "自然眨眼 · 辨认 E" else "保持睁眼 · 辨认 E"
+    GuideMotion.ACUITY -> if ((phase * 5).toInt() == 2) "超时后视标变大" else "${ScreeningInstructions.trialWindow}内选方向"
+    GuideMotion.FVA -> if (phase < 0.68f) "自然眨眼" else "确认后睁眼"
     GuideMotion.NEAR -> "看 E · 点选方向"
     GuideMotion.MOVE -> if (phase < 0.68f) "慢慢移近" else "持续模糊时确认"
     GuideMotion.CURVE -> "${PresbyopiaProtocol.CURVE_DISTANCES[when { phase < 0.34f -> 0; phase < 0.68f -> 1; else -> 2 }].toInt()} cm"
     GuideMotion.SWITCH -> if (phase < 0.3f || phase >= 0.7f) "远处停稳作答" else "近处停稳作答"
     GuideMotion.FIXATE -> "看萤火虫 · 头不动"
     GuideMotion.FOLLOW -> "跟随萤火虫 · 头不动"
-    GuideMotion.FAR -> "越过手机看 6 米外"
+    GuideMotion.FAR -> ScreeningInstructions.farTarget
     else -> ""
 }
 
@@ -473,7 +319,6 @@ private fun DrawScope.drawSproutWateringGuide(motion: GuideMotion, p: Float, pos
     val w = size.width
     val h = size.height
     val u = min(w, h)
-    drawSproutBackdrop(style = SproutBackdropStyle.SCENIC, wave = p)
 
     val step = (p * 5f).toInt().coerceIn(0, 4)
     val localP = (p * 5f) - step
@@ -492,7 +337,9 @@ private fun DrawScope.drawSproutWateringGuide(motion: GuideMotion, p: Float, pos
 
     // 左侧花盆小芽
     val sproutC = Offset(w * 0.20f, h * 0.80f)
-    val sproutScale = (u / 230f).coerceIn(0.65f, 1.05f)
+    // 左上有遮眼或眨眼演示时，给盛开的花瓣留出空间。
+    val hasEyeBadge = motion == GuideMotion.NEAR || motion == GuideMotion.FVA
+    val sproutScale = (u / 230f).coerceIn(0.65f * density, 1.05f * density) * if (hasEyeBadge) 0.80f else 1f
     drawPottedSprout(
         center = sproutC,
         scale = sproutScale,
@@ -518,7 +365,7 @@ private fun DrawScope.drawSproutWateringGuide(motion: GuideMotion, p: Float, pos
     }
     // 柔光底框保证 E 在晴空下清晰锐利
     drawRoundRect(
-        color = EyeGamePalette.Sprout.arrowDark.copy(alpha = 0.20f),
+        color = EyeGamePalette.Sprout.arrowDark.copy(alpha = 0.58f),
         topLeft = Offset(dialC.x - u * 0.16f, dialC.y - u * 0.16f),
         size = Size(u * 0.32f, u * 0.32f),
         cornerRadius = CornerRadius(u * 0.05f),
@@ -665,7 +512,6 @@ private fun DrawScope.drawSproutMoveGuide(p: Float, pose: GuidePose) {
     val w = size.width
     val h = size.height
     val u = min(w, h)
-    drawSproutBackdrop(style = SproutBackdropStyle.SCENIC, wave = p)
 
     val approach = when {
         p < 0.15f -> 0f
@@ -693,8 +539,8 @@ private fun DrawScope.drawSproutMoveGuide(p: Float, pose: GuidePose) {
     )
 
     // 湖心岛小芽 + 飘向小芽的送水微珠
-    val sproutC = Offset(w * 0.50f, h * 0.77f)
-    drawLakeIslandSprout(sproutC, (u / 230f).coerceIn(0.65f, 1.0f), growthStage = 2, wilted = false, wave = p, bounce = 1f)
+    val sproutC = Offset(w * 0.32f, h * 0.73f)
+    drawLakeIslandSprout(sproutC, (u / 230f).coerceIn(0.65f * density, 1.0f * density), growthStage = 2, wilted = false, wave = p, bounce = 1f)
     for (i in 0..2) {
         val t = (p * 2f + i * 0.33f) % 1f
         val dx = (i - 1) * u * 0.14f * (1f - t)
@@ -749,7 +595,6 @@ private fun DrawScope.drawSproutBlinkOpenGuide(motion: GuideMotion, p: Float, po
     val w = size.width
     val h = size.height
     val u = min(w, h)
-    drawSproutBackdrop(style = SproutBackdropStyle.SCENIC, wave = p)
 
     val blinking = pose == GuidePose.BLINK
     val isOpenHold = motion == GuideMotion.OPEN && !blinking
@@ -785,7 +630,7 @@ private fun DrawScope.drawSproutBlinkOpenGuide(motion: GuideMotion, p: Float, po
     // 下方左右陪伴的花盆小芽与小露
     drawPottedSprout(
         center = Offset(w * 0.24f, h * 0.81f),
-        scale = (u / 235f).coerceIn(0.65f, 1.0f),
+        scale = (u / 235f).coerceIn(0.65f * density, 1.0f * density),
         growthStage = if (isOpenHold) 3 else 2,
         wilted = false,
         wave = p,
@@ -807,7 +652,6 @@ private fun DrawScope.drawRestGuide(p: Float) {
     val w = size.width
     val h = size.height
     val u = min(w, h)
-    drawMoonlitForestBackdrop(phase = p)
     val eyesC = Offset(w * 0.50f, h * 0.40f)
     // 柔和护眼暖雾光环
     val breath = 0.85f + 0.15f * sin(p * 2f * PI.toFloat())
@@ -838,7 +682,7 @@ private fun DrawScope.drawRestGuide(p: Float) {
     }
     drawPottedSprout(
         center = Offset(w * 0.24f, h * 0.81f),
-        scale = (u / 250f).coerceIn(0.6f, 0.92f),
+        scale = (u / 250f).coerceIn(0.6f * density, 0.92f * density),
         growthStage = 2,
         wilted = false,
         wave = p * 0.5f,
@@ -851,7 +695,6 @@ private fun DrawScope.drawPostureGuide(p: Float) {
     val w = size.width
     val h = size.height
     val u = min(w, h)
-    drawSproutBackdrop(style = SproutBackdropStyle.SCENIC, wave = p)
 
     val aligned = p >= 0.48f
     val drift = if (aligned) 0f else sin((1f - p / 0.48f) * PI.toFloat()) * u * 0.14f
@@ -883,7 +726,7 @@ private fun DrawScope.drawPostureGuide(p: Float) {
         drawPath(check, EyeGamePalette.Sprout.cloudWhite, style = Stroke(u * 0.020f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 
-    drawPottedSprout(Offset(w * 0.21f, h * 0.81f), (u / 235f).coerceIn(0.62f, 1.0f), growthStage = 2, wilted = false, wave = p)
+    drawPottedSprout(Offset(w * 0.21f, h * 0.81f), (u / 235f).coerceIn(0.62f * density, 1.0f * density), growthStage = 2, wilted = false, wave = p)
     drawDropletMascot(Offset(w * 0.80f, h * 0.74f + sin(p * 2f * PI.toFloat()) * 3f), u * 0.13f, cheer = if (aligned) 0.3f else 0f)
 }
 
@@ -892,7 +735,6 @@ private fun DrawScope.drawFireflyFixateGuide(motion: GuideMotion, p: Float) {
     val w = size.width
     val h = size.height
     val u = min(w, h)
-    drawMoonlitForestBackdrop(phase = p)
 
     val flyC = Offset(w * 0.50f, h * 0.28f + sin(p * 2f * PI.toFloat()) * u * 0.025f)
     drawMoonlitFirefly(
@@ -931,7 +773,6 @@ private fun DrawScope.drawFireflyFarGuide(p: Float) {
     val w = size.width
     val h = size.height
     val u = min(w, h)
-    drawMoonlitForestBackdrop(phase = p)
 
     val starC = Offset(w * 0.50f, h * 0.20f)
     val glow = 0.78f + 0.22f * sin(p * 2f * PI.toFloat())
@@ -986,12 +827,11 @@ private fun DrawScope.drawFireflyFarGuide(p: Float) {
     )
 }
 
-/** 8. 斜视 12 秒交替遮盖演示（COVER / COVER_SELF）：上方萤火虫 + 下方灵动双眼配合云朵小手精准遮右/双眼/遮左/快速交替。 */
+/** 8. 斜视 12 秒交替遮盖演示（COVER / COVER_SELF）：上方萤火虫 + 下方灵动双眼配合云朵小手精准遮右/双眼/遮左/双眼。 */
 private fun DrawScope.drawFireflyCoverGuide(p: Float, pose: GuidePose) {
     val w = size.width
     val h = size.height
     val u = min(w, h)
-    drawMoonlitForestBackdrop(phase = p)
 
     val flyC = Offset(w * 0.50f, h * 0.24f + sin(p * 4f * PI.toFloat()) * u * 0.02f)
     drawMoonlitFirefly(
@@ -1020,7 +860,6 @@ private fun DrawScope.drawFireflyFollowGuide(p: Float) {
     val w = size.width
     val h = size.height
     val u = min(w, h)
-    drawMoonlitForestBackdrop(phase = p)
 
     fun posAt(tRaw: Float): Offset {
         val t = (tRaw + 1f) % 1f
@@ -1133,7 +972,15 @@ private fun DrawScope.drawCuteEyesPair(
             )
         } else {
             // 眼白 + 外轮廓
-            drawCircle(EyeGamePalette.Sprout.cloudWhite, eyeRadius, ec)
+            drawCircle(
+                Brush.radialGradient(
+                    0.58f to EyeGamePalette.Sprout.cloudWhite,
+                    1f to EyeGamePalette.Sprout.skyCleanTop,
+                    center = ec - Offset(0f, eyeRadius * 0.16f),
+                    radius = eyeRadius * 1.15f,
+                ),
+                eyeRadius, ec,
+            )
             drawCircle(
                 if (darkTheme) EyeGamePalette.Firefly.moonHalo.copy(alpha = 0.72f) else EyeGamePalette.Sprout.arrowDark.copy(alpha = 0.45f),
                 eyeRadius,
@@ -1146,7 +993,16 @@ private fun DrawScope.drawCuteEyesPair(
             val dist = (lookTarget - ec).getDistance()
             val shift = (dist * 0.08f).coerceAtMost(maxShift)
             val pupilC = Offset(ec.x + cos(ang) * shift, ec.y + sin(ang) * shift)
-            drawCircle(EyeGamePalette.Sprout.arrowDark, eyeRadius * 0.48f, pupilC)
+            val irisRadius = eyeRadius * 0.55f
+            drawCircle(
+                Brush.verticalGradient(
+                    listOf(EyeGamePalette.Sprout.arrowDark, EyeGamePalette.Sprout.lakeDeep, EyeGamePalette.Sprout.dropBlue),
+                    startY = pupilC.y - irisRadius,
+                    endY = pupilC.y + irisRadius,
+                ),
+                irisRadius, pupilC,
+            )
+            drawCircle(EyeGamePalette.Sprout.glassSurface, eyeRadius * 0.36f, pupilC)
             // 灵动双高光点
             drawCircle(
                 EyeGamePalette.Sprout.cloudWhite,

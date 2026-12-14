@@ -269,7 +269,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
     private suspend fun runPractice() {
         staircase = DryEyeStaircase()
         gateLostSinceMs = 0L
-        _uiState.update { it.copy(phase = DryEyePhase.Practice, instruction = "练习：3.5 秒内点选 E 的开口方向", error = null,
+        _uiState.update { it.copy(phase = DryEyePhase.Practice, instruction = "练习：${ScreeningInstructions.trialCue}", error = null,
             progressFraction = 0f, remainingSeconds = DryEyeProtocol.PRACTICE_SECONDS,
             lastAnswerCorrect = null, trialCount = 0, correctCount = 0, wrongCount = 0) }
         val start = platform.nowMs()
@@ -325,7 +325,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         val afterRest = _uiState.value.afterRest
         // 倒计时
         for (s in 3 downTo 1) {
-            _uiState.update { it.copy(phase = DryEyePhase.Countdown, instruction = "建议佩戴最佳矫正眼镜，保持约 40 cm", remainingSeconds = s) }
+            _uiState.update { it.copy(phase = DryEyePhase.Countdown, instruction = ScreeningInstructions.countdownCue, remainingSeconds = s) }
             helpSession.delay(1000)
         }
         staircase = DryEyeStaircase(DryEyeProtocol.LEVELS.indexOf(baselineLevel).coerceAtLeast(0))
@@ -394,7 +394,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
                             phase = DryEyePhase.OpenCue,
                             trialVisible = false,
                             remainingSeconds = 0,
-                            instruction = "先舒服眨两下眼，接下来尽量保持睁眼 ${DryEyeProtocol.OPEN_SECONDS} 秒并继续看 E 给小芽浇水",
+                            instruction = ScreeningInstructions.openTransition,
                             progressFraction = 1f,
                         )
                     }
@@ -407,7 +407,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
                     blinkDetector.interrupt()
                     pausedTotal = platform.nowMs() - start - naturalMs
                     openStarted = true
-                    _uiState.update { it.copy(phase = DryEyePhase.Open, remainingSeconds = DryEyeProtocol.OPEN_SECONDS,
+                    _uiState.update { it.copy(phase = DryEyePhase.Open, progressFraction = 0f, remainingSeconds = DryEyeProtocol.OPEN_SECONDS,
                         instruction = if (theaterMode) "稳住水膜，尽量保持睁眼 ${DryEyeProtocol.OPEN_SECONDS} 秒" else "尽量保持睁眼，继续看 E 选方向") }
                     if (!theaterMode) loop = launch { trialLoop(DryEyeStage.OPEN, activeSec, trials) }
                     continue
@@ -486,7 +486,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         save(session, report)
     }
 
-    /** 视标循环：每题最多显示 2 秒，作答或超时后间隔 300 ms 出下一题。 */
+    /** 视标循环：每题按协议限时，作答或超时后间隔 [DryEyeProtocol.INTER_TRIAL_MS] 再出题。 */
     private suspend fun trialLoop(stage: DryEyeStage, activeSec: (Long) -> Float, out: MutableList<DryEyeTrial>) {
         while (true) {
             val distance = lastDistanceCm.takeIf { it > 0f } ?: DryEyeProtocol.TARGET_DISTANCE_CM
@@ -503,7 +503,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
             pendingPresentation = id to presented
             val requestedAt = platform.nowMs()
             _uiState.update { it.copy(trialVisible = true, trialId = id, direction = direction, level = level, optotypePx = spec.sizePx) }
-            // 界面真正画出本题后才开始计时（两端用显示刷新回调回报），渲染卡顿不再算进反应时、也不提前消耗 2 秒时限。
+            // 界面真正画出本题后才开始计时（两端用显示刷新回调回报），渲染卡顿不再算进反应时、也不提前消耗作答时限。
             // 回报前已作答或一直没有回报时（切后台、测试替身）以发出时刻计。
             val presentedAt = if (deferred.isCompleted) null else helpSession.withTimeoutOrNull(DryEyeProtocol.PRESENT_WAIT_MS) {
                 select<Long?> { presented.onAwait { it }; deferred.onAwait { null } }
@@ -576,8 +576,8 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         val off = lastDistanceCm - DryEyeProtocol.TARGET_DISTANCE_CM
         val reason = when {
             !eyesVisible -> "没有检测到双眼，请正对屏幕"
-            off < -DryEyeProtocol.DISTANCE_TOLERANCE_CM -> "离屏幕太近了（约 ${lastDistanceCm.toInt()} cm），请移到约 40 cm"
-            off > DryEyeProtocol.DISTANCE_TOLERANCE_CM -> "离屏幕太远了（约 ${lastDistanceCm.toInt()} cm），请移到约 40 cm"
+            off < -DryEyeProtocol.DISTANCE_TOLERANCE_CM -> "太近了，请拿远到${DryEyeProtocol.TARGET_DISTANCE_CM.toInt()}cm"
+            off > DryEyeProtocol.DISTANCE_TOLERANCE_CM -> "太远了，请拿近到${DryEyeProtocol.TARGET_DISTANCE_CM.toInt()}cm"
             else -> null
         }
         if (reason == null) { gateLostSinceMs = 0L; return null }

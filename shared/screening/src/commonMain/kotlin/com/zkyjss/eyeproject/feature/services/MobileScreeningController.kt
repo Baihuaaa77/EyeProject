@@ -333,7 +333,7 @@ class MobileScreeningController(
                 put("direction",s.direction); put("optotypePx",s.optotypePx); put("savedFile",s.savedFile); put("saveError",s.saveError)
                 put("risk",s.report?.riskLevel?.name); put("findings",RecordArray(s.report?.indicators.orEmpty() + s.report?.abnormal.orEmpty()))
                 put("advice",s.report?.advice)
-                // 干眼视标每 2 秒一题：整个作答阶段持续收听，只在视标显示时开关会来不及启动识别
+                // 干眼视标限时作答，整个作答阶段持续收听，避免逐题启动识别的延迟。
                 val directionTask = s.phase in setOf(DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open)
                 put("voiceActive",directionTask)
                 put("gestureActive",directionTask && !s.paused)
@@ -384,7 +384,12 @@ class MobileScreeningController(
                 put("direction",s.direction); put("optotypePx",s.trialOptotypePx); put("eye",s.visionEye.name)
                 put("nearAwaitingEyeReady",s.nearAwaitingEyeReady); put("pushStage",s.pushStage.name)
                 put("presbyopiaCoverReady", s.presbyopiaCoverReady)
-                put("presbyopiaCoverHint", s.presbyopiaCoverHint)
+                put("presbyopiaCoverHint", when {
+                    s.guidePending -> null
+                    s.step == ScreeningStep.NEAR_VISION && (s.nearAwaitingEyeReady || !s.presbyopiaCoverReady || s.nearRetryRequired) -> s.coverPreparationCue()
+                    s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.READY -> s.coverPreparationCue()
+                    else -> s.presbyopiaCoverHint
+                })
                 put("nearRetryRequired", s.nearRetryRequired)
                 put("resolutionAdvancePending", s.resolutionAdvancePending)
                 put("resolutionLimitMessage", s.nearStopReason)

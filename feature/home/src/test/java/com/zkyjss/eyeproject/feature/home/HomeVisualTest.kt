@@ -113,7 +113,8 @@ class HomeVisualTest {
         } }
         compose.onNodeWithText("星夜向导").assertIsDisplayed()
         compose.onNodeWithText("完成啦！").assertIsDisplayed()
-        compose.onNodeWithText("共 8 步，检测到你做到了 7 步").assertIsDisplayed()
+        compose.onNodeWithText("检测到你做到了", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("最高连亮 5 颗星", substring = true).assertIsDisplayed()
         capture("exercise-complete")
         compose.onNodeWithText("再寻一次").assertIsDisplayed().performClick()
         assertTrue(replayed)
@@ -370,7 +371,7 @@ class HomeVisualTest {
             }
         }
         compose.onNodeWithText("用眼负荷").assertIsDisplayed()
-        compose.onNodeWithText("日常护眼").performScrollTo().performClick()
+        compose.onNodeWithText("护眼操").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("屏幕光").performScrollTo().assertIsDisplayed().performClick()
         assertTrue(openedBrightness)
         compose.onNodeWithText("休息一下").performScrollTo().assertIsDisplayed()

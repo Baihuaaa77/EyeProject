@@ -59,7 +59,7 @@ window.createFireflyGame = function(body, onDone, save, preferences, onRestart) 
   }
   function practiceMarkup() {
     return head('先跟萤火虫试一次',followPrompt)+stageArt('practice')+
-      '<div class="ff-controls">'+btn('formal','开始正式测试','primary','disabled')+'</div>';
+      '<div class="ff-controls">'+btn('formal','开始跟随萤火虫','primary','disabled')+'</div>';
   }
   function testMarkup() {
     return head('跟着萤火虫',followPrompt,cue)+stageArt('test')+progress+
@@ -91,17 +91,17 @@ window.createFireflyGame = function(body, onDone, save, preferences, onRestart) 
       row('近处注视',nearDetail,visited.has('near')?statusFor(near?.hasData):'未进行')+
       row('双眼跟随',trackDetail,trackState)+'</div></section>'+
       recordStatus.markup(btn('save','重试保存','secondary'))+stageArt(baseEnded?'prepare':'result');
-    sections+='<section class="ff-summary"><h4>选做补测</h4><div class="ff-options">'+
-      option('cover','遮眼测试',extraStatus('cover')+' · 左右眼轮流跟随萤火虫')+
+    sections+='<section class="ff-summary"><h4>还可以试试</h4><div class="ff-options">'+
+      option('cover','遮眼练习',extraStatus('cover')+' · 左右眼轮流跟随萤火虫')+
       option('far','看远',extraStatus('far')+' · 看约 6 米外的实物')+'</div>'+
       (extraNotice?'<p role="status">'+extraNotice+'</p>':'')+'</section>';
     return sections+'<div class="ff-controls">'+btn('done',recordStatus.finishLabel)+btn('again','重新开始','subtle')+'</div>';
   }
   function extraMarkup() {
     const cover=page==='cover';
-    const title=cover?'遮眼测试':'看远处的目标';
+    const title=cover?'遮眼练习':'看远处的目标';
     const quiet=preferences?.sound===false||Number(preferences?.speechVolume)===0;
-    const farIntro='在正前方约 6 米外选一个实物，手机稳放在眼前略低处，让镜头看到双眼。'+
+    const farIntro='在正前方约 6 米外选一个实物，手机稳放在眼前略低处。'+
       (quiet?'看远约 10 秒后看回屏幕。':'听到口令后看回屏幕，静音时可默数约 10 秒。');
     const intro=cover?coverPrompt:playingExtra?'头和手机保持不动，看约 6 米外选好的实物。':farIntro;
     const label=cover?(mode==='demo'?'开始遮眼试玩':'开始遮眼'):'已选好目标，开始看远';
@@ -317,7 +317,7 @@ window.createFireflyGame = function(body, onDone, save, preferences, onRestart) 
     panel.setAttribute('aria-modal','true');panel.setAttribute('aria-labelledby','ff-paused-title');
     panel.innerHTML='<div><h4 id="ff-paused-title">已暂停</h4>'+paragraph('help',reason||'准备好后，从刚才的位置继续。')+
       '<div class="ff-controls">'+btn('resume','继续')+btn(extra?'cancel-extra':page==='practice'?'back-prep':'end-early',
-        extra?'返回本次结果':page==='practice'?'返回准备':'结束并查看已有记录','secondary')+'</div></div>';
+        extra?'返回本次结果':page==='practice'?'返回准备':'结束并查看进度','secondary')+'</div></div>';
     const root=$('.ff-page');
     Array.from(root.children).forEach(el=>el.inert=true);root.append(panel);panel.querySelector('button').focus({preventScroll:true});
   }

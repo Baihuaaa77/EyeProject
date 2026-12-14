@@ -1,6 +1,7 @@
 package com.zkyjss.eyeproject.feature.home
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -10,6 +11,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
 import com.zkyjss.eyeproject.core.designsystem.theme.EyeBrown
 import com.zkyjss.eyeproject.core.designsystem.theme.EyeColors
 import com.zkyjss.eyeproject.core.domain.EyeExerciseCoach
@@ -19,13 +22,13 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * 护眼操互动小游戏「暖夜寻星」的纯矢量场景绘制与情景文案。
+ * 护眼操互动小游戏「暖夜寻星」的原生场景绘制与情景文案。
  * 所有配色全部取自 [EyeColors] / [EyeBrown] 令牌，不使用 Emoji 或写死颜色。
  */
 internal object StarOwlCopy {
     const val INTRO_TITLE = "暖夜寻星"
     const val INTRO_HEADLINE = "帮小猫头鹰寻回 8 颗星"
-    const val INTRO_BODY = "头保持不动，只转眼睛看发光的星星；集齐星图后一起闭眼小憩。"
+    const val INTRO_BODY = "头别动，眼睛跟着亮起的星星走。"
     const val START_BUTTON = "出发寻星"
 
     fun moveTitle(move: EyeExerciseCoach.Move, round: Int): String = when (move) {
@@ -71,7 +74,10 @@ private val BG_STARS = listOf(
     Triple(0.72f, 0.74f, 1.2f), Triple(0.51f, 0.05f, 1.0f),
 )
 
-/** 绘制暖夜山丘星空背景（含安静的微星与柔和远山剪影）。 */
+// 在底栏之前收住图像，给远山和林间小屋留出空间。
+internal const val VALLEY_HEIGHT = 0.92f
+
+/** 夜林只作为底图，顶部遮暗保证文字对比度，休息时整体压低亮度。 */
 internal fun DrawScope.drawStarryNightBackdrop(
     colors: EyeColors,
     twinkle: Float,
@@ -79,56 +85,72 @@ internal fun DrawScope.drawStarryNightBackdrop(
 ) {
     val w = size.width
     val h = size.height
-    // 顶部深咖啡夜空向下方暖棕山谷过渡
+    val shade = colors.appBackground
     drawRect(
         brush = Brush.verticalGradient(
-            0f to colors.appBackground,
-            0.72f to colors.appBackground,
-            1f to colors.panelBackground.copy(alpha = if (resting) 0.45f else 0.72f),
+            0f to shade.copy(alpha = 0.64f),
+            0.15f to shade.copy(alpha = 0.18f),
+            0.52f to shade.copy(alpha = 0.23f),
+            0.75f to shade.copy(alpha = 0.14f),
+            0.82f to shade.copy(alpha = 0.33f),
+            VALLEY_HEIGHT to shade,
+            1f to shade,
         ),
     )
-    // 中央柔和的暖夜星云微光
-    val glowAlpha = if (resting) 0.08f else 0.16f
-    drawCircle(
+    drawRect(
         brush = Brush.radialGradient(
-            0f to colors.glow.copy(alpha = glowAlpha),
-            0.65f to colors.panelBackground.copy(alpha = glowAlpha * 0.4f),
-            1f to Color.Transparent,
+            0f to shade.copy(alpha = 0.72f),
+            1f to shade.copy(alpha = 0f),
             center = Offset(w * 0.5f, h * 0.48f),
-            radius = min(w, h) * 0.52f,
+            radius = min(w, h) * 0.62f,
         ),
-        radius = min(w, h) * 0.52f,
-        center = Offset(w * 0.5f, h * 0.48f),
     )
+    if (resting) drawRect(shade.copy(alpha = 0.42f))
     // 静态微星（仅极轻微呼吸，避免令人分心）
     BG_STARS.forEachIndexed { idx, (nx, ny, rScale) ->
         val phase = ((idx * 0.37f) + twinkle) * 2f * PI.toFloat()
-        val a = (if (resting) 0.18f else 0.32f) + 0.14f * ((sin(phase) + 1f) * 0.5f)
+        val a = (if (resting) 0.07f else 0.15f) + 0.07f * ((sin(phase) + 1f) * 0.5f)
         drawCircle(
             color = if (idx % 3 == 0) colors.moodGold.copy(alpha = a) else colors.cardBorder.copy(alpha = a),
             radius = rScale * (min(w, h) * 0.0042f).coerceIn(1.5f, 3.6f),
             center = Offset(w * nx, h * ny),
         )
     }
-    // 底部双层柔和远山剪影
-    val backHill = Path().apply {
-        moveTo(0f, h)
-        lineTo(0f, h * 0.87f)
-        quadraticTo(w * 0.28f, h * 0.78f, w * 0.56f, h * 0.86f)
-        quadraticTo(w * 0.80f, h * 0.92f, w, h * 0.83f)
-        lineTo(w, h)
-        close()
+}
+
+/** 每两颗进度星之间留三条短刻线，暖铜反光只落在外沿。 */
+private fun DrawScope.drawBrassDial(colors: EyeColors, center: Offset, radius: Float, resting: Boolean) {
+    val strength = if (resting) 0.48f else 1f
+    val rim = Brush.linearGradient(
+        0f to colors.moodWarm.copy(alpha = 0.74f * strength),
+        0.38f to colors.glow.copy(alpha = 0.32f * strength),
+        0.68f to colors.borderSubtle.copy(alpha = strength),
+        1f to colors.moodWarm.copy(alpha = 0.68f * strength),
+        start = center - Offset(radius, radius),
+        end = center + Offset(radius, radius),
+    )
+    drawCircle(
+        Brush.radialGradient(
+            0f to colors.glow.copy(alpha = 0.26f * strength),
+            0.63f to colors.panelBackground.copy(alpha = 0.62f),
+            1f to colors.appBackground.copy(alpha = 0.82f),
+            center = center, radius = radius,
+        ),
+        radius, center,
+    )
+    drawCircle(rim, radius, center, style = Stroke(radius * 0.017f))
+    drawCircle(colors.glow.copy(alpha = 0.24f * strength), radius * 0.83f, center, style = Stroke(radius * 0.01f))
+    val marks = Path()
+    for (i in 0 until 32) {
+        if (i % 4 == 0) continue
+        val angle = PI * i / 16
+        val unit = Offset(cos(angle).toFloat(), sin(angle).toFloat())
+        val inside = center + unit * (radius * if (i % 2 == 0) 0.86f else 0.91f)
+        val outside = center + unit * (radius * 0.95f)
+        marks.moveTo(inside.x, inside.y)
+        marks.lineTo(outside.x, outside.y)
     }
-    drawPath(backHill, colors.panelBackground.copy(alpha = if (resting) 0.42f else 0.65f))
-    val frontHill = Path().apply {
-        moveTo(0f, h)
-        lineTo(0f, h * 0.92f)
-        quadraticTo(w * 0.32f, h * 0.86f, w * 0.64f, h * 0.93f)
-        quadraticTo(w * 0.85f, h * 0.97f, w, h * 0.90f)
-        lineTo(w, h)
-        close()
-    }
-    drawPath(frontHill, colors.surfaceVariant.copy(alpha = if (resting) 0.35f else 0.52f))
+    drawPath(marks, rim, style = Stroke(radius * 0.014f, cap = StrokeCap.Round))
 }
 
 /**
@@ -147,16 +169,7 @@ internal fun DrawScope.drawConstellationRing(
     restPulse: Float,
 ) {
     val count = totalSteps.coerceAtLeast(1)
-    // 底环虚线星轨
-    drawCircle(
-        color = colors.borderSubtle.copy(alpha = if (resting) 0.25f else 0.48f),
-        radius = radius,
-        center = center,
-        style = Stroke(
-            width = (radius * 0.022f).coerceAtLeast(1.5f),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(radius * 0.08f, radius * 0.07f)),
-        ),
-    )
+    drawBrassDial(colors, center, radius, resting)
     // 校准阶段：暖橙充能弧线
     if (showCalibrateRing) {
         drawArc(
@@ -205,6 +218,14 @@ internal fun DrawScope.drawConstellationRing(
         val done = idx < stepResults.size
         val caught = done && stepResults[idx]
         val guidedLit = done && !usedCamera
+        // 暗色嵌座区分已点亮的星位和仍待捕获的位置。
+        if (caught || guidedLit) {
+            drawCircle(colors.panelBackground, radius * 0.135f, pt)
+            drawCircle(
+                colors.moodWarm.copy(alpha = if (resting) 0.24f else 0.5f),
+                radius * 0.135f, pt, style = Stroke(radius * 0.013f),
+            )
+        }
         when {
             caught -> {
                 drawCircle(colors.primary.copy(alpha = if (resting) 0.14f else 0.28f), radius * 0.13f, pt)
@@ -230,9 +251,100 @@ internal fun DrawScope.drawConstellationRing(
     }
 }
 
-/**
- * 绘制主角「观星小猫头鹰」：纯矢量几何暖棕风格，双眼瞳孔可实时跟随视线 [gazeX]/[gazeY] 转动。
- */
+/** 以猫头鹰半径为单位绘制羽毛。翅尖随原有的庆祝状态张开。 */
+private fun DrawScope.drawOwlPlumage(colors: EyeColors, spread: Float) {
+    drawOval(colors.ink.copy(alpha = 0.72f), Offset(-0.65f, 0.64f), Size(1.3f, 0.19f))
+    val wing = Path().apply {
+        moveTo(0.51f, -0.2f)
+        cubicTo(0.87f, -0.12f, 0.91f + spread, 0.2f - spread, 0.92f + spread, 0.44f - spread)
+        quadraticTo(0.91f, 0.58f, 0.78f, 0.49f)
+        quadraticTo(0.74f, 0.66f, 0.51f, 0.52f)
+        close()
+    }
+    val ear = Path().apply {
+        moveTo(0.19f, -0.55f)
+        quadraticTo(0.45f, -0.64f, 0.66f, -0.86f)
+        quadraticTo(0.72f, -0.64f, 0.62f, -0.22f)
+        close()
+    }
+    val featherShade = Brush.linearGradient(
+        listOf(colors.glow, colors.borderSubtle, colors.panelBackground),
+        start = Offset(0.93f, -0.07f), end = Offset(0.68f, 0.58f),
+    )
+    for (side in listOf(-1f, 1f)) {
+        withTransform({ scale(side, 1f, Offset.Zero) }) {
+            drawPath(wing, featherShade)
+            drawPath(wing, colors.cardBorder.copy(alpha = 0.55f), style = Stroke(0.022f, join = StrokeJoin.Round))
+            drawPath(ear, colors.glow)
+            drawLine(colors.surfaceVariant, Offset(0.56f, -0.64f), Offset(0.48f, -0.42f), 0.095f, StrokeCap.Round)
+        }
+    }
+    // 逆光绒边和下颌投影，肚腹留出两排交错的羽纹。
+    val body = Brush.radialGradient(
+        listOf(colors.cardBorder, colors.glow, colors.borderSubtle, colors.panelBackground),
+        center = Offset(-0.2f, -0.44f), radius = 1.19f,
+    )
+    drawOval(body, Offset(-0.75f, -0.68f), Size(1.5f, 1.43f))
+    drawOval(colors.cardBorder.copy(alpha = 0.56f), Offset(-0.75f, -0.68f), Size(1.5f, 1.43f), style = Stroke(0.026f))
+    val belly = Brush.verticalGradient(
+        listOf(colors.borderSubtle, colors.cardBorder, colors.glow), startY = 0.12f, endY = 0.68f,
+    )
+    drawOval(belly, Offset(-0.49f, 0.04f), Size(0.98f, 0.67f))
+    val feathers = Path()
+    for (row in 0..1) {
+        val y = 0.32f + row * 0.15f
+        for (i in 0..(2 - row)) {
+            val x = (i - 1 + row * 0.5f) * 0.25f
+            feathers.moveTo(x - 0.07f, y)
+            feathers.quadraticTo(x, y + 0.13f, x + 0.07f, y)
+        }
+    }
+    drawPath(feathers, colors.borderSubtle.copy(alpha = 0.72f), style = Stroke(0.046f, cap = StrokeCap.Round))
+    for (side in listOf(-1f, 1f)) {
+        drawOval(colors.moodWarm, Offset(side * 0.27f - 0.125f, 0.64f), Size(0.25f, 0.12f))
+    }
+}
+
+/** 眼眶和虹膜分层绘制。双眼反光来自同一方向，目光偏移量与原有追踪一致。 */
+private fun DrawScope.drawOwlEyes(
+    colors: EyeColors, gazeX: Float, gazeY: Float, sleeping: Boolean, happy: Boolean, excited: Boolean,
+) {
+    val face = Brush.verticalGradient(
+        listOf(colors.tooFar, colors.cardBorder, colors.glow), startY = -0.45f, endY = 0.29f,
+    )
+    val eyeR = 0.27f
+    val shift = Offset(gazeX.coerceIn(-1f, 1f), gazeY.coerceIn(-1f, 1f)) * (eyeR * 0.34f)
+    for (side in listOf(-1f, 1f)) {
+        val eye = Offset(side * 0.30f, -0.10f)
+        drawCircle(face, 0.365f, eye)
+        drawOval(colors.flowEnd, Offset(side * 0.46f - 0.09f, 0.105f), Size(0.18f, 0.085f))
+        if (sleeping || happy) {
+            val lid = Path().apply {
+                moveTo(eye.x - 0.17f, eye.y + 0.045f)
+                quadraticTo(eye.x, eye.y + (if (sleeping) 0.19f else -0.18f), eye.x + 0.17f, eye.y + 0.045f)
+            }
+            drawPath(lid, EyeBrown.pupil, style = Stroke(0.066f, cap = StrokeCap.Round))
+        } else {
+            drawCircle(colors.surfaceVariant, eyeR, eye)
+            drawCircle(colors.white.copy(alpha = 0.78f), eyeR * 0.89f, eye)
+            val iris = eye + shift
+            val irisR = eyeR * if (excited) 0.72f else 0.66f
+            val amber = Brush.verticalGradient(
+                listOf(colors.ink, colors.borderSubtle, colors.primary),
+                startY = iris.y - irisR, endY = iris.y + irisR,
+            )
+            // 极限斜向注视时只裁切虹膜边缘，避免高光和虹膜盖过眼睑。
+            clipPath(Path().apply { addOval(Rect(eye, eyeR * 0.89f)) }) {
+                drawCircle(amber, irisR, iris)
+                drawCircle(EyeBrown.pupil, irisR * 0.79f, iris)
+                drawCircle(colors.white.copy(alpha = 0.88f), irisR * 0.24f, iris + Offset(-0.31f, -0.32f) * irisR)
+                drawCircle(colors.moodWarm, irisR * 0.115f, iris + Offset(0.37f, 0.26f) * irisR)
+            }
+        }
+    }
+}
+
+/** 保留星盘的中心和交互半径，所有绘制都随当前画布等比缩放。 */
 internal fun DrawScope.drawStarOwl(
     colors: EyeColors,
     center: Offset,
@@ -244,132 +356,22 @@ internal fun DrawScope.drawStarOwl(
     excited: Boolean = false,
 ) {
     val r = size * 0.5f
-    // 脚下暖光托底
-    drawOval(
-        color = colors.panelBackground.copy(alpha = 0.85f),
-        topLeft = Offset(center.x - r * 0.62f, center.y + r * 0.64f),
-        size = Size(r * 1.24f, r * 0.22f),
-    )
-    // 小翅膀（开心或庆祝时微微张开）
-    val wingSpread = if (happy) 0.24f else if (excited) 0.12f else 0f
-    for (side in listOf(-1f, 1f)) {
-        val wing = Path().apply {
-            val topX = center.x + side * r * 0.62f
-            val topY = center.y - r * 0.06f
-            moveTo(topX, topY)
-            cubicTo(
-                center.x + side * r * (0.98f + wingSpread), center.y + r * (0.04f - wingSpread * 0.7f),
-                center.x + side * r * (0.94f + wingSpread * 0.7f), center.y + r * 0.50f,
-                center.x + side * r * 0.52f, center.y + r * 0.56f,
-            )
-            close()
+    withTransform({
+        translate(center.x, center.y)
+        scale(r, r, Offset.Zero)
+    }) {
+        drawOwlPlumage(colors, if (happy) 0.24f else if (excited) 0.12f else 0f)
+        drawOwlEyes(colors, gazeX, gazeY, sleeping, happy, excited)
+        drawFourPointStar(Offset(0f, -0.48f), 0.085f, colors.moodGold.copy(alpha = if (sleeping) 0.45f else 0.9f))
+        val beak = Path().apply {
+            moveTo(-0.102f, 0.064f)
+            quadraticTo(0f, -0.04f, 0.102f, 0.064f)
+            quadraticTo(0.065f, 0.19f, 0f, 0.23f)
+            quadraticTo(-0.065f, 0.19f, -0.102f, 0.064f)
         }
-        drawPath(wing, colors.surfaceVariant)
-        drawPath(wing, colors.cardBorder.copy(alpha = 0.55f), style = Stroke(r * 0.045f, join = StrokeJoin.Round))
+        drawPath(beak, Brush.verticalGradient(listOf(colors.moodGold, colors.primary), startY = 0f, endY = 0.2f))
+        drawPath(beak, colors.onPrimary.copy(alpha = 0.64f), style = Stroke(0.018f))
     }
-    // 身体（圆润的暖棕小蛋形）
-    drawOval(
-        color = colors.panelBackground,
-        topLeft = Offset(center.x - r * 0.72f, center.y - r * 0.68f),
-        size = Size(r * 1.44f, r * 1.40f),
-    )
-    drawOval(
-        color = colors.cardBorder.copy(alpha = 0.72f),
-        topLeft = Offset(center.x - r * 0.72f, center.y - r * 0.68f),
-        size = Size(r * 1.44f, r * 1.40f),
-        style = Stroke(r * 0.045f),
-    )
-    // 两只俏皮耳羽
-    for (side in listOf(-1f, 1f)) {
-        val ear = Path().apply {
-            moveTo(center.x + side * r * 0.26f, center.y - r * 0.56f)
-            lineTo(center.x + side * r * 0.62f, center.y - r * 0.88f)
-            lineTo(center.x + side * r * 0.60f, center.y - r * 0.34f)
-            close()
-        }
-        drawPath(ear, colors.surfaceVariant)
-        drawPath(ear, colors.cardBorder.copy(alpha = 0.72f), style = Stroke(r * 0.04f, join = StrokeJoin.Round))
-    }
-    // 胸前浅暖色肚腹 + 小羽纹
-    drawOval(
-        color = colors.surfaceVariant.copy(alpha = 0.9f),
-        topLeft = Offset(center.x - r * 0.44f, center.y + r * 0.04f),
-        size = Size(r * 0.88f, r * 0.60f),
-    )
-    for (row in 0..1) {
-        val y = center.y + r * (0.28f + row * 0.16f)
-        for (col in -1..1) {
-            if (row == 1 && col != 0) continue
-            val x = center.x + col * r * 0.22f
-            drawArc(
-                color = colors.cardBorder.copy(alpha = 0.42f),
-                startAngle = 20f,
-                sweepAngle = 140f,
-                useCenter = false,
-                topLeft = Offset(x - r * 0.09f, y - r * 0.06f),
-                size = Size(r * 0.18f, r * 0.12f),
-                style = Stroke(r * 0.035f, cap = StrokeCap.Round),
-            )
-        }
-    }
-    // 眉心小星标
-    drawFourPointStar(
-        center = Offset(center.x, center.y - r * 0.44f),
-        radius = r * 0.09f,
-        color = colors.moodGold.copy(alpha = if (sleeping) 0.45f else 0.9f),
-    )
-    // 两只大眼睛（带眼周浅框与实时转动的瞳孔）
-    val eyeR = r * 0.27f
-    val eyeY = center.y - r * 0.10f
-    for (side in listOf(-1f, 1f)) {
-        val eyeC = Offset(center.x + side * r * 0.30f, eyeY)
-        // 外圈绒毛框
-        drawCircle(colors.cardBorder.copy(alpha = 0.28f), eyeR * 1.18f, eyeC)
-        drawCircle(colors.appBackground, eyeR, eyeC)
-        drawCircle(colors.cardBorder.copy(alpha = 0.8f), eyeR, eyeC, style = Stroke(r * 0.036f))
-        when {
-            sleeping -> {
-                // 安详闭上的弯弧睡眼
-                val closed = Path().apply {
-                    moveTo(eyeC.x - eyeR * 0.56f, eyeC.y + eyeR * 0.04f)
-                    quadraticTo(eyeC.x, eyeC.y + eyeR * 0.46f, eyeC.x + eyeR * 0.56f, eyeC.y + eyeR * 0.04f)
-                }
-                drawPath(closed, colors.moodWarm, style = Stroke(r * 0.055f, cap = StrokeCap.Round))
-            }
-            happy -> {
-                // 捕获成功时的开心弯弯笑眼
-                val smile = Path().apply {
-                    moveTo(eyeC.x - eyeR * 0.54f, eyeC.y + eyeR * 0.12f)
-                    quadraticTo(eyeC.x, eyeC.y - eyeR * 0.44f, eyeC.x + eyeR * 0.54f, eyeC.y + eyeR * 0.12f)
-                }
-                drawPath(smile, colors.moodGold, style = Stroke(r * 0.06f, cap = StrokeCap.Round))
-            }
-            else -> {
-                // 灵动睁眼：大琥珀虹膜 + 瞳孔随 gazeX / gazeY 移动
-                drawCircle(colors.white.copy(alpha = 0.94f), eyeR * 0.86f, eyeC)
-                val maxShift = eyeR * 0.34f
-                val pupilC = Offset(
-                    eyeC.x + gazeX.coerceIn(-1f, 1f) * maxShift,
-                    eyeC.y + gazeY.coerceIn(-1f, 1f) * maxShift,
-                )
-                val irisR = eyeR * (if (excited) 0.58f else 0.52f)
-                drawCircle(colors.primary, irisR, pupilC)
-                drawCircle(EyeBrown.pupil, irisR * 0.62f, pupilC)
-                // 瞳孔里的暖星高光
-                drawCircle(colors.white, irisR * 0.24f, Offset(pupilC.x - irisR * 0.22f, pupilC.y - irisR * 0.22f))
-                drawCircle(colors.moodGold, irisR * 0.11f, Offset(pupilC.x + irisR * 0.20f, pupilC.y + irisR * 0.18f))
-            }
-        }
-    }
-    // 橙色小菱形尖嘴
-    val beak = Path().apply {
-        moveTo(center.x, center.y - r * 0.02f)
-        lineTo(center.x + r * 0.11f, center.y + r * 0.10f)
-        lineTo(center.x, center.y + r * 0.22f)
-        lineTo(center.x - r * 0.11f, center.y + r * 0.10f)
-        close()
-    }
-    drawPath(beak, colors.primary)
     // 闭眼休息时在头顶右上绘制柔和弯月（留出耳羽呼吸空间）
     if (sleeping) {
         drawCrescentMoon(

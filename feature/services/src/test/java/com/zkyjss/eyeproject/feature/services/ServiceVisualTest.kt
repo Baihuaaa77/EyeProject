@@ -143,38 +143,73 @@ class ServiceVisualTest {
         capture(name)
     }
 
-    @Test fun guideAndDisclosure() {
+    @Test fun guideShowsTheActionWithoutAnExtraDisclosure() {
         var confirmed = 0
         compose.setContent {
             EyeProjectTheme {
-                Column(Modifier.fillMaxSize().background(LocalEyeColors.current.appBackground).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    TestGuide(GuideMotion.MOVE, "移近测试", guideCue(ScreeningStep.PUSH_UP)) { confirmed++ }
-                    EyeDisclosure("测量详情") { EyeText("40 cm · 300 lux", style = LocalEyeTypography.current.body) }
+                TestSessionLayout("老视自测", {}, {}, centered = false, preparing = true,
+                    actions = { TestActions("准备好了", { confirmed++ }) }) {
+                    TestGuide(GuideMotion.MOVE, "移近测试", guideCue(ScreeningStep.PUSH_UP))
                 }
             }
         }
-        compose.onNodeWithText("40 cm · 300 lux").assertDoesNotExist()
+        compose.onNodeWithText("演示步骤").assertDoesNotExist()
+        compose.onNodeWithText(guideCue(ScreeningStep.PUSH_UP)).assertIsDisplayed()
         capture("guide-light")
         compose.onNodeWithText("准备好了").performClick()
         assertEquals(1, confirmed)
-        compose.onNodeWithText("测量详情").performClick()
-        compose.onNodeWithText("40 cm · 300 lux").assertIsDisplayed()
     }
 
     @Test fun smallDarkLargeText() {
         compose.setContent {
             EyeProjectTheme(darkTheme = true) {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1.5f)) {
-                    Column(Modifier.width(320.dp).fillMaxHeight().background(LocalEyeColors.current.appBackground).verticalScroll(rememberScrollState()).padding(16.dp)) {
-                        TestGuide(GuideMotion.COVER, "交替遮眼", guideCue(ScreeningStep.COVER)) {}
-                        EyeButton("开始测试", EyeButtonRole.PRIMARY, {}, Modifier.fillMaxWidth(), enabled = false)
+                    Box(Modifier.size(320.dp, 640.dp)) {
+                        TestSessionLayout("眼位自测", {}, {}, centered = false, preparing = true,
+                            actions = { TestActions("准备好了", {}) }) {
+                            TestGuide(GuideMotion.COVER, "交替遮眼", guideCue(ScreeningStep.COVER))
+                        }
                     }
                 }
             }
         }
-        compose.onNodeWithText("开始测试").assertIsNotEnabled()
-        compose.onNodeWithText("准备好了").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("准备好了").assertIsDisplayed()
+        compose.onNodeWithText(guideCue(ScreeningStep.COVER)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("准备好了").assertIsDisplayed()
         capture("guide-dark-large-text")
+    }
+
+    /** 经相机现有观察者发送测试帧，不打开设备。画面随来帧出现，报错或离开准备页即释放。 */
+    @Test fun cameraFramesReachAlignmentAndDetachOnExit() {
+        val camera = com.zkyjss.eyeproject.core.camera.CameraController(compose.activity)
+        @Suppress("UNCHECKED_CAST")
+        fun <T> observers(name: String): List<T> =
+            camera.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(camera) as List<T>
+        val frames = observers<(Bitmap, Long) -> Unit>("imageObservers")
+        val errors = observers<(Throwable) -> Unit>("errorObservers")
+        var showing by mutableStateOf(true)
+        compose.setContent {
+            EyeProjectTheme {
+                if (showing) HeadAlignmentGuide(true, 0.5f, 0.5f, 0f, 0f, 0f, cameraController = camera)
+            }
+        }
+        val image = compose.onNodeWithContentDescription("前置相机实时预览")
+        image.assertDoesNotExist()
+        compose.runOnIdle {
+            val source = Bitmap.createBitmap(360, 480, Bitmap.Config.ARGB_8888)
+            source.eraseColor(android.graphics.Color.WHITE)
+            frames.single()(source, 100L)
+            source.recycle()
+        }
+        image.assertIsDisplayed()
+        compose.onNodeWithText("请正对手机").assertIsDisplayed()
+        compose.runOnIdle { errors.single()(IllegalStateException("模拟相机中断")) }
+        image.assertDoesNotExist()
+        showing = false
+        compose.runOnIdle {
+            assertTrue(frames.isEmpty())
+            assertTrue(errors.isEmpty())
+        }
     }
 
     @Test fun dryEyeGateAndDetails() {
@@ -182,12 +217,17 @@ class ServiceVisualTest {
         compose.setContent {
             EyeProjectTheme {
                 Column(Modifier.fillMaxSize().background(LocalEyeColors.current.appBackground).padding(20.dp)) {
-                    SetupGate(DryEyeTestUiState(distanceCm = 30f, faceDetected = true, gateReady = false)) { started = true }
+                    val state = DryEyeTestUiState(distanceCm = 30f, faceDetected = true, gateReady = false)
+                    SetupGate(state)
+                    TestActions("开始测试", { started = true }, state.gateReady)
                 }
             }
         }
         compose.onNodeWithText("开始测试").assertIsNotEnabled()
         compose.onNodeWithText("太近了").assertIsDisplayed()
+        compose.onNodeWithText("请正对手机").assertIsDisplayed()
+        compose.onNodeWithText("戴眼镜").assertIsDisplayed()
+        compose.onNodeWithText("演示步骤").assertDoesNotExist()
         capture("dry-eye-setup")
         assertEquals(false, started)
     }
@@ -243,11 +283,12 @@ class ServiceVisualTest {
                 }
             }
         }
-        compose.onNodeWithText("关键数据不足，请改善测试条件并重新完成测试。").assertIsDisplayed()
+        compose.onNodeWithText("请按提示重新完成各步测试。").assertIsDisplayed()
         compose.onNodeWithText("有效数据不足").assertDoesNotExist()
         capture("result-insufficient-data")
         compose.onNodeWithText("查看本次数据").performClick()
-        compose.onNodeWithText("有效数据不足").assertExists()
+        compose.onNodeWithText("本次结果").assertExists()
+        compose.onNodeWithText("有效数据不足").assertDoesNotExist()
     }
 
     @Test fun nearVisionUsesVisibleStimulusAndDisabledAnswerGate() {
@@ -284,7 +325,7 @@ class ServiceVisualTest {
                         0 -> FlipperContent(ScreeningState(step = ScreeningStep.FLIPPER, secondsLeft = 38,
                             trialVisible = true, trialOptotypePx = 12f, faceDetected = true, distanceCm = 50f), vm)
                         1 -> TrialContent(DryEyeTestUiState(phase = DryEyePhase.Natural, trialVisible = true,
-                            optotypePx = 24f, remainingSeconds = 48, instruction = "请持续看 E 并选择方向")) {}
+                            optotypePx = 24f, remainingSeconds = DryEyeProtocol.NATURAL_SECONDS, instruction = "请持续看 E 并选择方向")) {}
                         else -> PursuitContent(ScreeningState(kind = ScreeningKind.STRABISMUS,
                             step = ScreeningStep.PURSUIT, distanceCm = 33f, secondsLeft = 15), vm)
                     }
@@ -415,18 +456,18 @@ class ServiceVisualTest {
     @Test fun dryEyePauseDialog() {
         var resumed = false
         var ready by mutableStateOf(false)
-        compose.setContent { EyeProjectTheme { PauseDialog("离屏幕太近了（约 31 cm），请移到约 40 cm", ready, { resumed = true }) {} } }
+        compose.setContent { EyeProjectTheme { PauseDialog("太近了，请拿远到40cm", ready, { resumed = true }) {} } }
         compose.onNodeWithText("测试已暂停").assertExists()
         compose.onNodeWithText("继续测试").assertIsNotEnabled()
         capture("25-干眼-异常暂停")
         ready = true
-        compose.onNodeWithText("已回到合适位置，可以继续了").assertExists()
+        compose.onNodeWithText("可以继续了").assertExists()
         compose.onNodeWithText("继续测试").performClick()
         assertTrue(resumed)
     }
 
     /** 服务页（2026-11 改版）：示范主卡轮流演示三项自测，下面是「全部自测」分组列表；深浅两套主题。 */
-    @Test fun servicesShowsRealUsageAndFoldsTestDemos() {
+    @Test fun servicesShowsRealUsageAndInlineDemos() {
         var dark by mutableStateOf(false)
         compose.mainClock.autoAdvance = false
         compose.setContent { EyeProjectTheme(darkTheme = dark) { Box(Modifier.fillMaxSize().background(LocalEyeColors.current.appBackground)) {
@@ -488,8 +529,7 @@ class ServiceVisualTest {
                 ) {
                     when (page) {
                         0 -> SproutSetupCard(
-                            title = "干眼自测 · 40cm 浇水挑战",
-                            subtitle = "答对给小芽浇水，距离持续偏离自动暂停复位",
+                            title = "戴眼镜",
                             distanceCm = 41f,
                             faceDetected = true,
                         )
@@ -556,7 +596,7 @@ class ServiceVisualTest {
             }
         }
         compose.mainClock.advanceTimeBy(300)
-        compose.onNodeWithText("可手持，也可放立桌上").assertExists()
+        compose.onNodeWithText("戴眼镜").assertIsDisplayed()
         capture("ppt-1-setup")
 
         page = 1
@@ -586,7 +626,18 @@ class ServiceVisualTest {
         compose.mainClock.advanceTimeBy(300)
         compose.onNodeWithText("持续模糊，点这里").assertExists()
         compose.onNodeWithText("速度正常：约 1.9 cm/s").assertExists()
+        compose.onNodeWithText("右眼 第 1/3 次").assertExists()
+        val target = compose.onNodeWithTag("answer-optotype")
+            .assertWidthIsEqualTo(64.dp).assertHeightIsEqualTo(64.dp)
+            .fetchSemanticsNode().boundsInRoot
         capture("ppt-4-pushup")
+        // 取 E 中间一横与上方开口的像素，验证湖景下仍为深色视标、浅色背景。
+        val scene = checkNotNull(android.graphics.BitmapFactory.decodeFile("build/reports/ui/ppt-4-pushup.png"))
+        val ink = scene.getPixel(target.center.x.toInt(), target.center.y.toInt())
+        val sky = scene.getPixel(target.center.x.toInt(), (target.top + target.height * 0.3f).toInt())
+        scene.recycle()
+        assertTrue(androidx.core.graphics.ColorUtils.calculateLuminance(ink) < androidx.core.graphics.ColorUtils.calculateLuminance(sky))
+        assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(ink, sky) >= 7.0)
 
         page = 4
         compose.mainClock.advanceTimeBy(300)
@@ -597,6 +648,8 @@ class ServiceVisualTest {
 
     @Test fun presbyopiaSproutStagesRenderWiltAndReadyCards() {
         var page by androidx.compose.runtime.mutableIntStateOf(0)
+        var distance by mutableStateOf(52f)
+        val cue = "请遮住左眼，保持${PresbyopiaProtocol.PUSH_START_MIN_CM.toInt()}cm"
         compose.mainClock.autoAdvance = false
         compose.setContent {
             EyeProjectTheme(darkTheme = true) {
@@ -612,12 +665,12 @@ class ServiceVisualTest {
                         0 -> {
                             SproutPushUpReadyCard(
                                 roundText = "本眼第 1/3 次",
-                                cueText = "遮住左眼，用右眼看；先把手机移到 45 cm 以外，再点开始",
-                                distanceCm = 52f,
-                                minStartCm = 45f,
+                                cueText = cue,
+                                distanceCm = distance,
+                                minStartCm = PresbyopiaProtocol.PUSH_START_MIN_CM,
                                 coverReady = true,
                             )
-                            SproutCoverWaitCard(hint = "请轻遮左眼，用右眼正对屏幕")
+                            SproutCoverWaitCard(hint = "请遮住右眼")
                         }
                         else -> {
                             SproutPushUpStage(
@@ -639,9 +692,14 @@ class ServiceVisualTest {
         }
         compose.mainClock.advanceTimeBy(300)
         compose.onNodeWithText("本眼第 1/3 次").assertExists()
-        compose.onNodeWithText("起跑距离已达标（≥ 45cm），可以开始送水啦").assertExists()
-        compose.onNodeWithText("请轻遮左眼，用右眼正对屏幕").assertExists()
+        compose.onNodeWithText(cue).assertExists()
+        compose.onNodeWithText("请遮住右眼").assertExists()
+        compose.onNodeWithText("请把手机移远一点").assertDoesNotExist()
+        compose.onNodeWithText("可以开始送水啦", substring = true).assertDoesNotExist()
         capture("ppt-4b-pushup-ready-and-cover")
+        distance = PresbyopiaProtocol.PUSH_START_MIN_CM - 5f
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText("请把手机移远一点").assertIsDisplayed()
 
         page = 1
         compose.mainClock.advanceTimeBy(300)
@@ -658,13 +716,13 @@ class ServiceVisualTest {
         compose.setContent {
             EyeProjectTheme(darkTheme = true) {
                 StrabismusDarkSession(
-                    ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.FIXATION, secondsLeft = 9, distanceCm = 33f, faceDetected = true),
+                    ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.FIXATION, secondsLeft = StrabismusProtocol.FIXATION_SECONDS, distanceCm = 33f, faceDetected = true),
                     vm, onBack = {}, onSettings = {}, onHelp = {},
                 ) { DistanceBanner(distanceStatus(33f, true, 33f, 5f), compact = true, singleLine = true) }
             }
         }
         compose.mainClock.advanceTimeBy(200)
-        compose.onNodeWithText("盯住中央星光小萤火虫 · 9 秒").assertIsDisplayed()
+        compose.onNodeWithText("盯住中央星光小萤火虫 · ${StrabismusProtocol.FIXATION_SECONDS} 秒").assertIsDisplayed()
         capture("game-strabismus-firefly")
     }
 
@@ -777,7 +835,7 @@ class ServiceVisualTest {
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (page == 0) {
                         TrialContent(DryEyeTestUiState(phase = DryEyePhase.Open, trialVisible = false,
-                            remainingSeconds = 12, progressFraction = 0.4f, instruction = "稳住水膜，尽量保持睁眼 20 秒",
+                            remainingSeconds = DryEyeProtocol.OPEN_SECONDS - 3, progressFraction = 3f / DryEyeProtocol.OPEN_SECONDS, instruction = "尽量保持睁眼，继续看 E 选方向",
                             phase2BlinkCount = 1)) {}
                     } else {
                         CoverContent(ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.COVER,
@@ -806,7 +864,7 @@ class ServiceVisualTest {
         val state = DryEyeEngine::class.java.getDeclaredField("_uiState").apply { isAccessible = true }
             .get(vm.engine) as kotlinx.coroutines.flow.MutableStateFlow<DryEyeTestUiState>
         state.value = DryEyeTestUiState(phase = DryEyePhase.Open, trialVisible = true, trialId = 1, direction = 2,
-            optotypePx = 40f, remainingSeconds = 12, progressFraction = 0.4f, faceDetected = true, distanceCm = 40f, gateReady = true)
+            optotypePx = 40f, remainingSeconds = DryEyeProtocol.OPEN_SECONDS - 3, progressFraction = 3f / DryEyeProtocol.OPEN_SECONDS, faceDetected = true, distanceCm = 40f, gateReady = true)
         compose.setContent { EyeProjectTheme { DryEyeScreen(onBack = {}, onEditSubject = {}, viewModel = vm) } }
         compose.onNodeWithText("距离合适").assertIsDisplayed()
         compose.onNodeWithText("持续睁眼").assertIsDisplayed()
@@ -862,7 +920,7 @@ class ServiceVisualTest {
                 Column(Modifier.fillMaxSize().background(LocalEyeColors.current.appBackground).padding(20.dp),
                     verticalArrangement = Arrangement.Center) {
                     DryEyeTimerForTest(if (rest) DryEyeTestUiState(phase = DryEyePhase.Rest, remainingSeconds = 42, progressFraction = 0.3f)
-                        else DryEyeTestUiState(phase = DryEyePhase.Countdown, remainingSeconds = 2, instruction = "建议佩戴最佳矫正眼镜，保持约 40 cm"))
+                        else DryEyeTestUiState(phase = DryEyePhase.Countdown, remainingSeconds = 2, instruction = ScreeningInstructions.countdownCue))
                 }
             }
         }
@@ -911,28 +969,86 @@ class ServiceVisualTest {
                     if (kind == ScreeningKind.PRESBYOPIA) {
                         ScreeningResultContent(ScreeningState(kind = ScreeningKind.PRESBYOPIA, step = ScreeningStep.RESULT,
                             riskLevel = ScreeningRiskLevel.MEDIUM, category = "调节功能较同龄人偏低", presbyopiaPath = PresbyopiaPath.A1,
-                            findings = listOf("调节功能较同龄人偏低：调节幅度约 2.4 D", "40 cm 双眼近视力未通过 0.5 档。"),
-                            features = mapOf("amplitude_d" to 2.4, "amplitude_age_years" to 53.67, "age_years" to 45.0, "hofstetter_min_d" to 3.75, "near_point_cm" to 42.0,
-                                "near_both_decimal" to 0.4, "flipper_cycles_per_min" to 5.0),
-                            fields = mapOf("年龄" to "45", "日常矫正方式" to "老花镜")), vm)
+                            subject = TestSubject("1", "小林", "SELF"),
+                            features = mapOf("amplitude_d" to 2.4, "amplitude_age_years" to 53.67, "age_years" to 45.0,
+                                "amplitude_right_d" to 2.4, "amplitude_left_d" to 4.2, "near_point_cm" to 42.0,
+                                "near_both_decimal" to 0.6, "near_right_decimal" to 0.6, "near_left_decimal" to 0.6),
+                            evidence = listOf(
+                                Evidence("amplitude", "调节能力", EvidenceStatus.ABNORMAL, "原始判定线", components = mapOf(
+                                    "right" to EvidenceStatus.ABNORMAL, "left" to EvidenceStatus.NORMAL)),
+                                Evidence("near", "近视力", EvidenceStatus.NORMAL, "", components = mapOf(
+                                    "right" to EvidenceStatus.NORMAL, "left" to EvidenceStatus.NORMAL, "both" to EvidenceStatus.NORMAL)),
+                            )), vm)
                     } else {
                         ScreeningResultContent(ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.RESULT,
-                            riskLevel = ScreeningRiskLevel.HIGH, category = "高度疑似斜视",
-                            findings = listOf("注视偏差持续 ≥ 10Δ（水平）或 ≥ 5Δ（垂直），建议尽快到斜视专科检查。"),
-                            features = mapOf("fixation_hde_prism" to 14.0, "fixation_vde_prism" to 1.2,
-                                "cover_refix_median_prism" to 7.5, "bsi" to 0.82)), vm)
+                            riskLevel = ScreeningRiskLevel.HIGH,
+                            features = mapOf("fixation_hde_prism" to -14.0, "fixation_vde_prism" to 1.2,
+                                "fixation_hde_ci_half_prism" to 0.5, "fixation_vde_ci_half_prism" to 0.5,
+                                "far_hde_prism" to 4.0, "far_vde_prism" to 2.0, "far_hde_ci_half_prism" to 0.8,
+                                "far_vde_ci_half_prism" to 0.5, "cover_refix_median_prism" to 2.0, "cover_refix_events" to 2.0),
+                            evidence = listOf(
+                                Evidence("alignment", "看近 3D 眼位", EvidenceStatus.ABNORMAL, "逐帧标准差", components = mapOf(
+                                    "horizontal" to EvidenceStatus.ABNORMAL, "vertical" to EvidenceStatus.NORMAL)),
+                                Evidence("far", "看远 3D 眼位", EvidenceStatus.NORMAL, "", components = mapOf(
+                                    "horizontal" to EvidenceStatus.NORMAL, "vertical" to EvidenceStatus.NORMAL)),
+                                Evidence("cover", "遮盖", EvidenceStatus.NORMAL, ""),
+                            )), vm)
                     }
                 }
             }
         }
         compose.onNodeWithText("老视评估：中风险").assertExists()
-        compose.onNodeWithText("查看本次数据").assertExists()
-        // 标准路径有调节幅度：结论卡显示「你的眼睛年龄」
-        compose.onNodeWithText("约 54 岁", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("调焦偏弱", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("原始判定线").assertDoesNotExist()
+        compose.onNodeWithText("约 54 岁", useUnmergedTree = true).assertDoesNotExist()
+        val data = compose.onNodeWithText("查看本次数据").fetchSemanticsNode()
+        val restart = compose.onNodeWithText("重新测试").fetchSemanticsNode()
+        val glasses = compose.onNodeWithText("换一种戴镜方式再测").fetchSemanticsNode()
+        check(data.positionInRoot.y < glasses.positionInRoot.y && glasses.positionInRoot.y < restart.positionInRoot.y)
         capture("report-presbyopia")
         kind = ScreeningKind.STRABISMUS
         compose.onNodeWithText("斜视评估：高风险").assertExists()
+        compose.onNodeWithText("14.0 Δ", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("偏高", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("逐帧标准差").assertDoesNotExist()
         capture("report-strabismus")
+        compose.onNodeWithText("查看本次数据").performScrollTo().performClick()
+        compose.onNodeWithText("本次测试数据").assertExists()
+        compose.onNodeWithText("逐帧标准差", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("3D", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun colorReportWorksOnNarrowScreensWithLargeText() {
+        // 色觉分组及错读判断由共享核心测试覆盖，这里验证两个屏幕尺寸下的读数布局。
+        val report = ResultReport(
+            kind = "COLOR_VISION", level = ScreeningRiskLevel.HIGH, badge = "高风险", title = "色觉评估：高风险",
+            advice = "多张图没有读对，建议到眼科检查色觉。", mood = ResultMood.CONCERNED,
+            metrics = emptyList(), evidence = emptyList(), problems = emptyList(), sections = emptyList(), version = "",
+            readings = listOf(
+                ResultReading("绿色觉图", "答对 0/4", EvidenceStatus.ABNORMAL, "错读较多"),
+                ResultReading("红色觉图", "答对 4/4", EvidenceStatus.NORMAL, "正常"),
+            ),
+        )
+        var compact by mutableStateOf(false)
+        compose.setContent {
+            EyeProjectTheme {
+                CompositionLocalProvider(LocalDensity provides Density(1f, if (compact) 1.5f else 1f)) {
+                    Column(Modifier.width(if (compact) 320.dp else 390.dp).fillMaxHeight()
+                        .background(LocalEyeColors.current.appBackground).verticalScroll(rememberScrollState()).padding(20.dp)) {
+                        ResultReportView(report, onExport = {}, actions = {
+                            EyeButton("重新检测", EyeButtonRole.PRIMARY, {}, Modifier.fillMaxWidth())
+                        })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("绿色觉图", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("答对 0/4", useUnmergedTree = true).assertIsDisplayed()
+        capture("report-color")
+        compact = true
+        compose.onNodeWithText("错读较多", useUnmergedTree = true).assertIsDisplayed()
+        capture("report-color-large-text")
+        compose.onNodeWithText("重新检测").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun dryEyeReportLayout() {
@@ -944,7 +1060,7 @@ class ServiceVisualTest {
         compose.setContent {
             EyeProjectTheme {
                 Column(Modifier.fillMaxSize().background(LocalEyeColors.current.appBackground).verticalScroll(rememberScrollState()).padding(20.dp)) {
-                    DryEyeResultForTest(DryEyeTestUiState(phase = DryEyePhase.Result, report = report))
+                    DryEyeResultForTest(DryEyeTestUiState(phase = DryEyePhase.Result, report = report, fields = mapOf("症状频率" to "经常")))
                 }
             }
         }

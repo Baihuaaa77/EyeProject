@@ -22,7 +22,7 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
             farSymFrames.clear(); farSymTicks.clear(); farSymStartMs = 0L
             stepStartMs = platform.nowMs()
             _state.update { it.copy(step = ScreeningStep.FIXATION, guidePending = true,
-                gazeWarning = null, secondsLeft = StrabismusProtocol.FIXATION_SECONDS, instruction = "盯住屏幕中央红绿准星，上下双灯会交替闪烁 8 秒。", warning = null) }
+                gazeWarning = null, secondsLeft = StrabismusProtocol.FIXATION_SECONDS, instruction = "盯住屏幕中央萤火虫，上下双灯会交替闪烁 ${StrabismusProtocol.FIXATION_SECONDS} 秒。", warning = null) }
 
         }
     }
@@ -47,7 +47,7 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
             faceCenterBaseline = null
             platform.setExposureLocked(true)
             reflectionCode.begin(ScreeningStep.FAR_FIXATION)
-            _state.update { it.copy(farWaiting = false, instruction = "看着 6 米外的目标，头和手机保持不动（8 秒）。", warning = null) }
+            _state.update { it.copy(farWaiting = false, instruction = "${ScreeningInstructions.farTarget}，头和手机保持不动（${StrabismusProtocol.FAR_FIXATION_SECONDS} 秒）。", warning = null) }
             runTimedStep(StrabismusProtocol.FAR_FIXATION_SECONDS) { startCover() }
         }
     }
@@ -237,7 +237,7 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
         platform.setExposureLocked(true)
         reflectionCode.begin(ScreeningStep.FIXATION)
         _state.update { it.copy(secondsLeft = StrabismusProtocol.FIXATION_SECONDS,
-            instruction = "盯住中央红绿准星，保持约 33 厘米不动。", warning = null) }
+            instruction = "盯住中央萤火虫，保持约 ${StrabismusProtocol.DISTANCE_CM.toInt()} 厘米不动。", warning = null) }
         runTimedStep(StrabismusProtocol.FIXATION_SECONDS) { startFarFixation() }
     }
 

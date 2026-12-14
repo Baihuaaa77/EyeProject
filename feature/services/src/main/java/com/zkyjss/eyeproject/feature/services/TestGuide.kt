@@ -1,86 +1,95 @@
 package com.zkyjss.eyeproject.feature.services
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.zkyjss.eyeproject.core.designsystem.theme.*
 import com.zkyjss.eyeproject.core.ui.component.*
 
-/**
- * 测试前的方法演示卡：爱科数字人分镜演示 + 与动画同步高亮的分镜步骤 + 文字提示。
- * 示范画布只出现在准备阶段，不参与正式刺激呈现或计时。
- * 演示自动播放；系统「移除动画」时停在关键帧并展示全部步骤。
- */
+/** 准备与转场页共用同一幅面。说明随正文滚动，主操作由页面底栏承载。 */
 @Composable
-internal fun TestGuide(motion: GuideMotion, title: String, cue: String, onReady: (() -> Unit)? = null) {
+internal fun TestGuide(motion: GuideMotion, title: String, cue: String) {
     val colors = LocalEyeColors.current
     val type = LocalEyeTypography.current
-    val scene = remember(motion) { guideScene(motion) }
-    val reduced = rememberReducedMotion()
-    // 无限过渡：测试时钟能正确处理；进度只在绘制阶段读取，整卡不会每帧重组
-    val live = rememberInfiniteTransition(label = "方法演示").animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(scene.cycleMs, easing = LinearEasing)),
-        label = "演示进度"
-    )
-    val phaseProvider: () -> Float = { if (reduced) scene.keyframe else live.value }
-    val activeBeat by remember(scene, reduced) {
-        derivedStateOf { scene.beats.indexOfLast { phaseProvider() >= it.start }.coerceAtLeast(0) }
-    }
-
-    EyeSectionCard {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            EyeText(title, Modifier.fillMaxWidth(), style = type.title, color = colors.textPrimary)
-            GuideStage(scene, phaseProvider, cue, Modifier.fillMaxWidth().height(EyeControlSizes.guideStageHeight))
-            EyeText(cue, style = type.body, color = colors.textPrimary, textAlign = TextAlign.Center)
-            EyeDisclosure("演示步骤") {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    scene.beats.forEachIndexed { index, beat ->
-                        BeatRow(beat.label, active = !reduced && index == activeBeat, done = !reduced && index < activeBeat)
-                    }
-                }
-            }
-            if (onReady != null) EyeButton("准备好了", EyeButtonRole.PRIMARY, onReady, Modifier.fillMaxWidth())
-        }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        GuideIllustration(motion, cue.ifBlank { title })
+        EyeText(title, style = type.title, color = colors.textPrimary, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 8.dp))
+        if (cue.isNotBlank()) EyeText(cue, style = type.body, color = colors.textSecondary, textAlign = TextAlign.Center)
     }
 }
 
-/** 分镜行：当前步骤主色高亮、已完成步骤弱化，颜色切换有过渡。 */
 @Composable
-private fun BeatRow(label: String, active: Boolean, done: Boolean) {
+internal fun TestActions(
+    label: String,
+    onConfirm: () -> Unit,
+    enabled: Boolean = true,
+    secondary: (@Composable () -> Unit)? = null,
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        secondary?.invoke()
+        EyeButton(label, EyeButtonRole.PRIMARY, onConfirm, Modifier.fillMaxWidth(), enabled)
+    }
+}
+
+/** 无需演示动作的准备与换轮提示。 */
+@Composable
+internal fun TestStepCue(symbol: EyeGlyph, title: String, cue: String) {
     val colors = LocalEyeColors.current
     val type = LocalEyeTypography.current
-    val bg by animateColorAsState(if (active) colors.primarySoft else colors.panelBackground, tween(EyeMotion.MEDIUM), label = "分镜底色")
-    val fg by animateColorAsState(
-        when {
-            active -> colors.primary
-            done -> colors.textSecondary
-            else -> colors.textSecondary
-        },
-        tween(EyeMotion.MEDIUM),
-        label = "分镜文字色"
-    )
-    EyeText(
-        text = label,
-        style = type.body,
-        color = fg,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(EyeShapes.small)
-            .background(bg)
-            .semantics { if (active) stateDescription = "当前步骤" }
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-    )
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.height(EyeControlSizes.guideStageHeight), contentAlignment = Alignment.Center) {
+            EyeGlyphIcon(symbol, Modifier.size(112.dp), colors.primary)
+        }
+        EyeText(title, style = type.title, color = colors.textPrimary, textAlign = TextAlign.Center)
+        EyeText(cue, style = type.body, color = colors.textSecondary, textAlign = TextAlign.Center)
+    }
+}
+
+/** 静止的睁眼示意，避免用眨眼动画或视标干扰下一段。 */
+@Composable
+internal fun OpenEyeCue(text: String) {
+    val colors = LocalEyeColors.current
+    val type = LocalEyeTypography.current
+    Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.fillMaxWidth().height(EyeControlSizes.guideStageHeight)) {
+            val u = size.minDimension / 200f
+            fun point(x: Float, y: Float) = center + Offset(x * u, y * u)
+            val outline = Path().apply {
+                moveTo(center.x - 77 * u, center.y)
+                relativeCubicTo(41 * u, -59 * u, 113 * u, -59 * u, 154 * u, 0f)
+                relativeCubicTo(-41 * u, 59 * u, -113 * u, 59 * u, -154 * u, 0f)
+                close()
+            }
+            drawPath(outline, colors.panelBackground)
+            drawPath(outline, colors.primary, style = Stroke(4 * u, join = StrokeJoin.Round))
+            drawCircle(colors.primary, 31 * u)
+            drawCircle(colors.appBackground, 18 * u)
+            drawCircle(colors.textPrimary, 6 * u, point(9f, -9f))
+            for (i in -1..1) {
+                drawLine(colors.primary, point(i * 38f, -56f + i * i * 8), point(i * 46f, -71f + i * i * 10),
+                    strokeWidth = 4 * u, cap = StrokeCap.Round)
+            }
+        }
+        EyeText(text, style = type.title, color = colors.textPrimary, textAlign = TextAlign.Center)
+    }
 }
 
 /** 入口与测试准备页使用同一组爱科分镜；正式刺激不经过此组件。 */

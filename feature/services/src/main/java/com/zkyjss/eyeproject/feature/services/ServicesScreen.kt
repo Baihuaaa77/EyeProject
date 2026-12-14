@@ -146,7 +146,8 @@ fun ServicesScreen(
             EyeGlyphIcon(EyeGlyph.EYE, Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp).size(32.dp), colors.primary)
             EyeText("转转眼睛", Modifier.align(Alignment.CenterHorizontally).padding(vertical = 12.dp), style = typography.navigationTitle, color = colors.textPrimary)
         }
-        EyeDisclosure("自测方法") { DemoHero() }
+        EyeText("自测方法", Modifier.padding(top = 8.dp), style = typography.subtitle, color = colors.textPrimary)
+        DemoHero()
         Spacer(Modifier.height(24.dp))
     }
     if (restOpen) EyeOfflineSessionPage(EyeOfflineSession.REST, { restOpen = false })
@@ -187,7 +188,7 @@ private val DEMO_CLIPS = listOf(
 private const val DEMO_REPEATS = 2
 
 /**
- * 示范主卡：随机轮流演示三项自测的做法（每种连播两遍），上方是测试名称与一句做法（随示范淡入淡出）。
+ * 示范主卡：依次演示三项自测的做法（每种连播两遍），上方是测试名称与一句做法（随示范淡入淡出）。
  * 点示范区换下一个。与苹果端 DemoHeroCard 同一排版与文案；系统「移除动画」时停在关键帧。
  */
 @Composable
@@ -195,7 +196,7 @@ private fun DemoHero() {
     val colors = LocalEyeColors.current
     val typography = LocalEyeTypography.current
     val haptics = rememberEyeHaptics()
-    val order = remember { DEMO_CLIPS.shuffled() }
+    val order = DEMO_CLIPS
     val lengths = remember(order) { order.map { guideCycleMs(it.motion) * DEMO_REPEATS } }
     val total = lengths.sum()
     val reduced = rememberReducedMotion()

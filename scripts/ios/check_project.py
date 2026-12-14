@@ -60,6 +60,11 @@ score_font = root / 'core/designsystem/src/main/res/font/nunito_black.ttf'
 ios_project = (root / 'iosApp/project.yml').read_text(encoding='utf-8')
 # 两端直接打包同一份爱科分镜，避免 iOS 缺图或退回已移除的协助者遮盖场景。
 guide_images = root / 'shared/guide/res/drawable-nodpi'
+for folder, name in (('guide', 'game_sprout_lake'), ('guide', 'game_moon_forest'), ('artwork', 'game_owl_valley')):
+    background = root / 'shared' / folder / 'res/drawable-nodpi' / (name + '.jpg')
+    jpeg = background.read_bytes() if background.is_file() else b''
+    if not (jpeg.startswith(b'\xff\xd8\xff') and jpeg.endswith(b'\xff\xd9')):
+        errors.append('游戏场景底图缺失或格式错误 ' + name)
 for pose in ('open', 'blink', 'left', 'right', 'lighting_open', 'lighting_left', 'lighting_right', 'side_far', 'side_near'):
     image = guide_images / ('eyecho_guide_' + pose + '.png')
     png = image.read_bytes() if image.exists() else b''
@@ -157,7 +162,18 @@ claude_md, agents_md = root / 'CLAUDE.md', root / 'AGENTS.md'
 if not agents_md.exists() or agents_md.read_text(encoding='utf-8').replace(chr(13), '') != claude_md.read_text(encoding='utf-8').replace(chr(13), ''):
     errors.append('AGENTS.md and CLAUDE.md must have identical content')
 
+# 只核对接手入口的本地文件链接，避免扫描历史图册、研究日志和其他工作树。
+for entry in ('README.md', 'AGENTS.md', 'docs/README.md'):
+    page = root / entry
+    if not page.is_file():
+        errors.append(f'缺少项目入口 {entry}')
+        continue
+    for link in re.findall(r'\]\(([^)]+)\)', page.read_text(encoding='utf-8')):
+        target = link.partition('#')[0]
+        if target and not re.match(r'^[a-zA-Z]+:|^//', target) and not (page.parent / target).exists():
+            errors.append(f'{entry} 的本地链接失效 {link}')
+
 if errors:
-    for error in errors: print(error)
+    sys.stderr.buffer.write(('\n'.join(errors) + '\n').encode('utf-8'))
     sys.exit(1)
 print('Shared platform boundaries, theme tokens, model hash, SDK versions, iOS source inventory and agent docs passed.')

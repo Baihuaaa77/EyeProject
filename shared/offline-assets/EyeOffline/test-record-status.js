@@ -2,8 +2,8 @@
 window.createTestRecordStatus = function (save) {
   let state = 'empty';
   const messages = {
-    empty: '本次没有可保存的记录',
-    guest: '访客体验，本次记录仅在此页显示',
+    empty: '试玩不存记录',
+    guest: '试玩结果仅在本页显示',
     saved: '已保存到测试记录',
     failed: '本次记录尚未保存'
   };

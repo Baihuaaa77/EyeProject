@@ -5,12 +5,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -88,17 +86,10 @@ import kotlin.math.sin
  */
 internal enum class SproutBackdropStyle { SCENIC, CLEAN }
 
-/**
- * 准备与 40 cm 校准距离卡（极简通透版）：
- * - 单层完整阳光湖景草坪，无画中画套娃边框；
- * - 顶部精简标题 + 合并后的实时距离状态胶囊；
- * - 中央留出充足呼吸空间呈现立体花盆小芽与眨眼小露；
- * - 底部仅留一条轻盈磨砂校准条（40cm 甜区游标 + 图文一句「可手持，也可放立桌上」）。
- */
+/** 准备时以小芽状态回应测距，数值和远近提示只由页面距离条显示。 */
 @Composable
 internal fun SproutSetupCard(
     title: String,
-    subtitle: String,
     distanceCm: Float,
     targetCm: Float = 40f,
     toleranceCm: Float = 5f,
@@ -117,22 +108,6 @@ internal fun SproutSetupCard(
         )
     }
     val inRange = faceDetected && distanceCm > 0f && abs(distanceCm - targetCm) <= toleranceCm
-    val statusChipText = when {
-        !faceDetected || distanceCm <= 0f -> "请保持约 ${targetCm.toInt()} cm · 检测中…"
-        inRange -> "${distanceCm.toInt()} cm · 距离正好"
-        distanceCm < targetCm - toleranceCm -> "${distanceCm.toInt()} cm · 请拿远一点至 ${targetCm.toInt()} cm"
-        else -> "${distanceCm.toInt()} cm · 请拿近一点至 ${targetCm.toInt()} cm"
-    }
-    val targetRatio = if (faceDetected && distanceCm > 0f) {
-        ((distanceCm - 20f) / 40f).coerceIn(0.06f, 0.94f)
-    } else 0.5f
-    val smoothRatio by animateFloatAsState(
-        targetValue = targetRatio,
-        animationSpec = if (reducedMotion) tween(0) else spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-        label = "校准游标",
-    )
-    val sweetCenter = ((targetCm - 20f) / 40f).coerceIn(0.2f, 0.8f)
-    val sweetHalf = (toleranceCm / 40f).coerceIn(0.06f, 0.22f)
 
     Box(
         modifier
@@ -145,15 +120,12 @@ internal fun SproutSetupCard(
             ),
     ) {
         // 单层开阔完整湖景 + 立体花盆小芽 + 水滴精灵「小露」
-        Canvas(
-            Modifier
-                .matchParentSize()
-                .semantics { contentDescription = "$title，${subtitle.ifEmpty { statusChipText }}" },
+        LandscapeCanvas(GameLandscape.BANK,
+            Modifier.matchParentSize(),
         ) {
-            drawSproutBackdrop(style = SproutBackdropStyle.SCENIC, wave = bob)
             val w = size.width
             val h = size.height
-            val sc = (min(w, h) / 260f).coerceIn(0.95f, 1.32f)
+            val sc = (min(w, h) / 260f).coerceIn(0.95f * density, 1.32f * density)
             drawPottedSprout(
                 center = Offset(w * 0.44f, h * 0.69f),
                 scale = sc,
@@ -187,166 +159,15 @@ internal fun SproutSetupCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // 顶部极简标题 + 合并后的实时距离胶囊
-            Box(
-                Modifier
-                    .clip(EyeShapes.chip)
-                    .background(EyeGamePalette.Sprout.glassSurface.copy(alpha = 0.36f))
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-            ) {
-                EyeText(title, style = typography.title, color = EyeGamePalette.Sprout.cloudWhite, textAlign = TextAlign.Center)
-            }
-            Row(
-                Modifier
-                    .clip(EyeShapes.chip)
+            EyeText(
+                title, style = typography.title, color = EyeGamePalette.Sprout.cloudWhite,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.clip(EyeShapes.chip)
                     .background(EyeGamePalette.Sprout.glassSurface.copy(alpha = 0.72f))
-                    .border(
-                        1.dp,
-                        if (inRange) EyeGamePalette.Sprout.badgeStable.copy(alpha = 0.65f) else EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.25f),
-                        EyeShapes.chip,
-                    )
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (inRange) EyeGamePalette.Sprout.badgeStable else EyeGamePalette.Sprout.dropLight),
-                )
-                EyeText(
-                    statusChipText,
-                    style = typography.caption,
-                    color = if (inRange) EyeGamePalette.Sprout.leafHighlight else EyeGamePalette.Sprout.cloudWhite,
-                )
-            }
-
-            // 中央留白展示清爽湖景与花盆小芽
-            Spacer(Modifier.height(148.dp))
-
-            // 底部单层轻量磨砂校准条（干净无冗余文字）
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(EyeShapes.large)
-                    .background(EyeGamePalette.Sprout.glassSurface.copy(alpha = 0.76f))
-                    .border(0.8.dp, EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.22f), EyeShapes.large)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Canvas(Modifier.fillMaxWidth().height(18.dp)) {
-                    val trackY = size.height * 0.5f
-                    val trackH = 7.dp.toPx()
-                    drawRoundRect(
-                        color = EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.22f),
-                        topLeft = Offset(0f, trackY - trackH / 2f),
-                        size = Size(size.width, trackH),
-                        cornerRadius = CornerRadius(trackH / 2f),
-                    )
-                    val sweetLeft = (sweetCenter - sweetHalf).coerceIn(0f, 1f) * size.width
-                    val sweetRight = (sweetCenter + sweetHalf).coerceIn(0f, 1f) * size.width
-                    drawRoundRect(
-                        color = EyeGamePalette.Sprout.badgeStable.copy(alpha = if (inRange) 0.62f else 0.36f),
-                        topLeft = Offset(sweetLeft, trackY - trackH / 2f),
-                        size = Size((sweetRight - sweetLeft).coerceAtLeast(8f), trackH),
-                        cornerRadius = CornerRadius(trackH / 2f),
-                    )
-                    drawRoundRect(
-                        brush = Brush.horizontalGradient(
-                            listOf(
-                                EyeGamePalette.Sprout.dropBlue,
-                                if (inRange) EyeGamePalette.Sprout.badgeStable else EyeGamePalette.Sprout.dropLight,
-                            ),
-                        ),
-                        topLeft = Offset(0f, trackY - trackH / 2f),
-                        size = Size((size.width * smoothRatio).coerceAtLeast(trackH), trackH),
-                        cornerRadius = CornerRadius(trackH / 2f),
-                    )
-                    val knobX = size.width * smoothRatio
-                    if (inRange) {
-                        val pulse = (bob * 2f) % 1f
-                        drawCircle(
-                            color = EyeGamePalette.Sprout.badgeStable.copy(alpha = (1f - pulse) * 0.55f),
-                            radius = (7.5f + pulse * 8f).dp.toPx(),
-                            center = Offset(knobX, trackY),
-                            style = Stroke(1.6.dp.toPx()),
-                        )
-                    }
-                    drawCircle(EyeGamePalette.Sprout.cloudWhite, 6.5.dp.toPx(), Offset(knobX, trackY))
-                    drawCircle(
-                        if (inRange) EyeGamePalette.Sprout.badgeStable else EyeGamePalette.Sprout.dropBlue,
-                        4.dp.toPx(),
-                        Offset(knobX, trackY),
-                    )
-                }
-
-                // 一行紧凑图文：左右小图标 + 一句「可手持，也可放立桌上」
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PostureMiniIcon(isStand = false, wave = bob)
-                    EyeText("可手持，也可放立桌上", style = typography.caption, color = EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.90f))
-                    PostureMiniIcon(isStand = true, wave = bob)
-                }
-            }
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            Spacer(Modifier.height(160.dp))
         }
-    }
-}
-
-@Composable
-private fun PostureMiniIcon(isStand: Boolean, wave: Float) {
-    Canvas(Modifier.size(22.dp)) {
-        val w = size.width
-        val h = size.height
-        val phoneW = w * 0.44f
-        val phoneH = h * 0.66f
-        val phoneL = (w - phoneW) * 0.5f
-        val phoneT = h * 0.18f
-        if (isStand) {
-            drawLine(
-                EyeGamePalette.Sprout.dropLight.copy(alpha = 0.65f),
-                Offset(w * 0.14f, h * 0.88f),
-                Offset(w * 0.86f, h * 0.88f),
-                strokeWidth = 1.6.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-            drawLine(
-                EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.78f),
-                Offset(phoneL + phoneW, phoneT + phoneH * 0.48f),
-                Offset(w * 0.82f, h * 0.86f),
-                strokeWidth = 1.6.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-            drawSproutPlant(Offset(w * 0.5f, phoneT + 1f), s = 0.16f, growthStage = 1, wilted = false, wave = wave)
-        } else {
-            drawRoundRect(
-                EyeGamePalette.Sprout.potHighlight.copy(alpha = 0.90f),
-                topLeft = Offset(phoneL - 3.5.dp.toPx(), phoneT + phoneH * 0.36f),
-                size = Size(4.dp.toPx(), phoneH * 0.44f),
-                cornerRadius = CornerRadius(2.dp.toPx()),
-            )
-            drawRoundRect(
-                EyeGamePalette.Sprout.potHighlight.copy(alpha = 0.90f),
-                topLeft = Offset(phoneL + phoneW - 0.5.dp.toPx(), phoneT + phoneH * 0.36f),
-                size = Size(4.dp.toPx(), phoneH * 0.44f),
-                cornerRadius = CornerRadius(2.dp.toPx()),
-            )
-        }
-        drawRoundRect(
-            EyeGamePalette.Sprout.arrowDark,
-            topLeft = Offset(phoneL, phoneT),
-            size = Size(phoneW, phoneH),
-            cornerRadius = CornerRadius(2.5.dp.toPx()),
-        )
-        drawRoundRect(
-            EyeGamePalette.Sprout.skyCleanTop,
-            topLeft = Offset(phoneL + 1.5.dp.toPx(), phoneT + 2.dp.toPx()),
-            size = Size(phoneW - 3.dp.toPx(), phoneH - 4.dp.toPx()),
-            cornerRadius = CornerRadius(1.5.dp.toPx()),
-        )
     }
 }
 
@@ -460,14 +281,14 @@ internal fun SproutWateringAnswerPad(
     val headlineColor = EyeGamePalette.Sprout.arrowDark
     val statusText = when {
         wt < 0.98f -> when (growthStage) {
-            4 -> "浇水成功 +1！健康小雏菊盛开啦"
-            3 -> "浇水成功 +1！小芽已经含苞待放"
-            else -> "浇水成功 +1！小芽喝饱水正在长高"
+            4 -> "小雏菊开花啦！"
+            3 -> "小芽长出花苞啦！"
+            else -> "小芽长高啦！"
         }
-        et < 0.98f -> "水滴蒸发啦，看清 E 开口方向再浇水"
-        lastAnswerCorrect == true -> "已成功浇水 $correctCount 滴 · 全部通关小芽会开花"
-        lastAnswerCorrect == false -> "水滴蒸发了，稳住视线看清方向再答"
-        else -> "答对浇水让小芽长大 · 可手持或放立桌上"
+        et < 0.98f -> "看清 E 的开口再选"
+        lastAnswerCorrect == true -> "已浇水 $correctCount 滴"
+        lastAnswerCorrect == false -> "看清 E 的开口再选"
+        else -> "答对就能浇水"
     }
     val extra = rememberStageExtra()
 
@@ -494,23 +315,22 @@ internal fun SproutWateringAnswerPad(
             Modifier
                 .testTag("optotype-surround")
                 .fillMaxWidth()
-                .heightIn(min = maxOf(296.dp, ringDiameter(size) + 190.dp) + extra * 0.4f)
                 .clip(EyeShapes.hero)
                 .border(if (!distanceInRange || wt < 0.95f) 1.6.dp else 1.dp, stageBorderColor, EyeShapes.hero),
         ) {
             // 底层高保真风景 + 浇水喷泉 + 水花星环 + 蒸发白雾 + 成长小芽画布
-            Canvas(
+            LandscapeCanvas(if (isClean) GameLandscape.CLEAN else GameLandscape.LAKE,
                 Modifier
                     .matchParentSize()
                     .semantics { contentDescription = "小芽浇水视标挑战舞台，已浇水 $correctCount 滴" },
             ) {
                 val cw = this.size.width
                 val ch = this.size.height
-                drawSproutBackdrop(style = style, wave = wave)
+                if (isClean) drawCleanLake(wave)
 
-                val sproutCenter = Offset(cw * (if (isClean) 0.50f else 0.42f) + wiltShake, ch * 0.875f)
-                val sproutScale = (min(cw, ch) / 302f).coerceIn(0.82f, 1.32f)
-                val mascotCenter = Offset(cw * 0.78f, ch * 0.835f + sin(wave * 2f * PI.toFloat()) * 3f)
+                val sproutCenter = Offset(cw * (if (isClean) 0.50f else 0.32f) + wiltShake, ch * 0.86f)
+                val sproutScale = (min(cw, ch) / 302f).coerceIn(0.82f * density, 1.32f * density)
+                val mascotCenter = Offset(cw * 0.78f, ch * 0.787f + sin(wave * 2f * PI.toFloat()) * 3f)
 
                 if (isClean) {
                     drawLakeIslandSprout(
@@ -547,7 +367,7 @@ internal fun SproutWateringAnswerPad(
 
                 // ===== 1. 电影级浇水动画（答对时播放 1.20 秒） =====
                 if (wt < 0.99f) {
-                    val targetSoil = Offset(sproutCenter.x, sproutCenter.y - 24.dp.toPx() * sproutScale)
+                    val targetSoil = Offset(sproutCenter.x, sproutCenter.y - 24f * sproutScale)
                     if (isClean) {
                         val fallT = (wt / 0.52f).coerceIn(0f, 1f)
                         if (wt < 0.55f) {
@@ -703,8 +523,11 @@ internal fun SproutWateringAnswerPad(
                 val fade = sin(lift * PI.toFloat()).coerceIn(0f, 1f)
                 Row(
                     Modifier
-                        .align(Alignment.BottomCenter)
-                        .offset(x = if (isClean) 64.dp else 48.dp, y = (-98 - lift * 24).dp)
+                        .align(if (isClean) Alignment.BottomEnd else Alignment.BottomCenter)
+                        .offset(
+                            x = if (isClean) (-6).dp else 32.dp,
+                            y = if (isClean) (-58 - lift * 12).dp else (-86 - lift * 10).dp,
+                        )
                         .graphicsLayer { alpha = fade }
                         .clip(EyeShapes.chip)
                         .background(
@@ -727,8 +550,11 @@ internal fun SproutWateringAnswerPad(
                 val fade = sin(lift * PI.toFloat()).coerceIn(0f, 1f)
                 Box(
                     Modifier
-                        .align(Alignment.BottomCenter)
-                        .offset(x = if (isClean) 64.dp else 44.dp, y = (-96 - lift * 20).dp)
+                        .align(if (isClean) Alignment.BottomEnd else Alignment.BottomCenter)
+                        .offset(
+                            x = if (isClean) (-6).dp else 32.dp,
+                            y = if (isClean) (-58 - lift * 12).dp else (-86 - lift * 10).dp,
+                        )
                         .graphicsLayer { alpha = fade }
                         .clip(EyeShapes.chip)
                         .background(EyeGamePalette.Sprout.cardSoilBase.copy(alpha = 0.88f))
@@ -743,89 +569,96 @@ internal fun SproutWateringAnswerPad(
             Column(
                 Modifier
                     .fillMaxWidth()
+                    .heightIn(min = maxOf(296.dp, ringDiameter(size) + 190.dp) + extra * 0.4f)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(
+                Column(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Row(
-                            Modifier
-                                .clip(EyeShapes.chip)
-                                .background(if (distanceInRange) EyeGamePalette.Sprout.badgeStable else EyeGamePalette.Sprout.blurAmber)
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(EyeGamePalette.Sprout.cloudWhite))
-                            EyeText(stageBadge, style = typography.chip, color = EyeGamePalette.Sprout.cloudWhite)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier
+                                    .clip(EyeShapes.chip)
+                                    .background(if (distanceInRange) EyeGamePalette.Sprout.badgeStable else EyeGamePalette.Sprout.blurAmber)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(EyeGamePalette.Sprout.cloudWhite))
+                                EyeText(stageBadge, style = typography.chip, color = EyeGamePalette.Sprout.cloudWhite)
+                            }
+                            Box(
+                                Modifier
+                                    .clip(EyeShapes.chip)
+                                    .background(EyeGamePalette.Sprout.glassSurface.copy(alpha = 0.74f))
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                            ) {
+                                EyeText("已浇 $correctCount 滴", style = typography.caption, color = EyeGamePalette.Sprout.dropLight)
+                            }
                         }
                         Box(
                             Modifier
                                 .clip(EyeShapes.chip)
                                 .background(EyeGamePalette.Sprout.glassSurface.copy(alpha = 0.74f))
-                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                                .border(1.dp, EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.35f), EyeShapes.chip)
+                                .clickable(role = Role.Button) {
+                                    style = if (isClean) SproutBackdropStyle.SCENIC else SproutBackdropStyle.CLEAN
+                                }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
                         ) {
-                            EyeText("已浇 $correctCount 滴", style = typography.caption, color = EyeGamePalette.Sprout.dropLight)
+                            EyeText(
+                                if (isClean) "切湖景背景" else "切清爽背景",
+                                style = typography.caption,
+                                color = EyeGamePalette.Sprout.cloudWhite,
+                            )
                         }
                     }
-                    Box(
-                        Modifier
-                            .clip(EyeShapes.chip)
-                            .background(EyeGamePalette.Sprout.glassSurface.copy(alpha = 0.74f))
-                            .border(1.dp, EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.35f), EyeShapes.chip)
-                            .clickable(role = Role.Button) {
-                                style = if (isClean) SproutBackdropStyle.SCENIC else SproutBackdropStyle.CLEAN
-                            }
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        EyeText(
-                            if (isClean) "切湖景背景" else "切清爽背景",
-                            style = typography.caption,
-                            color = EyeGamePalette.Sprout.cloudWhite,
+
+                    // 清爽模式顶部蓝金渐变稳定光条（还原图 6 顶部）；湖景模式展示 5 阶小芽成长里程碑轨
+                    if (isClean) {
+                        CleanDistanceBar(targetDistanceCm = targetDistanceCm, stable = distanceInRange)
+                    } else {
+                        SproutGrowthMilestoneStrip(
+                            growthStage = growthStage,
+                            streak = effectiveStreak,
                         )
                     }
+
+                    if (stageHeadline.isNotEmpty()) {
+                        EyeText(
+                            stageHeadline,
+                            style = typography.subtitle,
+                            color = headlineColor,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+
+                    // 中央视标区：按专家建议采用与标准版一致的纯白高对比留白圆环 + 黑字 E（零手指遮挡、对比度稳定）
+                    Box(
+                        Modifier.padding(top = 2.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        FramedOptotype(direction = direction, size = size, visible = visible)
+                    }
+
+                    // 清爽模式视标下方精密临床标尺刻度（还原图 6：`||||||||| 40cm`）
+                    if (isClean) {
+                        CleanRulerTicks(distanceCm = targetDistanceCm)
+                    }
+
+                    Spacer(Modifier.height(if (isClean) 79.dp else 87.dp))
                 }
 
-                // 清爽模式顶部蓝金渐变稳定光条（还原图 6 顶部）；湖景模式展示 5 阶小芽成长里程碑轨
-                if (isClean) {
-                    CleanDistanceBar(targetDistanceCm = targetDistanceCm, stable = distanceInRange)
-                } else {
-                    SproutGrowthMilestoneStrip(
-                        growthStage = growthStage,
-                        streak = effectiveStreak,
-                    )
-                }
-
-                if (stageHeadline.isNotEmpty()) {
-                    EyeText(
-                        stageHeadline,
-                        style = typography.subtitle,
-                        color = headlineColor,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-
-                // 中央视标区：按专家建议采用与标准版一致的纯白高对比留白圆环 + 黑字 E（零手指遮挡、对比度稳定）
-                Box(
-                    Modifier.padding(top = 2.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    FramedOptotype(direction = direction, size = size, visible = visible)
-                }
-
-                // 清爽模式视标下方精密临床标尺刻度（还原图 6：`||||||||| 40cm`）
-                if (isClean) {
-                    CleanRulerTicks(distanceCm = targetDistanceCm)
-                }
-
-                Spacer(Modifier.height(if (isClean) 74.dp else 82.dp))
-
-                // 底部轻量状态条（流式置于最底端，彻底杜绝上下裁切）
+                // 舞台随屏幕增高时，额外留白给角色，底部提示始终贴边。
                 Box(
                     Modifier
                         .clip(EyeShapes.chip)
@@ -1047,9 +880,9 @@ private fun SolidDirectionArrowButton(
 }
 
 /**
- * 第二关「67cm 慢慢靠近」移近法互动舞台（高度还原设计图 4 并强化趣味互动）：
+ * 第二关「慢慢靠近」移近法互动舞台（高度还原设计图 4 并强化趣味互动）：
  * - 顶部深蓝玻璃态距离航迹条（`起始 67cm ──💧── 当前 54cm`）+ 发光水滴游标；
- * - 实时距离驱动：随着手机从 67cm 靠近，水滴精灵「小露」捧着发光水滴一步步走向青苔小芽送水，并飘出柔和水露粒子；速度偏快时泛起琥珀提示涟漪；
+ * - 实时距离驱动：随着手机从实测起点靠近，水滴精灵「小露」捧着发光水滴一步步走向青苔小芽送水，并飘出柔和水露粒子；速度偏快时泛起琥珀提示涟漪；
  * - 点击「持续模糊，点这里」：立刻回调 [onBlur] 记录近点，同时触发**小芽缺水轻垂萎蔫 + 蒸气浮起 + 模糊点打卡气泡**（严格呼应「持续模糊 = 小芽缺水萎蔫」）。
  */
 @Composable
@@ -1098,7 +931,7 @@ internal fun SproutPushUpStage(
     val fastSpeed = (speedCmPerSec ?: 0f) > 3.2f
     val steadySpeed = (speedCmPerSec ?: 0f) in 0.25f..3.2f
     val speedText = when {
-        speedCmPerSec == null || speedCmPerSec <= 0.15f -> "速度提示：缓慢平稳靠近（建议约 1–2 cm/s）"
+        speedCmPerSec == null || speedCmPerSec <= 0.15f -> "缓慢匀速移动"
         fastSpeed -> "速度偏快：约 ${"%.1f".format(speedCmPerSec)} cm/s，请慢一点"
         else -> "速度正常：约 ${"%.1f".format(speedCmPerSec)} cm/s"
     }
@@ -1106,7 +939,7 @@ internal fun SproutPushUpStage(
     val isWilting = wiltPhase > 0.02f
     val wiltStrength = if (isWilting) sin(wiltPhase.coerceIn(0f, 1f) * PI.toFloat()).coerceAtLeast(if (previewWiltPhase != null) 0.78f else 0f) else 0f
     val isClean = style == SproutBackdropStyle.CLEAN
-    val textColor = if (isClean) EyeGamePalette.Sprout.arrowDark else EyeGamePalette.Sprout.cloudWhite
+    val textColor = EyeGamePalette.Sprout.arrowDark
     val extra = rememberStageExtra()
 
     Column(
@@ -1129,17 +962,17 @@ internal fun SproutPushUpStage(
                     shape = EyeShapes.hero,
                 ),
         ) {
-            Canvas(
+            LandscapeCanvas(if (isClean) GameLandscape.CLEAN else GameLandscape.APPROACH,
                 Modifier
                     .matchParentSize()
                     .semantics { contentDescription = "慢慢靠近移近法小芽湖景舞台" },
             ) {
                 val cw = this.size.width
                 val ch = this.size.height
-                drawSproutBackdrop(style = style, wave = wave, zoom = progress * 0.06f)
+                if (isClean) drawCleanLake(wave)
 
-                val sproutC = Offset(cw * 0.46f, ch * 0.69f)
-                val sproutScale = (min(cw, ch) / 302f).coerceIn(0.80f, 1.22f)
+                val sproutC = Offset(cw * 0.46f, ch * 0.70f)
+                val sproutScale = (min(cw, ch) / 302f).coerceIn(0.80f * density, 1.02f * density)
                 val plantStage = if (progress > 0.65f && !isWilting) 3 else 2
 
                 drawLakeIslandSprout(
@@ -1202,8 +1035,8 @@ internal fun SproutPushUpStage(
                 val lift = sin(wiltPhase.coerceIn(0f, 1f) * PI.toFloat()).coerceAtLeast(if (previewWiltPhase != null) 0.9f else 0f)
                 Box(
                     Modifier
-                        .align(Alignment.BottomCenter)
-                        .offset(y = (-132 - lift * 16).dp)
+                        .align(Alignment.BottomStart)
+                        .offset(x = 8.dp, y = (-132 - lift * 16).dp)
                         .graphicsLayer { alpha = lift }
                         .clip(EyeShapes.chip)
                         .background(EyeGamePalette.Sprout.cardSoilBase.copy(alpha = 0.88f))
@@ -1282,21 +1115,12 @@ internal fun SproutPushUpStage(
                     }
                 }
 
-                Box(
-                    Modifier
-                        .clip(EyeShapes.chip)
-                        .background(
-                            if (isClean) Color.Transparent
-                            else EyeGamePalette.Sprout.glassSurface.copy(alpha = 0.44f),
-                        )
-                        .padding(horizontal = 12.dp, vertical = 3.dp),
-                ) {
-                    EyeText("第二关 | ${startVal.toInt()}cm 慢慢靠近 · $roundLabel", style = typography.subtitle, color = textColor, textAlign = TextAlign.Center)
-                }
+                EyeText(roundLabel, style = typography.subtitle, color = textColor, textAlign = TextAlign.Center)
 
-                // 中央对焦角框 + 精确物理尺寸 E 字视标
+                // 额外高度按山脊与湖岸的比例分配，长屏上也让视标落在浅色天空、按钮留在角色下方。
                 Box(
                     Modifier
+                        .padding(top = extra * 0.4f)
                         .testTag("optotype-surround")
                         .size(maxOf(114.dp, size + 36.dp)),
                     contentAlignment = Alignment.Center,
@@ -1304,20 +1128,8 @@ internal fun SproutPushUpStage(
                     Canvas(Modifier.fillMaxSize()) {
                         val cw = this.size.width
                         val ch = this.size.height
-                        if (!isClean) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    0f to EyeGamePalette.Sprout.glassSurface.copy(alpha = 0.26f),
-                                    0.8f to Color.Transparent,
-                                ),
-                            )
-                        }
-                        val pulse = 0.72f + 0.24f * sin(wave * 2f * PI.toFloat())
-                        val c = when {
-                            isClean -> EyeGamePalette.Sprout.arrowDark.copy(alpha = 0.50f)
-                            fastSpeed -> EyeGamePalette.Sprout.daisyCenter.copy(alpha = pulse)
-                            else -> EyeGamePalette.Sprout.cloudWhite.copy(alpha = pulse)
-                        }
+                        // 视标周围不叠阴影或呼吸光，速度反馈留在场景边框和下方提示。
+                        val c = textColor.copy(alpha = 0.5f)
                         val len = 18.dp.toPx()
                         val st = 2.6.dp.toPx()
                         drawLine(c, Offset(0f, 0f), Offset(len, 0f), st, StrokeCap.Round)
@@ -1333,7 +1145,7 @@ internal fun SproutPushUpStage(
                         TumblingE(
                             direction = 0,
                             size = size,
-                            color = if (isClean) EyeGamePalette.Sprout.optotypeInk else EyeGamePalette.Sprout.cloudWhite,
+                            color = EyeGamePalette.Sprout.optotypeInk,
                             modifier = Modifier.testTag("answer-optotype"),
                         )
                     }
@@ -1344,21 +1156,20 @@ internal fun SproutPushUpStage(
                         .clip(EyeShapes.chip)
                         .background(
                             if (isClean) Color.Transparent
-                            else EyeGamePalette.Sprout.glassSurface.copy(alpha = 0.42f),
+                            else EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.76f),
                         )
                         .padding(horizontal = 10.dp, vertical = 2.dp),
                 ) {
                     EyeText(
-                        "像给小芽送水一样，慢慢把手机靠近脸",
+                        "看着 E 慢慢移近，模糊时停一下",
                         style = typography.caption,
                         color = textColor.copy(alpha = 0.96f),
                         textAlign = TextAlign.Center,
                     )
                 }
 
-                Spacer(Modifier.height(66.dp))
-
-                EyeText("努力后仍看不清，就停下", style = typography.caption, color = EyeGamePalette.Sprout.cloudWhite)
+                // 留出完整的湖岸空间，避免小芽或水滴挡住视标和提示。
+                Spacer(Modifier.height(96.dp + extra * 0.6f))
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -1420,10 +1231,7 @@ internal fun SproutPushUpStage(
     }
 }
 
-/**
- * 老视移近法起跑准备趣味卡（替代纯文本准备区）：
- * 展示湖景起跑标尺（≥45cm 解锁起跑）、遮眼引导与小露热身跃动。
- */
+/** 移近前显示遮眼提示，只有实测过近时才补充纠正动作。 */
 @Composable
 internal fun SproutPushUpReadyCard(
     roundText: String,
@@ -1457,19 +1265,19 @@ internal fun SproutPushUpReadyCard(
                 shape = EyeShapes.hero,
             ),
     ) {
-        Canvas(Modifier.matchParentSize()) {
-            drawSproutBackdrop(style = SproutBackdropStyle.SCENIC, wave = wave)
+        LandscapeCanvas(GameLandscape.LAKE, Modifier.matchParentSize()) {
             drawPottedSprout(
-                center = Offset(size.width * 0.24f, size.height * 0.90f),
-                scale = (min(size.width, size.height) / 215f).coerceIn(0.68f, 1.05f),
+                // 锚定提示卡底部的留白，文案换行时不放大枝叶。
+                center = Offset(size.width * 0.24f, size.height - 13.dp.toPx()),
+                scale = 0.66f * density,
                 growthStage = 2,
                 wilted = false,
                 wave = wave,
                 bounce = if (ready) 1f + 0.05f * sin(wave * 4f * PI.toFloat()) else 1f,
             )
             drawDropletMascot(
-                center = Offset(size.width * 0.80f, size.height * 0.84f + sin(wave * 2f * PI.toFloat()) * 4f),
-                radius = min(size.width, size.height) * 0.13f,
+                center = Offset(size.width * 0.80f, size.height - 35.dp.toPx() + sin(wave * 2f * PI.toFloat()) * 3.dp.toPx()),
+                radius = 23.dp.toPx(),
                 cheer = if (ready) 0.40f else 0.08f,
                 wave = wave,
                 holdingDrop = true,
@@ -1505,16 +1313,15 @@ internal fun SproutPushUpReadyCard(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                EyeText(cueText, style = typography.body, color = EyeGamePalette.Sprout.cloudWhite, textAlign = TextAlign.Center)
-                EyeText(
-                    if (distanceOk) "起跑距离已达标（≥ ${minStartCm.toInt()}cm），可以开始送水啦"
-                    else "先把手机拉远到 ${minStartCm.toInt()}cm 以外解锁起跑",
-                    style = typography.caption,
-                    color = if (distanceOk) EyeGamePalette.Sprout.leafHighlight else EyeGamePalette.Sprout.daisyCenter,
-                    textAlign = TextAlign.Center,
-                )
+                EyeText(cueText, style = typography.subtitle, color = EyeGamePalette.Sprout.cloudWhite, textAlign = TextAlign.Center)
+                if (distanceCm > 0f && !distanceOk) {
+                    EyeText(
+                        "请把手机移远一点", style = typography.bodySecondary,
+                        color = EyeGamePalette.Sprout.daisyCenter, textAlign = TextAlign.Center,
+                    )
+                }
             }
-            Spacer(Modifier.height(56.dp))
+            Spacer(Modifier.height(64.dp))
         }
     }
 }
@@ -1542,17 +1349,16 @@ internal fun SproutCoverWaitCard(
             .clip(EyeShapes.large)
             .border(1.dp, EyeGamePalette.Sprout.dropLight.copy(alpha = 0.42f), EyeShapes.large),
     ) {
-        Canvas(Modifier.matchParentSize()) {
-            drawSproutBackdrop(style = SproutBackdropStyle.SCENIC, wave = wave)
+        LandscapeCanvas(GameLandscape.LAKE, Modifier.matchParentSize()) {
             drawPottedSprout(
                 center = Offset(size.width * 0.28f, size.height * 0.88f),
-                scale = (min(size.width, size.height) / 200f).coerceIn(0.65f, 0.95f),
+                scale = (min(size.width, size.height) / 200f).coerceIn(0.65f * density, 0.95f * density),
                 growthStage = 1,
                 wilted = false,
                 wave = wave,
             )
             drawDropletMascot(
-                center = Offset(size.width * 0.74f, size.height * 0.82f + sin(wave * 2f * PI.toFloat()) * 3f),
+                center = Offset(size.width * 0.74f, size.height * 0.78f + sin(wave * 2f * PI.toFloat()) * 3.dp.toPx()),
                 radius = min(size.width, size.height) * 0.14f,
                 cheer = 0.16f,
                 wave = wave,
@@ -1584,7 +1390,7 @@ internal fun SproutCoverWaitCard(
  * 干眼/老视自测完成 · 小芽开花 / 缺水动态结果卡（高度还原设计图 5 并升级绽放动画）：
  * - 入场播放 1.1s 花瓣舒展绽放与阳光光晕；
  * - 健康/通关：12 瓣白雏菊微风摇曳 + 暖金小蝴蝶绕花翩飞 + 小露欢呼鼓掌；
- * - 高风险/无效：小芽缺水微垂 + 淡淡蒸气，配暖心护眼提示；
+ * - 高风险：小芽缺水微垂 + 淡淡蒸气，配暖心护眼提示；
  * - 下方采用立体陶土/深棕底座 + 奶油信纸叠层结果卡片与分享标语。
  */
 @Composable
@@ -1596,18 +1402,20 @@ internal fun SproutBloomResultCard(
 ) {
     val typography = LocalEyeTypography.current
     val reducedMotion = rememberReducedMotion()
-    val wilted = !report.valid || report.level == ScreeningRiskLevel.HIGH
-    val bloomed = report.valid && (report.level == ScreeningRiskLevel.LOW || report.level == ScreeningRiskLevel.UNCERTAIN)
+    // 数据不足时只显示重测原因，不用萎蔫图代替结论。
+    if (!report.valid) return
+    val wilted = report.level == ScreeningRiskLevel.HIGH
+    val bloomed = report.level == ScreeningRiskLevel.LOW || report.level == ScreeningRiskLevel.UNCERTAIN
     val growthStage = when {
         bloomed -> 4
         wilted -> 1
         else -> 3
     }
-    val isPresbyopia = testTitle.contains("老视")
-    val growthMessage = when {
-        bloomed -> "小芽喝饱水，开出了健康小雏菊！"
-        wilted -> if (isPresbyopia) "小芽有点缺水，注意适度用眼并及时验光" else "小芽有点缺水萎蔫，记得多眨眼与及时护眼休息"
-        else -> if (isPresbyopia) "小芽正在积蓄水分，平时注意定时远眺放松调节" else "小芽正在积蓄水分，平时注意定时远眺与润眼"
+    // 小芽卡只描述参与情况，评估和建议由上方报告统一呈现。
+    val growthMessage = when (report.level) {
+        ScreeningRiskLevel.UNCERTAIN -> "已完成本轮，建议再测一次"
+        ScreeningRiskLevel.LOW -> "小芽喝饱水，开出了小雏菊！"
+        else -> "谢谢你陪小芽完成这次自测"
     }
 
     val bloomAnim = remember(testTitle, report.level) { Animatable(if (reducedMotion) 1f else 0.2f) }
@@ -1637,13 +1445,11 @@ internal fun SproutBloomResultCard(
             .clip(EyeShapes.hero)
             .border(1.2.dp, EyeGamePalette.Sprout.skySunWarm.copy(alpha = 0.55f), EyeShapes.hero),
     ) {
-        Canvas(
+        LandscapeCanvas(GameLandscape.BLOOM,
             Modifier
                 .matchParentSize()
                 .semantics { contentDescription = "$testTitle，$growthMessage" },
-        ) {
-            drawSproutBackdrop(style = SproutBackdropStyle.SCENIC, wave = wave)
-        }
+        )
         Column(
             Modifier
                 .fillMaxWidth()
@@ -1679,7 +1485,7 @@ internal fun SproutBloomResultCard(
                 }
                 drawPottedSprout(
                     center = Offset(centerX, baseY),
-                    scale = 1.14f,
+                    scale = 1.14f * density,
                     growthStage = growthStage,
                     wilted = wilted,
                     wave = wave,
@@ -1728,7 +1534,7 @@ internal fun SproutBloomResultCard(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = 10.dp, end = 10.dp, top = 10.dp)
+                        .padding(10.dp)
                         .clip(EyeShapes.medium)
                         .background(EyeGamePalette.Sprout.cardCream)
                         .border(0.8.dp, EyeGamePalette.Sprout.potHighlight.copy(alpha = 0.32f), EyeShapes.medium)
@@ -1737,24 +1543,18 @@ internal fun SproutBloomResultCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     EyeText(
-                        "${report.badge} · ${report.title}",
-                        style = typography.subtitle,
-                        color = EyeGamePalette.Sprout.cardSoilBase,
-                        textAlign = TextAlign.Center,
-                    )
-                    EyeText(
                         growthMessage,
                         style = typography.bodySecondary,
                         color = EyeGamePalette.Sprout.soilDark,
                         textAlign = TextAlign.Center,
                     )
                 }
-                EyeText(
+                if (report.level == ScreeningRiskLevel.LOW) EyeText(
                     "我完成了${testTitle.removeSuffix("完成")}，你也来试试？",
                     style = typography.caption,
                     color = EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.94f),
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                 )
             }
         }
@@ -1765,288 +1565,58 @@ internal fun SproutBloomResultCard(
 // 高保真治愈系自然风景 + 立体花盆小芽 + 水滴精灵「小露」矢量绘制引擎
 // ============================================================================
 
-internal fun DrawScope.drawSproutBackdrop(
-    style: SproutBackdropStyle,
-    wave: Float,
-    zoom: Float = 0f,
-) {
+private fun DrawScope.drawCleanLake(wave: Float) {
     val w = size.width
     val h = size.height
-    if (style == SproutBackdropStyle.CLEAN) {
-        // 图 6 清爽高对比晴空风：上方 67% 极净淡蓝晴空 + 柔和山雾 + 静谧碧湖与山影
-        drawRect(
-            brush = Brush.verticalGradient(
-                0f to EyeGamePalette.Sprout.skyCleanTop,
-                0.42f to EyeGamePalette.Sprout.skyCleanMid,
-                0.66f to EyeGamePalette.Sprout.skyCleanGlow,
-                1f to EyeGamePalette.Sprout.lakeTop,
-            ),
-        )
-        val horizon = h * 0.72f
-        val farHill = Path().apply {
-            moveTo(0f, horizon)
-            quadraticTo(w * 0.16f, horizon - h * 0.085f, w * 0.34f, horizon - h * 0.01f)
-            quadraticTo(w * 0.56f, horizon - h * 0.035f, w * 0.78f, horizon - h * 0.095f)
-            quadraticTo(w * 0.92f, horizon - h * 0.06f, w, horizon - h * 0.02f)
-            lineTo(w, horizon)
-            close()
-        }
-        drawPath(
-            farHill,
-            brush = Brush.verticalGradient(
-                0f to EyeGamePalette.Sprout.mountainFar.copy(alpha = 0.42f),
-                1f to EyeGamePalette.Sprout.mountainMist.copy(alpha = 0.26f),
-                startY = horizon - h * 0.10f,
-                endY = horizon,
-            ),
-        )
-        drawRect(
-            brush = Brush.verticalGradient(
-                0f to EyeGamePalette.Sprout.mountainMist.copy(alpha = 0.62f),
-                0.18f to EyeGamePalette.Sprout.lakeTop.copy(alpha = 0.74f),
-                1f to EyeGamePalette.Sprout.lakeDeep.copy(alpha = 0.90f),
-                startY = horizon,
-                endY = h,
-            ),
-            topLeft = Offset(0f, horizon),
-            size = Size(w, h - horizon),
-        )
-        for (i in 0..3) {
-            val ry = horizon + (h - horizon) * (0.20f + i * 0.21f)
-            val rx = w * (0.5f + sin((wave + i * 0.27f) * 2f * PI.toFloat()) * 0.032f)
-            drawLine(
-                EyeGamePalette.Sprout.lakeRipple.copy(alpha = 0.52f - i * 0.10f),
-                Offset(rx - w * (0.28f - i * 0.045f), ry),
-                Offset(rx + w * (0.28f - i * 0.045f), ry),
-                strokeWidth = 2f,
-                cap = StrokeCap.Round,
-            )
-        }
-        return
-    }
-
-    // 完整治愈系阳光湖景鲜花草地风（深度还原设计图 1–5 光影质感）
+    // 清爽模式保留大面积低细节天空。
     drawRect(
         brush = Brush.verticalGradient(
-            0f to EyeGamePalette.Sprout.skySceneTop,
-            0.34f to EyeGamePalette.Sprout.skySceneMid,
-            0.55f to EyeGamePalette.Sprout.skyHorizonMist,
+            0f to EyeGamePalette.Sprout.skyCleanTop,
+            0.42f to EyeGamePalette.Sprout.skyCleanMid,
+            0.66f to EyeGamePalette.Sprout.skyCleanGlow,
             1f to EyeGamePalette.Sprout.lakeTop,
         ),
     )
-
-    // 左上角暖阳光晕 + 3 道柔和丁达尔斜射光束
-    val sunCenter = Offset(w * 0.14f, h * 0.07f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            0f to EyeGamePalette.Sprout.skySunWarm.copy(alpha = 0.68f),
-            0.36f to EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.26f),
-            1f to Color.Transparent,
-            center = sunCenter,
-            radius = min(w, h) * 0.62f,
-        ),
-        radius = min(w, h) * 0.62f,
-        center = sunCenter,
-    )
-    val beamPulse = 0.08f + 0.04f * sin(wave * 2f * PI.toFloat())
-    for (b in 0..2) {
-        val bx = w * (0.12f + b * 0.14f)
-        val ray = Path().apply {
-            moveTo(sunCenter.x, sunCenter.y)
-            lineTo(bx + w * 0.16f, h * 0.68f)
-            lineTo(bx + w * 0.28f, h * 0.68f)
-            close()
-        }
-        drawPath(
-            ray,
-            brush = Brush.verticalGradient(
-                0f to EyeGamePalette.Sprout.skySunWarm.copy(alpha = beamPulse * 1.4f),
-                1f to Color.Transparent,
-                startY = 0f,
-                endY = h * 0.68f,
-            ),
-        )
-    }
-
-    // 3 朵带立体云底投影的缓慢漂浮云朵（避开顶部标题区，柔和通透）
-    val drift = sin(wave * 2f * PI.toFloat()) * w * 0.028f
-    drawLayeredCloud(Offset(w * 0.14f + drift, h * 0.30f), min(w, h) * 0.076f)
-    drawLayeredCloud(Offset(w * 0.86f - drift * 0.8f, h * 0.28f), min(w, h) * 0.070f)
-    drawLayeredCloud(Offset(w * 0.64f + drift * 0.5f, h * 0.35f), min(w, h) * 0.044f)
-
-    // 层峦远山 + 向阳受光翠岭 + 山谷薄雾
-    val horizon = h * (0.55f + zoom * 0.20f)
-    val farMountain = Path().apply {
+    val horizon = h * 0.72f
+    val farHill = Path().apply {
         moveTo(0f, horizon)
-        lineTo(0f, horizon - h * 0.12f)
-        quadraticTo(w * 0.22f, horizon - h * 0.27f, w * 0.45f, horizon - h * 0.06f)
-        quadraticTo(w * 0.72f, horizon - h * 0.28f, w, horizon - h * 0.10f)
+        quadraticTo(w * 0.16f, horizon - h * 0.085f, w * 0.34f, horizon - h * 0.01f)
+        quadraticTo(w * 0.56f, horizon - h * 0.035f, w * 0.78f, horizon - h * 0.095f)
+        quadraticTo(w * 0.92f, horizon - h * 0.06f, w, horizon - h * 0.02f)
         lineTo(w, horizon)
         close()
     }
     drawPath(
-        farMountain,
+        farHill,
         brush = Brush.verticalGradient(
-            0f to EyeGamePalette.Sprout.mountainFar.copy(alpha = 0.88f),
-            1f to EyeGamePalette.Sprout.mountainMist.copy(alpha = 0.76f),
-            startY = horizon - h * 0.28f,
+            0f to EyeGamePalette.Sprout.mountainFar.copy(alpha = 0.42f),
+            1f to EyeGamePalette.Sprout.mountainMist.copy(alpha = 0.26f),
+            startY = horizon - h * 0.10f,
             endY = horizon,
         ),
     )
-
-    // 左/右近景翠绿山峰（带向阳受光斜坡层次）
-    val nearLeft = Path().apply {
-        moveTo(0f, horizon)
-        quadraticTo(w * 0.16f, horizon - h * 0.165f, w * 0.37f, horizon)
-        close()
-    }
-    drawPath(
-        nearLeft,
-        brush = Brush.horizontalGradient(
-            0f to EyeGamePalette.Sprout.mountainLit.copy(alpha = 0.92f),
-            1f to EyeGamePalette.Sprout.mountainNear.copy(alpha = 0.92f),
-            startX = 0f,
-            endX = w * 0.37f,
-        ),
-    )
-    val nearRight = Path().apply {
-        moveTo(w * 0.61f, horizon)
-        quadraticTo(w * 0.84f, horizon - h * 0.185f, w, horizon - h * 0.05f)
-        lineTo(w, horizon)
-        close()
-    }
-    drawPath(
-        nearRight,
-        brush = Brush.horizontalGradient(
-            0f to EyeGamePalette.Sprout.mountainLit.copy(alpha = 0.86f),
-            0.55f to EyeGamePalette.Sprout.mountainNear.copy(alpha = 0.94f),
-            1f to EyeGamePalette.Sprout.mountainNear,
-            startX = w * 0.61f,
-            endX = w,
-        ),
-    )
-
-    // 碧波湖面 + 山影倒映 + 暖白闪烁波光鳞片
-    val grassTop = h * (0.705f + zoom * 0.15f)
     drawRect(
         brush = Brush.verticalGradient(
-            0f to EyeGamePalette.Sprout.lakeTop,
-            0.48f to EyeGamePalette.Sprout.lakeDeep.copy(alpha = 0.92f),
-            1f to EyeGamePalette.Sprout.lakeDeep,
+            0f to EyeGamePalette.Sprout.mountainMist.copy(alpha = 0.62f),
+            0.18f to EyeGamePalette.Sprout.lakeTop.copy(alpha = 0.74f),
+            1f to EyeGamePalette.Sprout.lakeDeep.copy(alpha = 0.90f),
             startY = horizon,
-            endY = grassTop,
+            endY = h,
         ),
         topLeft = Offset(0f, horizon),
-        size = Size(w, (grassTop - horizon).coerceAtLeast(1f)),
+        size = Size(w, h - horizon),
     )
-    // 左右柔和山影倒映
-    drawOval(
-        EyeGamePalette.Sprout.mountainNear.copy(alpha = 0.22f),
-        topLeft = Offset(-w * 0.04f, horizon),
-        size = Size(w * 0.42f, (grassTop - horizon) * 0.72f),
-    )
-    drawOval(
-        EyeGamePalette.Sprout.mountainNear.copy(alpha = 0.22f),
-        topLeft = Offset(w * 0.60f, horizon),
-        size = Size(w * 0.44f, (grassTop - horizon) * 0.76f),
-    )
-    // 闪烁阳光波光
-    for (r in 0..4) {
-        val shimmer = sin((wave + r * 0.22f) * 2f * PI.toFloat()) * w * 0.028f
-        val ry = horizon + (grassTop - horizon) * (0.18f + r * 0.18f)
-        val half = w * (0.20f - r * 0.026f)
-        val glintAlpha = 0.34f + 0.22f * abs(sin((wave * 2f + r * 0.35f) * PI.toFloat()))
+    for (i in 0..3) {
+        val ry = horizon + (h - horizon) * (0.20f + i * 0.21f)
+        val rx = w * (0.5f + sin((wave + i * 0.27f) * 2f * PI.toFloat()) * 0.032f)
         drawLine(
-            (if (r % 2 == 0) EyeGamePalette.Sprout.lakeSunGlint else EyeGamePalette.Sprout.lakeRipple).copy(alpha = glintAlpha),
-            Offset(w * 0.48f - half + shimmer, ry),
-            Offset(w * 0.48f + half + shimmer, ry),
-            strokeWidth = (2.4f - r * 0.22f),
+            EyeGamePalette.Sprout.lakeRipple.copy(alpha = 0.52f - i * 0.10f),
+            Offset(rx - w * (0.28f - i * 0.045f), ry),
+            Offset(rx + w * (0.28f - i * 0.045f), ry),
+            strokeWidth = 2f,
             cap = StrokeCap.Round,
         )
     }
-
-    // 立体阳光青苔草坪
-    val meadow = Path().apply {
-        moveTo(0f, h)
-        lineTo(0f, grassTop)
-        quadraticTo(w * 0.50f, grassTop - h * 0.075f, w, grassTop)
-        lineTo(w, h)
-        close()
-    }
-    drawPath(
-        meadow,
-        brush = Brush.verticalGradient(
-            0f to EyeGamePalette.Sprout.mossHighlight,
-            0.22f to EyeGamePalette.Sprout.grassLight,
-            0.68f to EyeGamePalette.Sprout.grassDeep,
-            1f to EyeGamePalette.Sprout.grassDeep,
-            startY = grassTop - h * 0.06f,
-            endY = h,
-        ),
-    )
-    // 坡缘微亮受光草际弧线
-    val rim = Path().apply {
-        moveTo(0f, grassTop)
-        quadraticTo(w * 0.50f, grassTop - h * 0.075f, w, grassTop)
-    }
-    drawPath(rim, EyeGamePalette.Sprout.leafHighlight.copy(alpha = 0.55f), style = Stroke(width = 2.4f, cap = StrokeCap.Round))
-
-    // 左侧天然鹅卵石（带顶光面）
-    val rockTopLeft = Offset(w * 0.07f, grassTop + h * 0.015f)
-    val rockSize = Size(w * 0.13f, h * 0.050f)
-    drawOval(EyeGamePalette.Sprout.soilDark.copy(alpha = 0.28f), topLeft = Offset(rockTopLeft.x + 2f, rockTopLeft.y + 4f), size = rockSize)
-    drawOval(
-        brush = Brush.verticalGradient(
-            listOf(EyeGamePalette.Sprout.mountainMist, EyeGamePalette.Sprout.mountainFar),
-            startY = rockTopLeft.y,
-            endY = rockTopLeft.y + rockSize.height,
-        ),
-        topLeft = rockTopLeft,
-        size = rockSize,
-    )
-
-    // 草坪五瓣小白野花点缀
-    val flowerSpots = listOf(
-        Offset(w * 0.13f, h * 0.85f) to 1.0f,
-        Offset(w * 0.23f, h * 0.91f) to 0.85f,
-        Offset(w * 0.65f, h * 0.90f) to 0.95f,
-        Offset(w * 0.88f, h * 0.84f) to 1.05f,
-        Offset(w * 0.78f, h * 0.93f) to 0.75f,
-    )
-    flowerSpots.forEach { (pt, sc) ->
-        for (p in 0..4) {
-            val a = p * (2f * PI.toFloat() / 5f)
-            drawCircle(
-                EyeGamePalette.Sprout.daisyPetal.copy(alpha = 0.92f),
-                radius = 2.6f * sc,
-                center = Offset(pt.x + cos(a) * 3.1f * sc, pt.y + sin(a) * 3.1f * sc),
-            )
-        }
-        drawCircle(EyeGamePalette.Sprout.daisyCenter, 2.0f * sc, pt)
-    }
-
-    // 4 颗在阳光中轻缓漂浮的花粉微光粒子
-    for (g in 0..3) {
-        val phase = (wave + g * 0.25f) % 1f
-        val gx = w * (0.18f + g * 0.21f) + sin(phase * 2f * PI.toFloat()) * 10f
-        val gy = h * (0.64f - phase * 0.22f)
-        val ga = sin(phase * PI.toFloat()) * 0.65f
-        drawCircle(EyeGamePalette.Sprout.skySunWarm.copy(alpha = ga), radius = 2.4f, center = Offset(gx, gy))
-    }
-}
-
-private fun DrawScope.drawLayeredCloud(center: Offset, r: Float) {
-    // 云底淡青柔影
-    val shadowC = EyeGamePalette.Sprout.cloudShadow.copy(alpha = 0.36f)
-    drawCircle(shadowC, r * 0.74f, Offset(center.x - r * 0.64f, center.y + r * 0.20f))
-    drawCircle(shadowC, r * 0.96f, Offset(center.x, center.y + r * 0.14f))
-    drawCircle(shadowC, r * 0.70f, Offset(center.x + r * 0.68f, center.y + r * 0.22f))
-    // 云顶洁白蓬松高光
-    val whiteC = EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.58f)
-    drawCircle(whiteC, r * 0.72f, Offset(center.x - r * 0.66f, center.y + r * 0.08f))
-    drawCircle(whiteC, r, Offset(center.x - r * 0.05f, center.y - r * 0.04f))
-    drawCircle(whiteC, r * 0.68f, Offset(center.x + r * 0.68f, center.y + r * 0.10f))
-    drawCircle(EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.36f), r * 0.56f, Offset(center.x - r * 0.18f, center.y - r * 0.24f))
 }
 
 internal fun DrawScope.drawLakeIslandSprout(
@@ -2061,38 +1631,87 @@ internal fun DrawScope.drawLakeIslandSprout(
     bloomProgress: Float = 1f,
 ) {
     val s = scale
-    // 双层柔和湖面涟漪
+    val p = EyeGamePalette.Sprout
     for (i in 0..1) {
-        val rw = (48f + i * 24f + sin(wave * 2f * PI.toFloat()) * 3.5f) * s
-        val rh = (12.5f + i * 5.5f) * s
+        val rx = (29f + i * 8f + sin(wave * 2f * PI.toFloat()) * 1.75f) * s
+        val ry = (7f + i * 2.8f) * s
         drawOval(
-            EyeGamePalette.Sprout.lakeRipple.copy(alpha = 0.60f - i * 0.22f),
-            topLeft = Offset(center.x - rw * 0.5f, center.y - rh * 0.5f + 4f * s),
-            size = Size(rw, rh),
-            style = Stroke(2f),
+            p.lakeRipple.copy(alpha = 0.62f - i * 0.26f),
+            topLeft = Offset(center.x - rx, center.y + 3f * s - ry),
+            size = Size(2f * rx, 2f * ry),
+            style = Stroke((1.5f - i * 0.5f) * s),
         )
     }
-    // 苔藓土丘底座（带湿润色泽变化）
-    val soilColor = lerp(EyeGamePalette.Sprout.soilDark, EyeGamePalette.Sprout.soilMoist, moistness.coerceIn(0f, 1f))
+    drawSproutBank(center, s, moistness, wiltAmount, island = true)
+    drawSproutPlant(Offset(center.x, center.y - 2f * s), s * bounce, growthStage, wilted, wave, wiltAmount, bloomProgress)
+}
+
+/** 以盆底或土丘与地面的接触点为原点，近处暗影压实底边，远处影子向右侧散开。 */
+private fun DrawScope.drawSproutShadow(center: Offset, radius: Float, alpha: Float) {
+    val shadow = EyeGamePalette.Sprout.soilMoist
+    val fade = Brush.horizontalGradient(
+        0f to shadow.copy(alpha = 0f),
+        0.42f to shadow.copy(alpha = alpha),
+        1f to shadow.copy(alpha = 0f),
+        startX = center.x - radius, endX = center.x + radius,
+    )
+    drawOval(fade, center - Offset(radius, radius * 0.21f), Size(radius * 2f, radius * 0.42f))
+    drawOval(fade, center - Offset(radius * 0.72f, radius * 0.13f), Size(radius * 1.32f, radius * 0.25f))
+}
+
+private fun DrawScope.drawGardenSoil(center: Offset, rx: Float, ry: Float, moistness: Float) {
+    val p = EyeGamePalette.Sprout
+    val wet = moistness.coerceIn(0f, 1f)
+    val clay = lerp(p.potBody, p.soilDark, wet)
+    val earth = lerp(p.soilDark, p.soilMoist, wet)
     drawOval(
-        soilColor,
-        topLeft = Offset(center.x - 24f * s, center.y - 6.5f * s),
-        size = Size(48f * s, 15f * s),
+        Brush.radialGradient(listOf(clay, earth, p.soilMoist), center - Offset(rx * 0.34f, ry * 0.5f), rx * 1.20f),
+        center - Offset(rx, ry), Size(2f * rx, 2f * ry),
     )
+    // 颗粒位置固定，浇水时只改变泥土和湿润高光的颜色。
+    for (i in 0..8) {
+        val x = center.x + (i - 4) * rx * 0.20f
+        val y = center.y + ((i * 5 % 7) - 3) * ry * 0.16f
+        val r = (0.041f + (i % 3) * 0.013f) * rx
+        drawOval(p.soilMoist.copy(alpha = 0.7f), Offset(x - r, y - r * 0.3f), Size(2f * r, 1.1f * r))
+        drawOval(
+            lerp(p.potHighlight, p.lakeRipple, wet).copy(alpha = 0.62f),
+            Offset(x - r, y - r * 0.64f), Size(r * 1.45f, r * 0.82f),
+        )
+    }
+}
+
+private fun DrawScope.drawSproutBank(center: Offset, s: Float, moistness: Float, wilt: Float, island: Boolean) {
+    val p = EyeGamePalette.Sprout
+    val rx = (if (island) 24f else 32f) * s
+    val moss = lerp(p.grassDeep, p.leafWiltDeep, wilt)
+    val light = lerp(p.mossHighlight, p.leafWilt, wilt)
+    drawSproutShadow(center + Offset(rx * 0.13f, 3f * s), rx * 1.32f, 0.42f)
     drawOval(
-        EyeGamePalette.Sprout.mossHighlight.copy(alpha = 0.35f * (1f - wiltAmount * 0.6f)),
-        topLeft = Offset(center.x - 16f * s, center.y - 5.5f * s),
-        size = Size(32f * s, 7f * s),
+        Brush.verticalGradient(listOf(moss, p.soilDark, p.soilMoist), center.y - 5f * s, center.y + 7f * s),
+        center - Offset(rx, 6f * s), Size(2f * rx, 13.2f * s),
     )
-    drawSproutPlant(
-        base = Offset(center.x, center.y - 2f * s),
-        s = s * bounce,
-        growthStage = growthStage,
-        wilted = wilted,
-        wave = wave,
-        wiltAmount = wiltAmount,
-        bloomProgress = bloomProgress,
-    )
+    drawGardenSoil(center - Offset(0f, 2f * s), rx * 0.87f, 6.5f * s, moistness)
+    // 两边的苔团延伸到地面，中央留出湿土和发芽点。
+    for (i in 0..9) {
+        val t = (i - 4.5f) / 4.5f
+        val r = rx * (0.14f + (i * 3 % 4) * 0.025f)
+        val c = center + Offset(rx * t, (5.1f - 4f * t * t) * s)
+        drawOval(
+            Brush.verticalGradient(listOf(light, moss, p.soilDark), c.y - r * 0.78f, c.y + r),
+            c - Offset(r, r * 0.57f), Size(r * 2f, r),
+        )
+        if (i == 1 || i == 7 || i == 9) {
+            val tuft = Path().apply {
+                moveTo(c.x, c.y)
+                quadraticTo(c.x - 1.1f * r, c.y - 0.6f * r, c.x - r, c.y - 1.55f * r)
+                quadraticTo(c.x - 0.3f * r, c.y - 1.3f * r, c.x, c.y - 0.45f * r)
+                quadraticTo(c.x, c.y - r, c.x + 0.83f * r, c.y - 1.2f * r)
+                quadraticTo(c.x + 0.64f * r, c.y - 0.3f * r, c.x, c.y)
+            }
+            drawPath(tuft, Brush.verticalGradient(listOf(light, moss), c.y - r * 1.4f, c.y))
+        }
+    }
 }
 
 internal fun DrawScope.drawPottedSprout(
@@ -2108,104 +1727,59 @@ internal fun DrawScope.drawPottedSprout(
     bloomProgress: Float = 1f,
 ) {
     val s = scale
-    val soilColor = lerp(EyeGamePalette.Sprout.soilDark, EyeGamePalette.Sprout.soilMoist, moistness.coerceIn(0f, 1f))
-    if (showPot) {
-        // 草地上的柔和接触投影
-        drawOval(
-            EyeGamePalette.Sprout.soilDark.copy(alpha = 0.32f),
-            topLeft = Offset(center.x - 28f * s, center.y - 5f * s),
-            size = Size(56f * s, 12f * s),
+    val p = EyeGamePalette.Sprout
+    if (!showPot) {
+        drawSproutBank(center, s, moistness, wiltAmount, island = false)
+    } else {
+        val x = center.x
+        val y = center.y - 38f * s
+        drawSproutShadow(center + Offset(5f * s, 1.4f * s), 34f * s, 0.40f)
+        // 左上暖光，右缘收一点湖面反光。盆腹和盆口用同一条釉色渐变。
+        val clay = Brush.horizontalGradient(
+            0f to p.potBody, 0.19f to p.potHighlight, 0.34f to p.butterflyAccent,
+            0.56f to p.potRim, 0.80f to p.potBody, 0.94f to p.soilDark, 1f to p.potRim,
+            startX = x - 26f * s, endX = x + 26f * s,
         )
-        val potW = 50f * s
-        val potH = 38f * s
-        val potTop = center.y - potH
         val body = Path().apply {
-            moveTo(center.x - potW * 0.44f, potTop + 6f * s)
-            lineTo(center.x + potW * 0.44f, potTop + 6f * s)
-            lineTo(center.x + potW * 0.33f, center.y)
-            lineTo(center.x - potW * 0.33f, center.y)
+            moveTo(x - 22f * s, y + 6f * s)
+            lineTo(x + 22f * s, y + 6f * s)
+            lineTo(x + 17f * s, y + 34f * s)
+            cubicTo(x + 16f * s, y + 41f * s, x - 16f * s, y + 41f * s, x - 17f * s, y + 34f * s)
             close()
         }
-        drawPath(
-            body,
-            brush = Brush.horizontalGradient(
-                0f to EyeGamePalette.Sprout.potHighlight,
-                0.28f to EyeGamePalette.Sprout.potRim,
-                0.65f to EyeGamePalette.Sprout.potBody,
-                1f to EyeGamePalette.Sprout.soilDark,
-                startX = center.x - potW * 0.44f,
-                endX = center.x + potW * 0.44f,
-            ),
-        )
-        // 盆沿下方细投影
-        drawLine(
-            EyeGamePalette.Sprout.soilDark.copy(alpha = 0.36f),
-            Offset(center.x - potW * 0.43f, potTop + 11.5f * s),
-            Offset(center.x + potW * 0.43f, potTop + 11.5f * s),
-            strokeWidth = 2.6f * s,
-        )
-        // 立体陶土盆沿
-        drawRoundRect(
-            brush = Brush.horizontalGradient(
-                0f to EyeGamePalette.Sprout.potHighlight,
-                0.35f to EyeGamePalette.Sprout.potRim,
-                0.70f to EyeGamePalette.Sprout.potBody,
-                1f to EyeGamePalette.Sprout.soilDark,
-                startX = center.x - potW * 0.53f,
-                endX = center.x + potW * 0.53f,
-            ),
-            topLeft = Offset(center.x - potW * 0.53f, potTop),
-            size = Size(potW * 1.06f, 11f * s),
-            cornerRadius = CornerRadius(4.8f * s),
-        )
-        // 左侧暖反光细线
-        drawLine(
-            EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.36f),
-            Offset(center.x - potW * 0.32f, potTop + 14f * s),
-            Offset(center.x - potW * 0.26f, center.y - 5f * s),
-            strokeWidth = 2.4f * s,
-            cap = StrokeCap.Round,
-        )
-        // 盆土表面与细土颗粒
-        drawOval(
-            soilColor,
-            topLeft = Offset(center.x - potW * 0.43f, potTop - 3.2f * s),
-            size = Size(potW * 0.86f, 9f * s),
-        )
-        drawCircle(EyeGamePalette.Sprout.potRim.copy(alpha = 0.38f), 1.6f * s, Offset(center.x - 10f * s, potTop + 1.2f * s))
-        drawCircle(EyeGamePalette.Sprout.potRim.copy(alpha = 0.32f), 1.3f * s, Offset(center.x + 8f * s, potTop + 1.8f * s))
-        if (moistness > 0.25f) {
-            drawOval(
-                EyeGamePalette.Sprout.dropLight.copy(alpha = moistness * 0.32f),
-                topLeft = Offset(center.x - potW * 0.30f, potTop - 1.5f * s),
-                size = Size(potW * 0.60f, 5f * s),
-            )
+        drawPath(body, clay)
+        fun arc(half: Float, h: Float, dip: Float) = Path().apply {
+            moveTo(x - half * s, y + h * s)
+            quadraticTo(x, y + (h + 2f * dip) * s, x + half * s, y + h * s)
         }
-        drawSproutPlant(
-            base = Offset(center.x, potTop),
-            s = s * bounce,
-            growthStage = growthStage,
-            wilted = wilted,
-            wave = wave,
-            wiltAmount = wiltAmount,
-            bloomProgress = bloomProgress,
-        )
-    } else {
+        drawPath(arc(21f, 9.6f, 6f), p.soilDark.copy(alpha = 0.38f), style = Stroke(4.3f * s))
+        drawPath(arc(17.3f, 32f, 4.1f), p.soilDark.copy(alpha = 0.34f), style = Stroke(1.5f * s))
+        drawLine(p.skySunWarm.copy(alpha = 0.52f), Offset(x - 15f * s, y + 17f * s),
+            Offset(x - 13f * s, y + 29f * s), strokeWidth = 2.4f * s, cap = StrokeCap.Round)
+        // 陶盆腹部的小雏菊印花与开花阶段呼应。
+        val badge = Offset(x - 1.5f * s, y + 25.5f * s)
+        for (i in 0..4) {
+            val a = (i * 0.4f - 0.5f) * PI.toFloat()
+            drawCircle(p.cardCream.copy(alpha = 0.84f), 1.95f * s, badge + Offset(cos(a), sin(a)) * (2.85f * s))
+        }
+        drawCircle(p.daisyCenter, 1.8f * s, badge)
+        val rim = Path().apply {
+            moveTo(x - 26f * s, y)
+            lineTo(x + 26f * s, y)
+            lineTo(x + 25.5f * s, y + 7f * s)
+            cubicTo(x + 25f * s, y + 17f * s, x - 25f * s, y + 17f * s, x - 25.5f * s, y + 7f * s)
+            close()
+        }
+        drawPath(rim, clay)
         drawOval(
-            soilColor,
-            topLeft = Offset(center.x - 28f * s, center.y - 8f * s),
-            size = Size(56f * s, 15f * s),
+            Brush.horizontalGradient(listOf(p.potHighlight, p.butterflyWing, p.potRim), x - 26f * s, x + 26f * s),
+            Offset(x - 26f * s, y - 6.7f * s), Size(52f * s, 13.4f * s),
         )
-        drawSproutPlant(
-            base = Offset(center.x, center.y - 4f * s),
-            s = s * bounce,
-            growthStage = growthStage,
-            wilted = wilted,
-            wave = wave,
-            wiltAmount = wiltAmount,
-            bloomProgress = bloomProgress,
-        )
+        drawGardenSoil(Offset(x, y), 22.8f * s, 4.8f * s, moistness)
+        drawPath(arc(23f, 3.4f, 5.4f), p.skySunWarm.copy(alpha = 0.40f), style = Stroke(1.1f * s))
     }
+    val base = center - Offset(0f, (if (showPot) 38f else 4f) * s)
+    drawSproutPlant(base, s * bounce, growthStage, wilted, wave, wiltAmount, bloomProgress)
 }
 
 private fun DrawScope.drawSproutPlant(
@@ -2223,27 +1797,28 @@ private fun DrawScope.drawSproutPlant(
     val bend = sway + 12.5f * wAmt * s
     val top = Offset(base.x + bend, base.y - stemH)
 
-    val leafLight = lerp(EyeGamePalette.Sprout.leafHighlight, EyeGamePalette.Sprout.leafWilt, wAmt)
-    val leafPrimary = lerp(EyeGamePalette.Sprout.leafBright, EyeGamePalette.Sprout.leafWilt, wAmt)
-    val leafSecondary = lerp(EyeGamePalette.Sprout.leafMid, EyeGamePalette.Sprout.leafWiltDeep, wAmt)
-
+    val p = EyeGamePalette.Sprout
+    val leafLight = lerp(p.leafHighlight, p.leafWilt, wAmt)
+    val leafPrimary = lerp(p.leafBright, p.leafWilt, wAmt)
+    val leafSecondary = lerp(p.grassDeep, p.leafWiltDeep, wAmt)
     val stem = Path().apply {
         moveTo(base.x, base.y)
         quadraticTo(base.x + bend * 0.32f, base.y - stemH * 0.52f, top.x, top.y)
     }
-    drawPath(stem, leafSecondary, style = Stroke(width = 4.6f * s, cap = StrokeCap.Round))
-    // 茎干左侧高光丝线
-    drawPath(stem, leafLight.copy(alpha = 0.50f), style = Stroke(width = 1.6f * s, cap = StrokeCap.Round))
+    drawPath(stem, leafSecondary, style = Stroke(width = 4.9f * s, cap = StrokeCap.Round))
+    drawPath(stem, Brush.verticalGradient(listOf(leafLight, leafPrimary, leafSecondary), top.y, base.y),
+        style = Stroke(width = 3.2f * s, cap = StrokeCap.Round))
+    drawOval(p.soilMoist.copy(alpha = 0.55f), base - Offset(4f * s, 0f), Size(9f * s, 2.6f * s))
 
     val leafLen = (17.5f + growthStage * 2.4f) * s
     val droop = (-9.0f + 19.5f * wAmt) * s
-    drawGlossyLeaf(Offset(top.x, top.y + 4f * s), -leafLen, droop, 10.2f * s, leafLight, leafPrimary, leafSecondary, showDew = wAmt < 0.25f)
-    drawGlossyLeaf(Offset(top.x, top.y + 4f * s), leafLen, droop, 10.2f * s, leafPrimary, leafSecondary, leafLight, showDew = false)
-
+    val joint = Offset(top.x, top.y + 4f * s)
+    drawGlossyLeaf(joint, -leafLen, droop, 10.2f * s, leafLight, leafPrimary, leafSecondary, showDew = wAmt < 0.25f)
+    drawGlossyLeaf(joint, leafLen, droop * 1.20f, 10.2f * s, leafLight, leafPrimary, leafSecondary)
     if (growthStage >= 2) {
         val mid = Offset(base.x + bend * 0.45f, base.y - stemH * 0.46f)
-        drawGlossyLeaf(mid, -leafLen * 0.86f, droop * 0.65f, 8.2f * s, leafPrimary, leafSecondary, leafLight, showDew = false)
-        drawGlossyLeaf(mid, leafLen * 0.86f, droop * 0.65f, 8.2f * s, leafLight, leafPrimary, leafSecondary, showDew = wAmt < 0.25f)
+        drawGlossyLeaf(mid, -leafLen * 0.86f, droop * 0.78f, 8.2f * s, leafLight, leafPrimary, leafSecondary)
+        drawGlossyLeaf(mid, leafLen * 0.86f, droop * 0.50f, 8.2f * s, leafLight, leafPrimary, leafSecondary, showDew = wAmt < 0.25f)
     }
 
     if (growthStage == 3 && wAmt < 0.4f) {
@@ -2261,7 +1836,8 @@ private fun DrawScope.drawSproutPlant(
         val petalDist = 11.5f * s * bp
         // 12 片修长鹅卵形柔白雏菊花瓣（带底层淡青柔影）
         for (i in 0 until petalCount) {
-            val deg = i * (360f / petalCount) + (1f - bp) * 24f
+            val layerIndex = (i % 6) * 2 + i / 6
+            val deg = layerIndex * (360f / petalCount) + (1f - bp) * 24f
             rotate(degrees = deg, pivot = flowerC) {
                 drawOval(
                     EyeGamePalette.Sprout.skyHorizonMist.copy(alpha = 0.68f),
@@ -2270,7 +1846,7 @@ private fun DrawScope.drawSproutPlant(
                 )
                 drawOval(
                     brush = Brush.verticalGradient(
-                        listOf(EyeGamePalette.Sprout.daisyPetal, EyeGamePalette.Sprout.cardCream),
+                        listOf(p.daisyPetal, p.cardCream, p.butterflyWing),
                         startY = flowerC.y - petalDist - petalH * 0.5f,
                         endY = flowerC.y,
                     ),
@@ -2290,7 +1866,12 @@ private fun DrawScope.drawSproutPlant(
             radius = 8.4f * s * bp,
             center = flowerC,
         )
-        drawCircle(EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.70f), 2.6f * s * bp, Offset(flowerC.x - 2.4f * s, flowerC.y - 2.6f * s))
+        for (i in 0..8) {
+            val a = i * (2f * PI.toFloat() / 9f)
+            val grain = flowerC + Offset(cos(a), sin(a)) * (5.8f * s * bp)
+            drawCircle(if (i < 5) p.blurAmber else p.skySunWarm, 0.86f * s * bp, grain)
+        }
+        drawCircle(p.cloudWhite.copy(alpha = 0.74f), 1.7f * s * bp, flowerC - Offset(2f * s * bp, 2f * s * bp))
     }
 }
 
@@ -2304,34 +1885,51 @@ private fun DrawScope.drawGlossyLeaf(
     vein: Color,
     showDew: Boolean = false,
 ) {
-    val tip = Offset(anchor.x + dx, anchor.y + dy)
+    val p = EyeGamePalette.Sprout
+    // 以叶柄到叶尖的连线为基准，萎蔫时保留叶片厚度和叶脉。
+    fun point(t: Float, h: Float) = Offset(anchor.x + dx * t, anchor.y + dy * t + width * h)
+    val tip = point(1f, -0.09f)
+    val ridge = point(0.48f, -0.33f)
     val leaf = Path().apply {
         moveTo(anchor.x, anchor.y)
-        quadraticTo(anchor.x + dx * 0.5f, anchor.y + dy - width, tip.x, tip.y)
-        quadraticTo(anchor.x + dx * 0.5f, anchor.y + width * 0.64f, anchor.x, anchor.y)
+        val a = point(0.20f, -1.03f)
+        val b = point(0.67f, -1.08f)
+        cubicTo(a.x, a.y, b.x, b.y, tip.x, tip.y)
+        val c = point(0.76f, 0.75f)
+        val d = point(0.29f, 0.84f)
+        cubicTo(c.x, c.y, d.x, d.y, anchor.x, anchor.y)
         close()
     }
-    drawPath(
-        leaf,
-        brush = Brush.linearGradient(
-            listOf(midColor, topColor),
-            start = anchor,
-            end = tip,
-        ),
-    )
-    // 主叶脉
-    drawLine(
-        vein.copy(alpha = 0.46f),
-        anchor,
-        Offset(anchor.x + dx * 0.76f, anchor.y + dy * 0.76f),
-        strokeWidth = 1.6f,
-        cap = StrokeCap.Round,
-    )
-    // 叶片上缘透光高光点/小露珠
+    drawPath(leaf, Brush.linearGradient(listOf(vein, midColor, topColor), anchor, tip))
+    val fold = Path().apply {
+        moveTo(anchor.x, anchor.y)
+        quadraticTo(ridge.x, ridge.y, tip.x, tip.y)
+        val c = point(0.76f, 0.75f)
+        val d = point(0.29f, 0.84f)
+        cubicTo(c.x, c.y, d.x, d.y, anchor.x, anchor.y)
+    }
+    drawPath(fold, Brush.linearGradient(listOf(vein, vein.copy(alpha = 0.34f)), anchor, tip))
+    drawPath(leaf, vein.copy(alpha = 0.62f), style = Stroke(width * 0.085f))
+    val ribs = Path().apply {
+        moveTo(anchor.x, anchor.y)
+        quadraticTo(ridge.x, ridge.y, tip.x, tip.y)
+        for (i in 0..1) {
+            val t = 0.28f + i * 0.25f
+            val root = point(t, -0.16f)
+            val upper = point(t + 0.13f, -0.63f)
+            val lower = point(t + 0.20f, 0.28f)
+            moveTo(upper.x, upper.y)
+            lineTo(root.x, root.y)
+            lineTo(lower.x, lower.y)
+        }
+    }
+    drawPath(ribs, p.skySunWarm.copy(alpha = 0.60f), style = Stroke(width * 0.085f, cap = StrokeCap.Round))
     if (showDew) {
-        val dewPos = Offset(anchor.x + dx * 0.58f, anchor.y + dy * 0.52f - width * 0.16f)
-        drawCircle(EyeGamePalette.Sprout.dropLight.copy(alpha = 0.92f), radius = (width * 0.20f).coerceIn(1.8f, 3.6f), center = dewPos)
-        drawCircle(EyeGamePalette.Sprout.cloudWhite, radius = (width * 0.08f).coerceIn(0.8f, 1.6f), center = Offset(dewPos.x - 0.8f, dewPos.y - 0.8f))
+        val dew = point(0.64f, -0.42f)
+        val r = width * 0.23f
+        drawCircle(vein.copy(alpha = 0.55f), r, dew + Offset(0.22f * r, 0.38f * r))
+        drawCircle(Brush.radialGradient(listOf(p.cloudWhite, p.dropLight, p.lakeTop), dew - Offset(r * 0.3f, r * 0.3f), r * 1.6f), r, dew)
+        drawCircle(p.cloudWhite, r * 0.42f, dew - Offset(r * 0.30f, r * 0.38f))
     }
 }
 
@@ -2344,39 +1942,52 @@ internal fun DrawScope.drawDropletMascot(
     surprised: Float = 0f,
     holdingDrop: Boolean = false,
 ) {
-    // 地面柔影
-    drawOval(
-        EyeGamePalette.Sprout.soilDark.copy(alpha = 0.25f * (1f - cheer * 0.38f)),
-        topLeft = Offset(center.x - radius * 0.74f, center.y + radius * 0.92f),
-        size = Size(radius * 1.48f, radius * 0.34f),
-    )
+    val p = EyeGamePalette.Sprout
+    val r = radius
+    drawSproutShadow(center + Offset(0.12f * r, 1.03f * r), r * 0.85f, 0.28f * (1f - cheer * 0.38f))
     rotate(degrees = -cheer * 16f + surprised * 6f, pivot = center) {
         val waveHand = sin(wave * 4f * PI.toFloat()) * radius * 0.08f
-        // 小手与小脚
         val leftHand = Offset(center.x - radius * 0.86f, center.y + radius * 0.32f - cheer * radius * 0.40f + waveHand)
         val rightHand = Offset(center.x + radius * 0.86f, center.y + radius * 0.32f - cheer * radius * 0.20f - waveHand)
-        drawCircle(EyeGamePalette.Sprout.dropDeep, radius * 0.20f, leftHand)
-        drawCircle(EyeGamePalette.Sprout.dropDeep, radius * 0.20f, rightHand)
+        fun point(x: Float, y: Float) = center + Offset(r * x, r * y)
+        val blue = Brush.verticalGradient(listOf(p.dropLight, p.dropBlue, p.dropDeep), center.y - 0.15f * r, center.y + 0.52f * r)
+        drawCircle(blue, r * 0.205f, leftHand)
+        drawCircle(blue, r * 0.205f, rightHand)
+        drawOval(p.dropDeep, point(-0.53f, 0.77f), Size(r * 0.42f, r * 0.28f))
+        drawOval(p.dropDeep, point(0.11f, 0.77f), Size(r * 0.42f, r * 0.28f))
+        // 水滴顶端向光源微微卷起，圆润的外缘折射天空和湖面的颜色。
+        val shell = Path().apply {
+            fun curve(x1: Float, y1: Float, x2: Float, y2: Float, x: Float, y: Float) {
+                cubicTo(center.x + r * x1, center.y + r * y1, center.x + r * x2, center.y + r * y2,
+                    center.x + r * x, center.y + r * y)
+            }
+            moveTo(center.x - r * 0.12f, center.y - r * 1.17f)
+            curve(0.06f, -1.16f, 0.91f, -0.36f, 0.91f, 0.19f)
+            curve(0.91f, 1.17f, -0.91f, 1.17f, -0.91f, 0.19f)
+            curve(-0.91f, -0.36f, -0.21f, -0.74f, -0.19f, -1.10f)
+            curve(-0.19f, -1.15f, -0.17f, -1.18f, -0.12f, -1.17f)
+        }
+        drawPath(shell, Brush.radialGradient(
+            0f to p.cloudWhite, 0.27f to p.dropLight, 0.62f to p.dropBlue, 0.89f to p.dropDeep, 1f to p.lakeTop,
+            center = point(-0.33f, -0.48f), radius = r * 1.52f,
+        ))
+        drawPath(shell, p.lakeRipple.copy(alpha = 0.8f), style = Stroke(r * 0.048f))
+        val shine = Path().apply {
+            moveTo(center.x - r * 0.57f, center.y - r * 0.17f)
+            quadraticTo(center.x - r * 0.53f, center.y - r * 0.36f, center.x - r * 0.36f, center.y - r * 0.50f)
+        }
+        drawPath(shine, p.cloudWhite.copy(alpha = 0.90f), style = Stroke(r * 0.105f, cap = StrokeCap.Round))
+        drawCircle(p.cloudWhite, r * 0.052f, point(-0.63f, -0.02f))
+        drawCircle(p.dropLight.copy(alpha = 0.8f), r * 0.065f, point(0.64f, 0.03f))
         drawOval(
-            EyeGamePalette.Sprout.dropDeep,
-            topLeft = Offset(center.x - radius * 0.46f, center.y + radius * 0.80f),
-            size = Size(radius * 0.34f, radius * 0.24f),
+            Brush.verticalGradient(listOf(p.cloudWhite, p.cardCream, p.skyHorizonMist), center.y, center.y + r * 0.76f),
+            point(-0.60f, -0.08f), Size(r * 1.20f, r * 0.84f),
         )
-        drawOval(
-            EyeGamePalette.Sprout.dropDeep,
-            topLeft = Offset(center.x + radius * 0.12f, center.y + radius * 0.80f),
-            size = Size(radius * 0.34f, radius * 0.24f),
-        )
-        drawGlowingWaterDrop(center, radius)
-
-        // 洁白圆润小脸蛋 + 粉色腮红
-        drawOval(
-            EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.96f),
-            topLeft = Offset(center.x - radius * 0.58f, center.y - radius * 0.06f),
-            size = Size(radius * 1.16f, radius * 0.82f),
-        )
-        drawCircle(EyeGamePalette.Theater.dryCoral.copy(alpha = 0.42f), radius * 0.13f, Offset(center.x - radius * 0.36f, center.y + radius * 0.38f))
-        drawCircle(EyeGamePalette.Theater.dryCoral.copy(alpha = 0.42f), radius * 0.13f, Offset(center.x + radius * 0.36f, center.y + radius * 0.38f))
+        val blush = EyeGamePalette.Theater.dryCoral
+        for (side in -1..1 step 2) {
+            val cheek = point(0.38f * side, 0.39f)
+            drawCircle(Brush.radialGradient(listOf(blush.copy(alpha = 0.68f), blush.copy(alpha = 0f)), cheek, r * 0.17f), r * 0.17f, cheek)
+        }
 
         // 表情状态机：开心弯月笑眼 / 自然眨眼 / 惊讶圆眼
         val isBlinking = cheer <= 0.15f && surprised <= 0.15f && (wave in 0.84f..0.90f)

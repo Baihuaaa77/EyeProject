@@ -64,7 +64,7 @@ data class AiFinding(val indicator: String, val observation: String, val possibl
 /** 卡片文案：「AI 解读」与「AI 综合建议」共用同一张卡片，只换标题、说明与两组要点的名称。 */
 data class AiCardText(
     val title: String = "AI 解读",
-    val help: String = "依据眼科知识库，用通俗的话解释这次结果并给出建议。风险等级仍以测试规则为准，不是诊断。",
+    val help: String = "AI 只解读结果，不改变风险等级。解读仅供参考。",
     val intro: String = "用大白话说说这次结果意味着什么，以及接下来可以怎么做。",
     val action: String = "生成解读",
     val firstGroup: String = "这说明",
@@ -74,7 +74,7 @@ data class AiCardText(
         /** 首页「健康建议」里的 AI 综合建议。 */
         val ADVICE = AiCardText(
             title = "AI 综合建议",
-            help = "爱科把今天的用眼概况、自测结果和你记录的感受交给大模型，结合眼科知识库给出建议。用眼负荷仍以规则为准，不是诊断。",
+            help = "AI 根据用眼概况、自测和感受提供建议，不改变用眼负荷评分。",
             intro = "结合今天的用眼情况，说说最该先做的事和值得养成的习惯。",
             action = "生成建议",
             firstGroup = "先做这些",

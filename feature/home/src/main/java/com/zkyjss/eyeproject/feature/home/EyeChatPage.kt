@@ -128,7 +128,7 @@ fun EyeChatScreen(
     if (referenceOpen) com.zkyjss.eyeproject.core.ui.component.EyeFullScreenPage({ referenceOpen = false }) {
         EyeSubPage("今日护眼参考",{ referenceOpen = false }) {
             card?.let { AiExplanationCard(it,onGenerate = { home.generateAdvice() },onAgree = { home.generateAdvice(agreeFirst = true) },text = AiCardText.ADVICE) }
-            EyeText("根据您的用眼情况与感受生成护眼参考，不能替代医生诊断。",style = LocalEyeTypography.current.bodySecondary,color = LocalEyeColors.current.textSecondary)
+            EyeText(EYECHO_INTRO,style = LocalEyeTypography.current.bodySecondary,color = LocalEyeColors.current.textSecondary)
         }
     }
 }
@@ -316,7 +316,7 @@ private fun EyechoIntro() {
 }
 
 internal const val EYECHO_HELLO = "你好，我是爱科"
-internal const val EYECHO_INTRO = "根据您的用眼情况与感受生成护眼参考，不能替代医生诊断。"
+internal const val EYECHO_INTRO = "建议仅供参考，不能代替医生诊断。"
 
 /** 底部：未登录提示去登录；否则输入框 + 发送。 */
 @Composable

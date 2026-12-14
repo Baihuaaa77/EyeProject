@@ -121,8 +121,8 @@ internal fun SignInForm(busy: Boolean, message: String?, actions: AccountActions
             { method = it },
         )
         when (method) {
-            1 -> Note("手机号一键登录待接入运营商认证。")
-            2 -> Note("微信一键登录待接入微信开放平台。")
+            1 -> Note("暂不支持手机号登录")
+            2 -> Note("暂不支持微信登录")
             else -> if (cloudConfigured) {
                 EyeSegmentedRow(listOf(SegmentedOption(0, "登录"), SegmentedOption(1, "注册")), mode, { mode = it })
                 EyeTextField(email, { email = it }, label = "邮箱", placeholder = "name@example.com", keyboardType = KeyboardType.Email, enabled = !busy)

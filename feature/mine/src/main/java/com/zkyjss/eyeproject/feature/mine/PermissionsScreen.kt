@@ -58,9 +58,9 @@ internal fun PermissionsContent(status: PermissionStatus, onBack: () -> Unit, on
     fun tint(granted: Boolean) = if (granted) colors.success else colors.warning
     EyeSubPage("权限与通知", onBack) {
         EyeListGroup(title = "测试与检测") {
-            EyeListRow("相机", { onOpen(PermissionItem.CAMERA) }, glyph = EyeGlyph.CAMERA, subtitle = "检测眼部关键点、眨眼与距离",
+            EyeListRow("相机", { onOpen(PermissionItem.CAMERA) }, glyph = EyeGlyph.CAMERA, subtitle = "检测眼位、眨眼和距离",
                 value = value(status.camera), valueColor = tint(status.camera))
-            EyeListRow("麦克风", { onOpen(PermissionItem.MICROPHONE) }, glyph = EyeGlyph.MIC, tone = EyeTileTone.SUCCESS, subtitle = "测试中用语音作答",
+            EyeListRow("麦克风", { onOpen(PermissionItem.MICROPHONE) }, glyph = EyeGlyph.MIC, tone = EyeTileTone.SUCCESS, subtitle = "语音作答",
                 value = value(status.microphone), valueColor = tint(status.microphone), divider = false)
         }
         EyeListGroup(title = "主动护眼") {
@@ -68,10 +68,10 @@ internal fun PermissionsContent(status: PermissionStatus, onBack: () -> Unit, on
                 value = value(status.notifications), valueColor = tint(status.notifications))
             status.exactAlarm?.let { granted ->
                 EyeListRow("准时提醒", { onOpen(PermissionItem.EXACT_ALARM) }, glyph = EyeGlyph.CLOCK, tone = EyeTileTone.ACCENT,
-                    subtitle = "按设定间隔准时提醒休息", value = value(granted), valueColor = tint(granted))
+                    subtitle = "定时提醒休息", value = value(granted), valueColor = tint(granted))
             }
             EyeListRow("用屏统计", { onOpen(PermissionItem.USAGE_ACCESS) }, glyph = EyeGlyph.HOURGLASS, tone = EyeTileTone.BLUE,
-                subtitle = "每天用屏多久、连续用了多久，只在本机统计", value = value(status.usageAccess), valueColor = tint(status.usageAccess), divider = false)
+                subtitle = "仅在本机统计用屏时长", value = value(status.usageAccess), valueColor = tint(status.usageAccess), divider = false)
         }
         EyeListGroup {
             EyeListRow("打开系统应用设置", { onOpen(PermissionItem.APP) }, glyph = EyeGlyph.GEAR, tone = EyeTileTone.NEUTRAL, divider = false)

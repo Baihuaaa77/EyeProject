@@ -45,7 +45,7 @@ argument-hint: <模块路径>（如 core:network 或 feature:vision）
 5. **依赖规则自检**（NIA 铁律，详见 `docs/NIA项目开发规范.md` §2.2）：
    - core 之间可依赖，**core 禁止依赖 feature / app**
    - **feature 禁止依赖 feature**（跨 feature 跳转由 app 的 NavHost 接线）
-   - 对外暴露的基础设施用 `api`，实现细节用 `implementation`（参照 `docs/NIA项目开发规范.md` §6.3）
+   - 对外暴露的基础设施用 `api`，实现细节用 `implementation`（参照 `docs/NIA项目开发规范.md` §2.2）
 
 6. **DI 约定**：新模块若含接口 + 实现绑定，`@Module` 放本模块 `di/` 子包（参照 `core/data/di/DataModule.kt`）；**不要**把绑定写进 `app/di/AppModule`（app 只装 domain/feature 端口）。
 
@@ -71,4 +71,4 @@ argument-hint: <模块路径>（如 core:network 或 feature:vision）
    ## 注意事项
    ```
 
-8. **收尾**：`./gradlew.bat :app:compileDebugKotlin` 验证注册无误；在根 `CLAUDE.md` 的模块地图里补一行。
+8. **收尾**：`./gradlew.bat :app:compileDebugKotlin` 验证注册无误；在根 `README.md` 的任务表或 `docs/README.md` 中补上模块说明链接。

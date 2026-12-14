@@ -167,7 +167,7 @@ internal fun BrownHomeOverview(
                 )
             state.notice?.let { EyeText(it, style = t.bodySecondary, color = c.warning) }
         }
-        EyeDisclosure("日常护眼") {
+        EyeListGroup(title = "日常护眼") {
             EyeListRow("护眼操", { exercise = true }, glyph = EyeGlyph.EYE)
             EyeListRow("屏幕光", navigation.onOpenBrightness, glyph = EyeGlyph.SUN, divider = false)
         }
@@ -184,7 +184,7 @@ internal fun BrownHomeOverview(
     if (exercise) EyeExercisePage({ exercise = false })
     careTimer?.let { key ->
         RestBreakPage(onClose = { careTimer = null },title = key,seconds = when (key) { "闭眼休息" -> 30; "热敷眼睛" -> 180; else -> 20 },
-            hint = when (key) { "闭眼休息" -> "轻轻闭眼。\n让眼睛休息30秒。"; "热敷眼睛" -> "可用干净的温湿毛巾，也可选眼部专用热敷眼罩，按说明加热和清洁。\n先试温，温热不烫再轻放在闭合的眼睑上；感到烫或不舒服就取下。"; else -> "看向6米外的远处。\n放松视线，持续20秒。" },
+            hint = when (key) { "闭眼休息" -> "轻轻闭眼。\n让眼睛休息30秒。"; "热敷眼睛" -> "用干净的温湿毛巾或按说明使用热敷眼罩。\n先试温，不烫再闭眼轻敷。不适就取下。"; else -> "看向6米外的远处。\n放松视线，持续20秒。" },
             onComplete = { actions.careCheckIn(key) })
     }
 

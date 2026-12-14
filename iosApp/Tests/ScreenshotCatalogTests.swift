@@ -1,5 +1,6 @@
 #if SCREENSHOT_CAPTURE
 import SwiftUI
+import EyeScreening
 import UIKit
 import XCTest
 @testable import EyeProject
@@ -77,6 +78,8 @@ final class ScreenshotCatalogTests: XCTestCase {
                     try await testShot("44-干眼-\(phase == "Natural" ? "自然眨眼" : "持续睁眼")-\(tag)", "DRY_EYE", phase, dark, values: ["distanceCm": cm])
                 }
             }
+            try await testShot("44a-干眼-睁眼转场", "DRY_EYE", "OpenCue", dark,
+                values: ["instruction": ScreeningInstructions.shared.openTransition, "trialVisible": false])
             try await testShot("45-干眼-看不到人脸", "DRY_EYE", "Natural", dark, values: ["faceDetected": false, "distanceCm": 0, "trialVisible": false])
             try await testShot("46-干眼-异常暂停", "DRY_EYE", "Natural", dark,
                 values: ["paused": true, "gateReady": false, "pauseReason": "距离太近，请把手机往远处移", "distanceCm": 24])
@@ -85,12 +88,15 @@ final class ScreenshotCatalogTests: XCTestCase {
             try await testShot("48-干眼-闭眼休息", "DRY_EYE", "Rest", dark, values: ["secondsLeft": 38, "progress": 0.36, "targetDistanceCm": 0])
             try await testShot("49-干眼-复测演示", "DRY_EYE", "FormalGuide", dark, values: ["afterRest": true])
 
-            let nearGuide: [String: Any] = ["guidePending": true, "stepTitle": "近视力", "guideText": "用手掌轻轻遮住一只眼，看 E 的开口方向，再换眼完成。"]
+            let nearGuide: [String: Any] = ["guidePending": true, "stepTitle": "近视力", "guideText": ScreeningInstructions.shared.nearCue]
             try await testShot("50-老视-戴镜确认", "PRESBYOPIA", "NEAR_VISION", dark,
-                values: nearGuide.merging(["glassesCheck": true, "glassesTitle": "确认戴镜方式", "glassesButton": "确认，继续测试"], uniquingKeysWith: { _, b in b }))
+                values: nearGuide.merging(["glassesCheck": true, "guideText": "请戴好看远的眼镜", "glassesButton": "已戴好"], uniquingKeysWith: { _, b in b }))
             try await testShot("51-老视-近视力演示", "PRESBYOPIA", "NEAR_VISION", dark, values: nearGuide)
             try await testShot("52-老视-遮盖准备", "PRESBYOPIA", "NEAR_VISION", dark,
-                values: ["nearAwaitingEyeReady": true, "instruction": "遮住左眼，用右眼看屏幕"])
+                values: ["nearAwaitingEyeReady": true, "monocularEye": "RIGHT", "presbyopiaCoverReady": false,
+                         "presbyopiaCoverHint": "请遮住左眼，保持40cm"])
+            try await testShot("52a-老视-建立基线", "PRESBYOPIA", "NEAR_VISION", dark,
+                values: ["nearAwaitingEyeReady": true, "presbyopiaCoverReady": false, "presbyopiaCoverHint": "请露出双眼"])
             for eye in ["RIGHT", "LEFT", "BOTH"] {
                 try await testShot("53-老视-近视力-" + eye, "PRESBYOPIA", "NEAR_VISION", dark, values: ["eye": eye])
             }
@@ -98,9 +104,14 @@ final class ScreenshotCatalogTests: XCTestCase {
                 try await testShot("54-老视-近视力-" + tag, "PRESBYOPIA", "NEAR_VISION", dark, values: ["distanceCm": cm, "trialVisible": false])
             }
             try await testShot("55-老视-移近法演示", "PRESBYOPIA", "PUSH_UP", dark,
-                values: ["guidePending": true, "stepTitle": "移近测试", "guideText": "遮住一只眼，从 45 cm 外看 E，慢慢移近，持续模糊时确认。"])
-            try await testShot("56-老视-移近法准备", "PRESBYOPIA", "PUSH_UP", dark, values: ["pushStage": "READY", "pushEye": "右眼", "distanceCm": 46, "targetDistanceCm": 45])
-            try await testShot("57-老视-移近法进行中", "PRESBYOPIA", "PUSH_UP", dark, values: ["pushStage": "MOVING", "pushEye": "右眼", "pushDone": 1, "distanceCm": 29, "targetDistanceCm": 0])
+                values: ["guidePending": true, "stepTitle": ScreeningInstructions.shared.pushTitle, "guideText": ScreeningInstructions.shared.pushCue])
+            try await testShot("56-老视-移近法准备", "PRESBYOPIA", "PUSH_UP", dark,
+                values: ["pushStage": "READY", "pushEye": "左眼", "eye": "LEFT", "monocularEye": "LEFT",
+                         "presbyopiaCoverHint": "请遮住右眼，保持40cm", "distanceCm": 40, "targetDistanceCm": 40])
+            try await testShot("56a-老视-移近法距离不足", "PRESBYOPIA", "PUSH_UP", dark,
+                values: ["pushStage": "READY", "monocularEye": "RIGHT", "presbyopiaCoverHint": "请遮住左眼，保持40cm",
+                         "distanceCm": 31, "targetDistanceCm": 40])
+            try await testShot("57-老视-移近法进行中", "PRESBYOPIA", "PUSH_UP", dark, values: ["pushStage": "APPROACH", "pushEye": "右眼", "pushDone": 1, "distanceCm": 29, "targetDistanceCm": 0])
             for distance in [67, 50, 33] {
                 try await testShot("58-老视-多距离视力-\(distance)厘米", "PRESBYOPIA", "DISTANCE_CURVE", dark,
                     values: ["targetDistanceCm": distance, "distanceCm": distance])
@@ -126,13 +137,13 @@ final class ScreenshotCatalogTests: XCTestCase {
             try await testShot("77-眼位-看远计时", "STRABISMUS", "FAR_FIXATION", dark, values: ["farWaiting": false, "secondsLeft": 7])
             for selfCover in [false, true] {
                 try await testShot("78-眼位-交替遮盖演示-\(selfCover ? "自行遮眼" : "协助者")", "STRABISMUS", "COVER", dark,
-                    values: ["guidePending": true, "coverSelf": selfCover, "stepTitle": "交替遮眼", "guideText": "按提示遮右眼、移开、遮左眼，再交替遮眼，不压眼球。"])
+                    values: ["guidePending": true, "coverSelf": selfCover, "stepTitle": ScreeningInstructions.shared.coverTitle, "guideText": ScreeningInstructions.shared.coverCue])
             }
-            let coverSteps = ["遮右眼", "移开遮盖，双眼注视", "遮左眼", "移开遮盖，双眼注视", "遮右眼", "遮左眼", "遮右眼", "遮左眼", "移开遮盖"]
-            for (index, label) in coverSteps.enumerated() {
+            let coverSteps = ScreeningInstructions.shared.coverActions
+            for (index, action) in coverSteps.enumerated() {
                 try await testShot("79-眼位-交替遮盖步骤\(index + 1)", "STRABISMUS", "COVER", dark,
-                    values: ["coverDone": index + 1, "coverHolding": true, "coverCurrent": label, "coverNext": coverSteps[min(index + 1, 8)],
-                             "coverPrompt": label, "coverHoldMs": index < 4 ? 2000 : 1000, "coverRemainingMs": 650])
+                    values: ["coverDone": index + 1, "coverHolding": true, "coverCurrent": action.label, "coverNext": coverSteps[min(index + 1, coverSteps.count - 1)].label,
+                             "coverPrompt": action.label, "coverHoldMs": action.holdMs, "coverRemainingMs": 650])
             }
             try await testShot("80-眼位-等待相机确认遮盖", "STRABISMUS", "COVER", dark, values: ["coverHolding": false, "coverNext": "遮右眼", "coverPrompt": "请自己遮住右眼"])
             try await testShot("81-眼位-追踪演示", "STRABISMUS", "PURSUIT", dark,
@@ -149,12 +160,19 @@ final class ScreenshotCatalogTests: XCTestCase {
             }
             for kind in ["DRY_EYE", "PRESBYOPIA", "STRABISMUS", "COLOR_VISION"] {
                 let report = sampleReport(kind)
+                var values: [String: Any] = ["report": report, "targetDistanceCm": 0, "canRest": kind == "DRY_EYE"]
+                if kind == "PRESBYOPIA" { values["subjectId"] = "capture-self" }
                 try await testShot("95-结果报告-" + kind, kind, kind == "STRABISMUS" || kind == "PRESBYOPIA" ? "RESULT" : "Result", dark,
-                    values: ["report": report, "targetDistanceCm": 0, "canRest": kind == "DRY_EYE"], scroll: true)
+                    values: values, scroll: true)
             }
-            var invalid = sampleReport("STRABISMUS")
-            invalid["valid"] = false; invalid["title"] = "本次数据不足"; invalid["badge"] = "需要重测"
-            invalid["problems"] = ["注视稳定度不足", "部分遮盖动作没有被相机确认"]
+            let largeText = fixture("PRESBYOPIA", "RESULT", ["report": sampleReport("PRESBYOPIA"), "subjectId": "capture-self"])
+            try await capture("95a-结果报告-小屏大字", EyeTestView(captureKind: "PRESBYOPIA", snapshot: largeText.state)
+                .frame(maxWidth: 320).environment(\.dynamicTypeSize, .accessibility1), dark, scroll: true)
+            let invalid: [String: Any] = [
+                "valid": false, "level": "UNKNOWN", "dataStatus": "需要重测", "title": "这次没能看清眼位",
+                "advice": "请正对手机，保持双眼清晰可见后再测。", "footnote": "截图示例，仅供展示。",
+                "userSections": [["title": "本次结果", "rows": [["label": "", "value": "这次没能看清眼位"]]]]
+            ]
             try await testShot("96-结果报告-无效数据", "STRABISMUS", "RESULT", dark, values: ["report": invalid, "targetDistanceCm": 0], scroll: true)
             try await capture("97-本次数据明细", ResultReportView.captureData(sampleReport("PRESBYOPIA")), dark, navigation: true, scroll: true)
             try await capture("98-测试内设置", SystemSettingsPage(voice: EyeVoice(), feedback: EyeFeedback(), inTest: true), dark, navigation: true, scroll: true)
@@ -180,8 +198,8 @@ final class ScreenshotCatalogTests: XCTestCase {
         runtime.state = ["phase": phase, "title": ["DRY_EYE":"干眼自测", "PRESBYOPIA":"老视自测", "STRABISMUS":"眼位自测", "COLOR_VISION":"色觉自测"][kind]!,
             "instruction": "保持头和手机稳定，按提示完成测试", "distanceCm": target, "targetDistanceCm": target, "distanceToleranceCm": 5.0,
             "faceDetected": true, "gateReady": true, "trialVisible": true, "trialId": 1, "direction": 0, "optotypePx": 42.0,
-            "secondsLeft": 18, "naturalSeconds": 60, "overallProgress": 0.35, "remainingText": "剩余约 2 分钟",
-            "eye": "RIGHT", "pushEye": "右眼", "pushStage": "MOVING", "targetX": 0.5, "targetY": 0.5,
+            "secondsLeft": phase == "Open" ? 12 : 18, "naturalSeconds": 30, "overallProgress": 0.35, "remainingText": "剩余约 2 分钟",
+            "presbyopiaCoverReady": true, "eye": "RIGHT", "pushEye": "右眼", "pushStage": "APPROACH", "targetX": 0.5, "targetY": 0.5,
             "targetDiameterMm": 8, "farTargetM": 6, "subjectId": "capture-self", "subjectName": "示例用户"]
         // 与核心快照一致：选人、结果、休息和不采集距离的阶段不额外塞入距离条。
         if ["Profile", "PROFILE", "Result", "RESULT"].contains(phase) {
@@ -275,14 +293,76 @@ final class ScreenshotCatalogTests: XCTestCase {
         CloudModel.shared.capture(state: ["configured": true, "signedIn": true, "email": "demo@example.com"], chat: ["state": "ready", "messages": messages, "sending": false])
     }
 
+    /// 只用于检查排版和状态显示，数值不参与风险计算。
     private func sampleReport(_ kind: String) -> [String: Any] {
-        let name = ["DRY_EYE":"干眼", "PRESBYOPIA":"老视", "STRABISMUS":"眼位", "COLOR_VISION":"色觉"][kind]!
-        return ["valid": true, "level": "LOW", "badge": "演示结果", "title": name + "自测完成", "advice": "保持良好的用眼节奏，定期关注自己的眼睛感受。",
-            "mood": "HAPPY", "footnote": "此处为截图演示数据。自测结果用于健康管理参考。", "version": "演示快照",
-            "qualityNotes": ["本次示例展示数据完整的结果页面"],
-            "metrics": [["label": "有效记录", "value": "完整", "status": "NORMAL"], ["label": "测试完成度", "value": "100%", "status": "NORMAL"]],
-            "evidence": [["key": "capture", "title": "判断依据", "status": "NORMAL", "summary": "已完成本次示例流程", "details": ["距离稳定", "步骤完整"]]],
-            "sections": [["title": "本次测试", "rows": [["label": "被测者", "value": "示例用户"], ["label": "项目", "value": name + "自测"], ["label": "数据来源", "value": "截图预置状态"]]]]]
+        let level: String, title: String, advice: String
+        let readings: [[String: String]]
+        switch kind {
+        case "DRY_EYE":
+            level = "MEDIUM"
+            title = "干眼评估：中风险"
+            advice = "如不适持续或加重，请到眼科检查。"
+            readings = [
+                ["label": "眨眼频率", "value": "26 次/分", "status": "ABNORMAL", "verdict": "偏高"],
+                ["label": "最长睁眼时间", "value": "12 秒", "status": "NORMAL", "verdict": "正常"],
+                ["label": "自然眨眼时视力", "value": "稳定", "status": "NORMAL", "verdict": "正常"]
+            ]
+        case "PRESBYOPIA":
+            level = "HIGH"
+            title = "老视评估：高风险"
+            advice = "建议到眼科验光，评估是否需要老花镜。"
+            readings = [
+                ["label": "右眼近视力", "value": "0.3", "status": "ABNORMAL", "verdict": "偏低"],
+                ["label": "右眼最近看清距离", "value": "42.5 cm", "status": "ABNORMAL", "verdict": "调焦偏弱"],
+                ["label": "左眼近视力", "value": "0.8", "status": "NORMAL", "verdict": "正常"]
+            ]
+        case "STRABISMUS":
+            level = "UNCERTAIN"
+            title = "斜视评估：低风险"
+            advice = "建议在光线均匀处再测一次。"
+            readings = [
+                ["label": "看近水平偏斜", "value": "10.5 Δ", "status": "UNCERTAIN", "verdict": "待确认", "note": "两次结果不一致"],
+                ["label": "看远水平偏斜", "value": "0.4 Δ", "status": "NORMAL", "verdict": "正常"],
+                ["label": "移开遮盖后眼动", "value": "—", "status": "UNAVAILABLE", "verdict": "未测到"]
+            ]
+        default:
+            level = "LOW"
+            title = "红绿色觉未见明显异常"
+            advice = "请定期关注眼睛的变化。"
+            readings = [
+                ["label": "红色觉图", "value": "答对 4/4", "status": "NORMAL", "verdict": "正常"],
+                ["label": "绿色觉图", "value": "答对 4/4", "status": "NORMAL", "verdict": "正常"]
+            ]
+        }
+        let rows = readings.map { item -> [String: String] in
+            let value = item["value"] ?? "—"
+            let verdict = item["verdict"] ?? ""
+            return ["label": item["label"] ?? "", "value": value == "—" ? verdict : value + " · " + verdict]
+        }
+        return ["valid": true, "level": level, "title": title, "advice": advice, "readings": readings,
+                "dataStatus": level == "UNCERTAIN" ? "结果待确认" : "自测完成",
+                "footnote": "截图示例，仅供展示。", "userSections": [["title": "测试指标", "rows": rows]]]
+    }
+
+    func testReportUsesSharedReadingsAndUserSections() async throws {
+        var value = sampleReport("PRESBYOPIA")
+        value["sections"] = [["title": "旧版数据", "rows": [["label": "项目", "value": "旧版内容"]]]]
+        let model = try XCTUnwrap(ReportModel(value))
+        XCTAssertEqual(model.readings.map(\.label), ["右眼近视力", "右眼最近看清距离", "左眼近视力"])
+        XCTAssertEqual(model.attentionCount, 2)
+        XCTAssertEqual(model.userSections.map(\.title), ["测试指标"])
+        let uncertain = try XCTUnwrap(ReportModel(sampleReport("STRABISMUS")))
+        XCTAssertEqual(uncertain.attentionCount, 0)
+        XCTAssertEqual(uncertain.readings.first?.value, "10.5 Δ")
+        XCTAssertEqual(uncertain.readings.first?.note, "两次结果不一致")
+        XCTAssertEqual(uncertain.readings.last?.verdict, "未测到")
+        value["valid"] = false
+        value["userSections"] = []
+        let invalid = try XCTUnwrap(ReportModel(value))
+        XCTAssertTrue(invalid.readings.isEmpty)
+        XCTAssertTrue(invalid.userSections.isEmpty)
+        value.removeValue(forKey: "userSections")
+        XCTAssertEqual(ReportModel(value)?.userSections.first?.title, "旧版数据")
     }
 }
 #endif

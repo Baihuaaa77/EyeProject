@@ -170,7 +170,7 @@ private fun ConsultCard(consult: EyeConsult) {
 
 // region 亮度与蓝光
 
-internal const val BLUE_LIGHT_HELP = "目前没有证据表明手机屏幕的蓝光会损伤眼睛，但晚上看屏幕会影响睡眠节律。夜间模式让屏幕颜色偏暖，更适合晚上使用。"
+internal const val BLUE_LIGHT_HELP = "夜间模式让屏幕偏暖。晚上看屏幕可能影响睡眠。"
 
 /** 亮度与蓝光：当前屏幕亮度与环境光、评估与做法，一键打开系统显示设置（夜间模式、亮度）。 */
 @Composable

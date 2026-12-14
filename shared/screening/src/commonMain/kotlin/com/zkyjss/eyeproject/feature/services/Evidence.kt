@@ -23,6 +23,8 @@ data class Evidence(
     val status: EvidenceStatus,
     val summary: String,
     val details: List<String> = emptyList(),
+    /** 仅用于报告分项展示，沿用本次评估的判定，不另行计分或写入原始记录。 */
+    val components: Map<String, EvidenceStatus> = emptyMap(),
 )
 
 /** 一个族内多个指标的合成：有异常即异常；否则有不确定即不确定；全部无法评估才算无法评估。 */

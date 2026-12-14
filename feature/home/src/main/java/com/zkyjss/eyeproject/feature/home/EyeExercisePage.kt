@@ -20,6 +20,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -53,7 +55,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -68,6 +72,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.zkyjss.eyeproject.core.camera.CameraController
+import com.zkyjss.eyeproject.core.designsystem.R as DesignR
 import com.zkyjss.eyeproject.core.designsystem.theme.EyeShapes
 import com.zkyjss.eyeproject.core.designsystem.theme.EyeSpacing
 import com.zkyjss.eyeproject.core.designsystem.theme.LocalEyeColors
@@ -350,7 +355,14 @@ internal fun EyeExerciseContent(
     )
 
     Box(Modifier.fillMaxSize().background(colors.appBackground)) {
-        // 全屏暖夜星空远山底画
+        // 静态夜林与动态星光分层，沿用舞台原有的测量范围。
+        Image(
+            painter = painterResource(DesignR.drawable.game_owl_valley),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.CenterStart,
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(VALLEY_HEIGHT),
+        )
         Canvas(Modifier.fillMaxSize()) {
             drawStarryNightBackdrop(colors, twinkle, resting)
         }
@@ -843,13 +855,6 @@ internal fun ExerciseCompletion(
             Spacer(Modifier.height(EyeSpacing.sm))
             EyeText("完成啦！", style = typography.displayCompact, color = colors.textPrimary)
             Spacer(Modifier.height(EyeSpacing.xs))
-            EyeText(
-                if (usedCamera) "共 $total 步，检测到你做到了 $seen 步" else "共 $total 步，做完啦",
-                style = typography.body,
-                color = colors.textPrimary.copy(alpha = 0.88f),
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(6.dp))
             EyeText(
                 summaryLine,
                 style = typography.bodySecondary,

@@ -188,6 +188,9 @@ object ScreeningAssessmentModel {
                     add("同龄参考：最低 ${fmt(minAmp!!)} D、平均 ${fmt(avgAmp!!)} D（Hofstetter 公式，${age!!.toInt()} 岁）")
                     add("40 cm 阅读需调节 ${fmt(PresbyopiaProtocol.READING_DEMAND_D)} D，舒适阅读约需 ${fmt(PresbyopiaProtocol.COMFORT_RESERVE_D)} D")
                     add("判定：每只眼的误差范围整体低于同龄最低参考才算偏低；两只眼取较差的结论")
+                },
+                components = PresbyopiaProtocol.PUSH_EYES.associate { eye ->
+                    eye.name.lowercase() to (eyeStatus[eye] ?: EvidenceStatus.UNAVAILABLE)
                 }),
             Evidence("near", "40 cm 看近视力", nearStatus,
                 if (reducedEyes.isEmpty()) "右眼、左眼、双眼在 40 cm 都能看清 0.5 及以上"
@@ -199,6 +202,9 @@ object ScreeningAssessmentModel {
                     if (state.nearResolutionLimitedEyes.isNotEmpty() || curve.any { it.resolutionLimited }) {
                         add("注：标有「屏限」表示已达到本机屏幕清晰显示的最小视标极限，并非您的实际视力上限；老视初筛重点识别 0.5 以下近视力下降。")
                     }
+                },
+                components = VisionEye.entries.associate { eye ->
+                    eye.name.lowercase() to if (eye in reducedEyes) EvidenceStatus.ABNORMAL else EvidenceStatus.NORMAL
                 }),
         )
         val findings = buildList {
@@ -329,7 +335,9 @@ object ScreeningAssessmentModel {
             (m.farHdeSdPrism ?: Double.MAX_VALUE) <= StrabismusProtocol.STABLE_SD_H_PRISM &&
                 (m.farVdeSdPrism ?: Double.MAX_VALUE) <= StrabismusProtocol.STABLE_SD_V_PRISM
         }
-        val farStatus = if (!farMeasured) EvidenceStatus.UNAVAILABLE else alignmentStatus(farH, farV, farHHalf, farVHalf, farStable)
+        val farHStatus = if (!farMeasured) EvidenceStatus.UNAVAILABLE else horizontalStatus(farH, farHHalf, farStable)
+        val farVStatus = if (!farMeasured) EvidenceStatus.UNAVAILABLE else verticalStatus(farV, farVHalf, farStable)
+        val farStatus = combineStatus(listOf(farHStatus, farVStatus))
         val refixMedian = median(m.refixations.map { it.amplitudePrism }) ?: 0.0
         val noiseFloor = m.refixNoisePrism
         val coverThresh = maxOf(StrabismusProtocol.COVER_SIGNIFICANT_MIN_PRISM, StrabismusProtocol.REFIX_PRISM, noiseFloor ?: 9.0)
@@ -363,7 +371,8 @@ object ScreeningAssessmentModel {
                         add("逐帧标准差 ${fmt(m.hdeSdPrism ?: 0.0)}/${fmt(m.vdeSdPrism ?: 0.0)}Δ，有效 $nearFrames 帧")
                     }
                     add("3D 球面角膜镜反演（Rc=7.8 mm）自动抵消对称生理 κ 角与离轴偏置；孤立垂直越线不单独判高度疑似")
-                }),
+                },
+                components = mapOf("horizontal" to nearHStatus, "vertical" to nearVStatus)),
             Evidence("far", "看远 3D 眼位（越屏 6 米）", farStatus,
                 when (farStatus) {
                     EvidenceStatus.ABNORMAL -> "看远时双眼 3D 映光不对称（水平约 ${fmt(farH)}Δ），需结合复查"
@@ -379,7 +388,8 @@ object ScreeningAssessmentModel {
                         if (farSym != null) add("上下双灯跨灯自检差 ${fmt(farSym.deltaL1L2Prism)}Δ（有效 $farFrames 帧）")
                     } else add("有效 $farFrames 帧（越过手机注视 ${StrabismusProtocol.FAR_TARGET_M} 米外目标，前 ${fmt(StrabismusProtocol.FAR_SETTLE_MS / 1000.0)} 秒调节放松不计入）")
                     if (m.farDistanceRejectedFrames > 0) add("排除 ${m.farDistanceRejectedFrames} 帧手机距离超出 33±5 厘米的映光")
-                }),
+                },
+                components = mapOf("horizontal" to farHStatus, "vertical" to farVStatus)),
             Evidence("cover", "动态遮盖 4 步复位", coverStatus,
                 when (coverStatus) {
                     EvidenceStatus.ABNORMAL -> "移开遮盖后眼睛明显复位移动（中位约 ${fmt(refixMedian)}Δ）"
@@ -470,12 +480,6 @@ object ScreeningAssessmentModel {
         stable && v >= StrabismusProtocol.HIGH_V_PRISM && v - vHalf >= 12.0 -> EvidenceStatus.ABNORMAL
         v - vHalf >= StrabismusProtocol.HIGH_V_PRISM -> EvidenceStatus.ABNORMAL
         v >= StrabismusProtocol.HIGH_V_PRISM -> EvidenceStatus.UNCERTAIN
-        else -> EvidenceStatus.NORMAL
-    }
-
-    private fun alignmentStatus(h: Double, v: Double, hHalf: Double, vHalf: Double, stable: Boolean) = when {
-        horizontalStatus(h, hHalf, stable) == EvidenceStatus.ABNORMAL || verticalStatus(v, vHalf, stable) == EvidenceStatus.ABNORMAL -> EvidenceStatus.ABNORMAL
-        horizontalStatus(h, hHalf, stable) == EvidenceStatus.UNCERTAIN || verticalStatus(v, vHalf, stable) == EvidenceStatus.UNCERTAIN -> EvidenceStatus.UNCERTAIN
         else -> EvidenceStatus.NORMAL
     }
 

@@ -12,9 +12,13 @@
 
 ## 服务器地址
 
-`ServerAddressStore` 持有当前地址（`StateFlow`）：用户在「我的 → 云端同步」填写的地址存 SharedPreferences（`eye_server`），未填写时回退构建期常量 `BuildConfig.API_BASE_URL`（Gradle 属性 `-Peyeproject.apiBaseUrl=...` 或根 `local.properties` 的 `eyeproject.apiBaseUrl=...`）。格式规则为共用的 `SyncContract.SERVER_ADDRESS`：`http(s)://主机[:端口]`，可带路径前缀（如 `https://域名/eyeapi`，接口地址 = 地址 + `/v1` + 路径）；换地址由 `AccountRepository.setServerAddress` 一并退出登录。与苹果端 `CloudClient.setServer` 同一规则。
-`HttpEyeNetworkDataSource` 每次请求读取当前地址，改地址无需重启。
-**缺省为空**：`isConfigured = false`，「我的」页显示「未连接服务器」，任何数据都不会离开设备。正式地址待托管决策（设计文档 §9）。
+安卓 [ServerAddressStore](src/main/java/com/zkyjss/eyeproject/core/network/ServerAddressStore.kt) 用 StateFlow 暴露地址。`HttpEyeNetworkDataSource` 在请求时读取当前值。
+
+1. 优先读取 `eye_server` 中已保存的值。明确存入空串表示关闭云端。
+2. 未保存时读取构建常量 `BuildConfig.API_BASE_URL`。在 [build.gradle.kts](build.gradle.kts) 中，Gradle 属性 `-Peyeproject.apiBaseUrl=...` 优先于根 `local.properties` 的同名属性。
+3. 构建常量为空时回退到 `SyncContract.DEFAULT_SERVER`。iOS 的 `CloudClient` 在无持久化地址时也回退到这个常量。空构建参数不能关闭默认地址。
+
+地址格式看 `SyncContract.SERVER_ADDRESS`。记录上传仍要满足[数据层的同步条件](../data/DATA.md#上传条件)。联调前核对生效地址，勿用真实个人记录做测试。
 
 - 模拟器连本机开发服务：`eyeproject.apiBaseUrl=http://10.0.2.2:8080`
 - 明文 HTTP 只在 debug 构建允许（`app/src/debug/res/xml/network_security_config.xml`），release 只允许 HTTPS。

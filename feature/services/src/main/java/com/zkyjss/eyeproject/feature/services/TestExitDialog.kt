@@ -35,7 +35,7 @@ internal fun TestExitDialog(onStay: () -> Unit, onExit: () -> Unit, diagnosticSa
             Column(Modifier.fillMaxWidth().clip(EyeShapes.panel).background(colors.panelBackground).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 EyeText(EXIT_TITLE, style = typography.title, color = colors.textPrimary)
-                EyeText(if (diagnosticSaved) "本次测试需重新开始；已录制的诊断可在测试记录回看。" else EXIT_BODY, style = typography.body, color = colors.textSecondary, textAlign = TextAlign.Center)
+                EyeText(if (diagnosticSaved) "下次需重测，已录视频可在测试记录回看。" else EXIT_BODY, style = typography.body, color = colors.textSecondary, textAlign = TextAlign.Center)
                 EyeButton("继续测试", EyeButtonRole.PRIMARY, { haptics.tap(); onStay() }, Modifier.fillMaxWidth())
                 EyeButton("确认退出", EyeButtonRole.SECONDARY, { haptics.tap(); onExit() }, Modifier.fillMaxWidth())
             }
@@ -44,4 +44,4 @@ internal fun TestExitDialog(onStay: () -> Unit, onExit: () -> Unit, diagnosticSa
 }
 
 internal const val EXIT_TITLE = "确定要退出测试吗？"
-internal const val EXIT_BODY = "退出后这次测试不会保存，下次要从头开始。"
+internal const val EXIT_BODY = "退出不保存，下次需重新测试。"

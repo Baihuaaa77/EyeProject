@@ -1,40 +1,39 @@
 package com.zkyjss.eyeproject.feature.services
 
 import android.graphics.Bitmap
-import android.os.Handler
-import android.os.Looper
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.zkyjss.eyeproject.core.camera.CameraController
 import com.zkyjss.eyeproject.core.designsystem.theme.EyeMotion
 import com.zkyjss.eyeproject.core.designsystem.theme.EyeShapes
@@ -42,14 +41,12 @@ import com.zkyjss.eyeproject.core.designsystem.theme.LocalEyeColors
 import com.zkyjss.eyeproject.core.designsystem.theme.LocalEyeTypography
 import com.zkyjss.eyeproject.core.designsystem.theme.testReady
 import com.zkyjss.eyeproject.core.ui.component.EyeText
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
-/**
- * 前置摄像头实时镜像对准视窗：
- * - 画面采用水平镜像（与自拍相机一致），方便受试者直觉调整头位与双眼位置；
- * - 视窗中央叠加较大范围的虚线圆圈与清晰文案「把双眼放到虚线圆圈内」（单眼阶段提示对应睁开眼）；
- * - 直接复用 [CameraController] 的分析帧拷贝（~15 fps 节流缩放），零相机重绑、不中断测距或 4K 光学管线。
- */
+/** 只镜像已经转正的相机预览，不改变分析帧、眼别或测距。未收到画面时留空，由页面处理权限和重试。 */
 @Composable
 internal fun HeadAlignmentGuide(
     faceDetected: Boolean,
@@ -68,122 +65,122 @@ internal fun HeadAlignmentGuide(
     val colors = LocalEyeColors.current
     val typography = LocalEyeTypography.current
 
-    var previewFrame by remember { mutableStateOf<ImageBitmap?>(null) }
-    DisposableEffect(cameraController) {
-        if (cameraController == null) {
-            onDispose { }
-        } else {
-            val mainHandler = Handler(Looper.getMainLooper())
-            var lastPostedMs = 0L
-            val observer: (Bitmap, Long) -> Unit = { bmp, timeMs ->
-                if (timeMs - lastPostedMs >= 66L && bmp.width > 0 && bmp.height > 0 && !bmp.isRecycled) {
-                    lastPostedMs = timeMs
-                    val targetW = 360
-                    val scale = targetW.toFloat() / bmp.width.toFloat()
-                    val targetH = (bmp.height * scale).toInt().coerceAtLeast(1)
-                    val copy = runCatching { Bitmap.createScaledBitmap(bmp, targetW, targetH, true) }.getOrNull()
-                    if (copy != null) {
-                        val img = copy.asImageBitmap()
-                        mainHandler.post { previewFrame = img }
-                    }
-                }
-            }
-            cameraController.addImageObserver(observer)
-            onDispose {
-                cameraController.removeImageObserver(observer)
-                previewFrame = null
-            }
-        }
-    }
-
     val centered = faceDetected && faceCenterX != null && faceCenterY != null &&
         abs(faceCenterX - 0.5f) <= 0.24f && abs(faceCenterY - 0.5f) <= 0.24f
     val poseOk = abs(yawDeg ?: 0f) <= yawLimit && abs(pitchDeg ?: 0f) <= pitchLimit && abs(rollDeg ?: 0f) <= 18f
-    val aligned = centered && poseOk && coverReady
-
-    val promptText = when {
-        monocularEye == VisionEye.RIGHT && !coverReady -> "遮住左眼，把右眼放到虚线圆圈内"
-        monocularEye == VisionEye.LEFT && !coverReady -> "遮住右眼，把左眼放到虚线圆圈内"
-        monocularEye == VisionEye.RIGHT -> "右眼已对准，保持住"
-        monocularEye == VisionEye.LEFT -> "左眼已对准，保持住"
-        aligned -> "双眼已进入圆圈内，保持住"
-        else -> "把双眼放到虚线圆圈内"
-    }
-
-    val circleColor by animateColorAsState(
+    val frame by alignmentPreview(cameraController)
+    val aligned = frame != null && centered && poseOk && coverReady
+    val outlineColor by animateColorAsState(
         targetValue = if (aligned) colors.testReady else colors.white,
         animationSpec = tween(EyeMotion.SHORT),
-        label = "对准圆圈色",
+        label = "对准轮廓色",
     )
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(EyeShapes.large)
-            .background(colors.surfaceVariant.copy(alpha = 0.72f))
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    Box(
+        modifier.fillMaxWidth().clip(EyeShapes.large)
+            .background(colors.surfaceVariant.copy(alpha = 0.72f)).padding(10.dp),
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(188.dp)
-                .clip(EyeShapes.medium)
-                .background(colors.cameraSurface),
-            contentAlignment = Alignment.Center,
+            Modifier.fillMaxWidth().height(188.dp).clip(EyeShapes.medium).background(colors.cameraSurface),
         ) {
-            val frame = previewFrame
-            if (frame != null) {
+            frame?.let { image ->
                 Image(
-                    bitmap = frame,
-                    contentDescription = "前置摄像头实时对准画面",
+                    bitmap = image,
+                    contentDescription = if (monocularEye == null) "前置相机实时预览" else "${monocularEye.label}测试，前置相机实时预览",
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { scaleX = -1f }, // 水平镜像，与手机自拍预览一致
-                )
-            } else {
-                EyeText(
-                    "正在开启前置摄像头画面…",
-                    style = typography.caption,
-                    color = colors.white.copy(alpha = 0.72f),
+                    modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = -1f },
                 )
             }
 
-            // 较大范围的虚线圆圈引导（占视窗短边 ~82%，宽裕易对准）
-            Canvas(Modifier.fillMaxSize()) {
-                val radius = minOf(size.width, size.height) * 0.41f
-                val center = Offset(size.width / 2f, size.height / 2f)
-                drawCircle(
-                    color = circleColor.copy(alpha = 0.92f),
-                    radius = radius,
-                    center = center,
-                    style = Stroke(
-                        width = 2.6.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f),
-                    ),
-                )
-            }
+            Box(Modifier.fillMaxSize().drawWithCache {
+                val outline = headAndShoulders(size)
+                val outside = Path().apply {
+                    fillType = PathFillType.EvenOdd
+                    addRect(Rect(Offset.Zero, size))
+                    addPath(outline)
+                }
+                val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))
+                val edge = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, pathEffect = dash)
+                val line = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, pathEffect = dash)
+                onDrawBehind {
+                    // 只压暗轮廓外侧。双层圆头虚线在亮墙与深色衣物前都可辨认。
+                    drawPath(outside, colors.cameraSurface.copy(alpha = 0.34f))
+                    drawPath(outline, colors.cameraSurface.copy(alpha = 0.74f), style = edge)
+                    drawPath(outline, outlineColor, style = line)
+                }
+            })
 
-            // 底部半透明提示胶囊
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 10.dp, start = 12.dp, end = 12.dp)
-                    .clip(EyeShapes.chip)
-                    .background(colors.ink.copy(alpha = 0.72f))
-                    .padding(horizontal = 12.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(
-                    Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(if (aligned) colors.testReady else colors.warning),
-                )
-                EyeText(promptText, style = typography.caption, color = colors.white)
+            // 放在肩线内侧，给额头、双眼和遮眼动作留出完整画面。
+            EyeText(
+                text = "请正对手机",
+                style = typography.subtitle,
+                color = colors.white,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
+                    .clip(EyeShapes.chip).background(colors.cameraSurface.copy(alpha = 0.78f))
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+/** 沿左肩、颈部、耳廓、头顶到右肩连续描边。窄屏只收小横向跨度，两端都伸出底边。 */
+private fun headAndShoulders(size: Size): Path = Path().apply {
+    val cx = size.width / 2f
+    val h = size.height
+    val w = minOf(h, size.width / 1.32f)
+    fun curve(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) =
+        cubicTo(cx + x1 * w, y1 * h, cx + x2 * w, y2 * h, cx + x3 * w, y3 * h)
+
+    moveTo(cx - 0.64f * w, 1.04f * h)
+    curve(-0.62f, 0.80f, -0.45f, 0.83f, -0.18f, 0.71f)
+    curve(-0.12f, 0.68f, -0.12f, 0.65f, -0.12f, 0.59f)
+    curve(-0.17f, 0.55f, -0.20f, 0.50f, -0.21f, 0.44f)
+    curve(-0.26f, 0.43f, -0.28f, 0.31f, -0.23f, 0.32f)
+    curve(-0.24f, 0.15f, -0.17f, 0.05f, 0f, 0.05f)
+    curve(0.17f, 0.05f, 0.24f, 0.15f, 0.23f, 0.32f)
+    curve(0.28f, 0.31f, 0.26f, 0.43f, 0.21f, 0.44f)
+    curve(0.20f, 0.50f, 0.17f, 0.55f, 0.12f, 0.59f)
+    curve(0.12f, 0.65f, 0.12f, 0.68f, 0.18f, 0.71f)
+    curve(0.45f, 0.83f, 0.62f, 0.80f, 0.64f, 1.04f)
+}
+
+/** 订阅同一前置相机的分析帧。只保留最新一帧，离开前台、相机报错或停帧时清除预览。 */
+@Composable
+private fun alignmentPreview(cameraController: CameraController?): State<ImageBitmap?> {
+    val owner = LocalLifecycleOwner.current
+    return produceState<ImageBitmap?>(null, cameraController, owner) {
+        val camera = cameraController ?: return@produceState
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val frames = Channel<ImageBitmap?>(Channel.CONFLATED)
+            var nextFrameMs = 0L
+            val observer: (Bitmap, Long) -> Unit = { source, timeMs ->
+                if (timeMs >= nextFrameMs) {
+                    nextFrameMs = timeMs + 66L
+                    frames.trySend(source.copyForAlignment()?.asImageBitmap())
+                }
+            }
+            val onError: (Throwable) -> Unit = { frames.trySend(null) }
+            camera.addImageObserver(observer)
+            camera.addErrorObserver(onError)
+            try {
+                while (isActive) {
+                    value = if (value == null) frames.receive() else withTimeoutOrNull(1_500L) { frames.receive() }
+                }
+            } finally {
+                camera.removeImageObserver(observer)
+                camera.removeErrorObserver(onError)
+                frames.cancel()
+                value = null
             }
         }
     }
+}
+
+/** 相机在回调返回后立即回收原图。等宽时也必须复制，避免 createScaledBitmap 直接返回原图。 */
+internal fun Bitmap.copyForAlignment(): Bitmap? {
+    if (isRecycled) return null
+    val previewWidth = 360
+    if (width <= previewWidth) return copy(Bitmap.Config.ARGB_8888, false)
+    val previewHeight = (height * previewWidth / width).coerceAtLeast(1)
+    return Bitmap.createScaledBitmap(this, previewWidth, previewHeight, true)
 }

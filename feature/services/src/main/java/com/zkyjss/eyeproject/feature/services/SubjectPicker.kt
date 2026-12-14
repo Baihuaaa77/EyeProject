@@ -74,7 +74,14 @@ internal fun SubjectPicker(
         Modifier.fillMaxWidth().eyeGlass(colors, EyeShapes.panel).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        EyeText("这次测谁？", style = typography.title, color = colors.textPrimary)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            EyeText("这次测谁？", style = typography.title, color = colors.textPrimary)
+            EyeText(
+                if (kind == "COLOR_VISION") "正式自测不用相机，完成后存记录" else "正式自测用相机，完成后存记录",
+                style = typography.bodySecondary,
+                color = colors.textSecondary,
+            )
+        }
         subjects.forEach { s ->
             val missing = SubjectProfiles.missing(kind, s, nowMs)
             val name = s.nickname.ifBlank { SubjectProfiles.relationLabel(s.relation) }
@@ -88,24 +95,25 @@ internal fun SubjectPicker(
             }
         }
         EyeButton("添加家庭成员", EyeButtonRole.SECONDARY, { onEdit(null) }, Modifier.fillMaxWidth())
-        EyeOptionRow("访客测试", hint = null, selected = skipped, multiple = false) { skipped = true }
+        EyeOptionRow("访客", hint = "不用建档，也存记录", selected = skipped, multiple = false) { skipped = true }
         if (skipped) {
             if (guestQuestions != null) {
                 guestQuestions()
                 EyeButton("跳过症状直接测试", EyeButtonRole.SECONDARY, onSkip, Modifier.fillMaxWidth())
             } else {
-                EyeButton("继续", EyeButtonRole.PRIMARY, onSkip, Modifier.fillMaxWidth())
+                EyeButton("继续自测", EyeButtonRole.PRIMARY, onSkip, Modifier.fillMaxWidth())
             }
         }
         else if (selectedId != null) {
             val profile = subjects.firstOrNull { it.id == selectedId }
             if (profile != null && SubjectProfiles.missing(kind,profile,nowMs).isEmpty()) {
-                if (kind == "COLOR_VISION") EyeButton("继续", EyeButtonRole.PRIMARY, onContinue, Modifier.fillMaxWidth())
+                if (kind == "COLOR_VISION") EyeButton("继续自测", EyeButtonRole.PRIMARY, onContinue, Modifier.fillMaxWidth())
                 else questions()
             }
         }
         if (practice != null) {
-            EyeButton("无相机试玩", EyeButtonRole.SECONDARY, { practiceOpen = true }, Modifier.fillMaxWidth())
+            val label = if (practice == EyeOfflineSession.COLOR) "试玩 · 不存记录" else "无相机试玩 · 不存记录"
+            EyeButton(label, EyeButtonRole.SECONDARY, { practiceOpen = true }, Modifier.fillMaxWidth())
         }
     }
     if (practiceOpen && practice != null) EyeOfflineSessionPage(practice, { practiceOpen = false })

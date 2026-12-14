@@ -74,7 +74,7 @@ object LocalRecordCatalog {
                 val lines = if (!valid) root.strings("validityReasons").ifEmpty { listOf("数据无效，请重新测试") }
                     else root.strings("abnormal").ifEmpty { listOf(when (level) {
                         "LOW" -> "本次结果正常"
-                        "UNCERTAIN" -> "部分指标在测量误差范围内，风险较低，请查看判断依据"
+                        "UNCERTAIN" -> "当时结果仍需确认，请查看判断依据"
                         else -> "请结合当时保存的判断依据查看"
                     }) } +
                         (root["evidence"] as? JsonArray).orEmpty().flatMap { (it as? JsonObject)?.strings("details").orEmpty() }
@@ -117,7 +117,15 @@ object LocalRecordCatalog {
                 ResultRow("成员编号", subject?.string("id") ?: "未记录"),
             )))
         }
+        // 新快照中原始结果已保存在明细。摘要和分享使用当时的提示，避免把未确认的原始分级单独当成结论。
+        val savedConclusion = if (kind != "COLOR_VISION" && (entry.level == "UNCERTAIN" || entry.level == "UNKNOWN") &&
+            snapshot != null && savedSections.isNotEmpty()) {
+            val status = snapshot.string("dataStatus")
+            val title = snapshot.string("title")
+            if (!status.isNullOrBlank() && !title.isNullOrBlank()) "$title（$status）" else null
+        } else null
         return entry.copy(
+            lines = if (savedConclusion != null) listOf(savedConclusion) else entry.lines,
             badge = snapshot?.string("badge") ?: entry.badge,
             version = snapshot?.string("version") ?: root.string("assessmentVersion") ?: assessment?.string("modelVersion") ?: "未记录（旧版本）",
             subjectLabel = subject?.string("name") ?: subject?.string("relation")?.let(SubjectProfiles::relationLabel) ?: "未选择成员",

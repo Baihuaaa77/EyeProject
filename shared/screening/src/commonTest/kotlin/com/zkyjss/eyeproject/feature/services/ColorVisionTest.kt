@@ -63,6 +63,27 @@ class ColorVisionTest {
 
     private val demoOk = ColorPlateAnswer("demo", "12", ColorPlateType.DEMO, 0f, "12", 900)
 
+    @Test fun colorReportDistinguishesSetupFromScreening() {
+        val plates = answers(0, 0)
+        fun result(demo: ColorPlateAnswer) = ResultReports.colorVision(
+            ColorVisionAssessment.evaluate(demo, plates, true), plates, emptyMap(), null,
+        )
+        val retry = result(demoOk.copy(answer = "17"))
+        assertFalse(retry.valid)
+        assertTrue("示例图" in retry.title && "重测" in retry.advice)
+        assertTrue(retry.metrics.isEmpty())
+        assertTrue(retry.readings.isEmpty())
+        val red = answers(3, 0)
+        val rows = ResultReports.colorVision(ColorVisionAssessment.evaluate(demoOk, red, true), red, emptyMap(), null).readings
+        assertEquals(listOf("答对 1/4", "答对 4/4"), rows.map { it.value })
+        assertEquals(listOf("错读较多", "正常"), rows.map { it.verdict })
+        val interrupted = ResultReports.colorVision(
+            ColorVisionAssessment.evaluate(null, emptyList(), false), emptyList(), emptyMap(), null,
+        )
+        assertEquals("色觉测试未完成", interrupted.title)
+        assertEquals("红绿色觉未见明显异常", result(demoOk).title)
+    }
+
     @Test fun scoringFollowsTheStandard() {
         assertEquals(ScreeningRiskLevel.LOW, ColorVisionAssessment.evaluate(demoOk, answers(1, 0), true).riskLevel)
         assertEquals(ScreeningRiskLevel.MEDIUM, ColorVisionAssessment.evaluate(demoOk, answers(1, 2), true).riskLevel)
