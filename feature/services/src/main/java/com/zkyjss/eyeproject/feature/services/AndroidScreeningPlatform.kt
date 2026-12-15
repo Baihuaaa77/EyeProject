@@ -20,6 +20,7 @@ import com.zkyjss.eyeproject.core.camera.HandGestureAnalyzer
 import com.zkyjss.eyeproject.core.camera.ScreenPointOptics
 import com.zkyjss.eyeproject.core.data.record.ScreeningRecordRepository
 import com.zkyjss.eyeproject.core.model.FaceLandmarkFrame
+import com.zkyjss.eyeproject.strabismuslab.OrtEyeNetworks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -30,6 +31,26 @@ internal class AndroidScreeningPlatform(
     private val intrinsics: CameraIntrinsicsProvider,
     private val records: ScreeningRecordRepository,
 ) : ScreeningPlatform, SensorEventListener {
+    private companion object {
+        @Volatile private var loadedNetworks: OrtEyeNetworks? = null
+    }
+
+    override fun eyeNetworks(): OrtEyeNetworks? = loadedNetworks ?: synchronized(AndroidScreeningPlatform::class.java) {
+        loadedNetworks ?: try {
+            val assets = context.applicationContext.assets
+            OrtEyeNetworks(
+                assets.open("glint.onnx").use { it.readBytes() },
+                assets.open("iris.onnx").use { it.readBytes() },
+            ).also { loadedNetworks = it }
+        } catch (error: Exception) {
+            android.util.Log.e("EyeNetworks", "双灯模型加载失败", error)
+            null
+        } catch (error: LinkageError) {
+            android.util.Log.e("EyeNetworks", "推理库加载失败", error)
+            null
+        }
+    }
+
     val feedbackSession = ScreeningFeedbackSession()
     override fun feedback(cue: ScreeningFeedbackCue) = feedbackSession.offer(cue)
     var owner: LifecycleOwner? = null

@@ -1,10 +1,26 @@
 package com.zkyjss.eyeproject.feature.services
 
+import com.zkyjss.eyeproject.strabismuslab.SymmetricEyeSolution
+import com.zkyjss.eyeproject.strabismuslab.SymmetricStageAnalysis
 import kotlin.math.cos
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+
+/** 测试报告的双灯输入，模拟两眼均已验真。 */
+internal fun verifiedEyeStage(horizontal: Double): SymmetricStageAnalysis {
+    val eye = SymmetricEyeSolution(0.0, 0.0, 0.0, 0.08, 0.0, 0.0, 3.0, 0.2, 0.8, 0.75, 0.2, true, true, 30, 30, 60)
+    return SymmetricStageAnalysis(horizontal, 0.0, horizontal, horizontal, 0.0, 0.0, 0.0, 1.0, 1.0, 40.0, eye, eye, 60)
+}
+
+internal fun releaseSamples(marks: List<CoverMark>, movement: Float): List<EyeMotionSample> =
+    marks.flatMap { mark -> (0..10).map { index ->
+        val x = movement * (index - 1).coerceIn(0, 4) / 4
+        EyeMotionSample(mark.timeMs + index * 50L, ScreeningStep.COVER, 0f, 0f, 0f, 0f, 33f,
+            leftNasal = x, rightNasal = x, leftVertical = 0f, rightVertical = 0f,
+            leftReflexX = 1360f, leftReflexY = 1800f, rightReflexX = 900f, rightReflexY = 1800f)
+    } }
 
 class ScreeningAssessmentTest {
 
@@ -67,8 +83,8 @@ class ScreeningAssessmentTest {
 
     @Test fun strabismusWithoutReliableReflexFramesReportsUndeterminedRisk() {
         val result = ScreeningAssessmentModel.strabismus(ScreeningState(), emptyList(), 100, 10)
-        assertTrue(result.quality.contains("置信度极低"))
-        assertEquals(ScreeningRiskLevel.UNCERTAIN, result.riskLevel)
+        assertEquals("不足", result.quality)
+        assertEquals(ScreeningRiskLevel.UNKNOWN, result.riskLevel)
         assertEquals(0.0, result.features["risk_evidence_confidence"]!!, 0.001)
     }
 
@@ -79,15 +95,10 @@ class ScreeningAssessmentTest {
                 leftNasal = fixNasal + 0.1f, rightNasal = 0.1f, leftVertical = 0f, rightVertical = 0f, reflectionCodeMatched = true)
         }
         val marks = listOf(
-            CoverMark("移开遮盖，双眼注视", 5_000L, uncovered = VisionEye.RIGHT),
-            CoverMark("移开遮盖，双眼注视", 6_000L, uncovered = VisionEye.LEFT),
+            CoverMark("移开遮盖，双眼注视", 5_000L, uncovered = VisionEye.RIGHT, source = "CAMERA"),
+            CoverMark("移开遮盖，双眼注视", 6_000L, uncovered = VisionEye.LEFT, source = "CAMERA"),
         )
-        val cover = listOf(5_000L, 6_000L).flatMap { t ->
-            listOf(
-                EyeMotionSample(t + 100, ScreeningStep.COVER, 0f, 0f, 0f, 0f, 33f, leftNasal = 0.1f, rightNasal = 0.1f, leftVertical = 0f, rightVertical = 0f),
-                EyeMotionSample(t + 400, ScreeningStep.COVER, 0f, 0f, 0f, 0f, 33f, leftNasal = 0.1f + refix, rightNasal = 0.1f + refix, leftVertical = 0f, rightVertical = 0f),
-            )
-        }
+        val cover = releaseSamples(marks, refix)
         val pursuit = (0 until 72).map { i ->
             val seg = i / 24
             val a = sin(i * 0.3f) * 0.2f
@@ -102,7 +113,9 @@ class ScreeningAssessmentTest {
 
     private fun strabismus(fixNasal: Float, refix: Float, coordinated: Boolean = true): ScreeningAssessment {
         val (samples, marks) = strabismusSamples(fixNasal, refix, coordinated)
-        return ScreeningAssessmentModel.strabismus(ScreeningState(kind = ScreeningKind.STRABISMUS, coverMarks = marks), samples, 100, 90)
+        val hde = StrabismusMeasures.compute(samples, marks).hdePrism!!
+        return ScreeningAssessmentModel.strabismus(ScreeningState(kind = ScreeningKind.STRABISMUS, coverMarks = marks),
+            samples, 100, 90, verifiedEyeStage(hde), verifiedEyeStage(0.0))
     }
 
     @Test fun fixationDeviationAboveTenPrismIsHighSuspicion() {
@@ -117,8 +130,8 @@ class ScreeningAssessmentTest {
         // 双眼映光同样偏鼻侧（κ 角）时，鼻侧坐标差为 0
         val result = strabismus(fixNasal = 0f, refix = 0f)
         assertEquals(0.0, result.features["fixation_hde_prism"]!!, 0.001)
-        assertEquals(ScreeningRiskLevel.UNCERTAIN, result.riskLevel)
-        assertEquals("低风险", result.category)
+        assertEquals(ScreeningRiskLevel.LOW, result.riskLevel)
+        assertEquals("健康", result.category)
     }
 
     @Test fun coverRefixationAboveThresholdIsSuspicious() {

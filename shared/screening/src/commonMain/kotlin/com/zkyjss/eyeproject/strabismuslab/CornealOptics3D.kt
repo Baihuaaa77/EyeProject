@@ -58,7 +58,7 @@ object CornealOptics3D {
     )
 
     data class Binocular3DResult(
-        /** 3D 不对称水平偏斜（Δ，抵消双眼对称 κ 角，保留外斜/内斜方向）。 */
+        /** 水平不对称量（Δ），会受到两眼共同偏转影响。 */
         val hdeAsymmetryPrism: Double,
         /** 3D 聚散水平偏斜（Δ，对双眼共轭偏视与横向离轴免疫；外斜为正、内斜为负，含双眼对称 κ 角之和）。 */
         val hdeVergencePrism: Double,
@@ -250,11 +250,11 @@ object CornealOptics3D {
         }
         val opticalAxis = (pLimbus - center).normalized() // 指向相机前方（z < 0）
 
-        // 预期视线方向（从角膜曲率中心指向目标）：看近指向屏幕白点 L，看远平行指向 -z
+        // 预期视线方向（从角膜曲率中心指向目标）：看近指向中央固视靶，只有镜反射使用实际灯位，看远平行指向 -z
         val expectedAxis = if (farFixation) {
             Vec3(0.0, 0.0, -1.0)
         } else {
-            (light - center).normalized()
+            (Vec3(0.0, SymmetricDualCodeProtocol.FIXATION_OFFSET_Y_MM, 0.0) - center).normalized()
         }
 
         // 投影到 Roll 旋正后的头部坐标系 (eH, eV, -eZ)

@@ -6,6 +6,17 @@ import UIKit
 /// 验证真实AVAssetWriter的编码、结束耗时与可回看清单；不使用合成图证明医学准确性。
 @MainActor
 final class StrabismusDiagnosticVideoTests: XCTestCase {
+    func testCaptureTimeUsesFramePTSAndRejectsUnavailableClock() throws {
+        let clock = CMClockGetHostTimeClock()
+        let now = CMTime(value: 8_000, timescale: 1_000)
+        let pts = CMTime(value: 7_952, timescale: 1_000)
+        let mapped = try XCTUnwrap(EyeCamera.sourceTimeMs(pts: pts, sessionClock: clock, hostNow: now, uptime: 5))
+        XCTAssertEqual(Double(mapped), 4_952, accuracy: 1)
+        XCTAssertNil(EyeCamera.sourceTimeMs(pts: pts, sessionClock: nil, hostNow: now, uptime: 5))
+        XCTAssertNil(EyeCamera.sourceTimeMs(pts: .invalid, sessionClock: clock, hostNow: now, uptime: 5))
+        XCTAssertNil(EyeCamera.sourceTimeMs(pts: now, sessionClock: clock, hostNow: pts, uptime: 5))
+    }
+
     func testIncrementalEncodingAndReplayManifest() async throws { try await encode(width: 640, height: 480, count: 24) }
     func testNative4kSourceCanBeArchived() async throws { try await encode(width: 2160, height: 3840, count: 60) }
     func testOverloadedQueueKeepsLatestFrameAndFullAudit() async throws {
@@ -87,6 +98,7 @@ final class StrabismusDiagnosticVideoTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(manifest["frames"] as? Int ?? 0, 8, "\(manifest)")
         }
         let durationSeconds = try XCTUnwrap(manifest["durationSeconds"] as? Double)
+        XCTAssertEqual(manifest["videoTimeOriginMs"] as? Int, 10_000)
         XCTAssertEqual(durationSeconds, Double(count - 1) / 10, accuracy: 0.001, "应保留真实末帧时刻")
         for (file, size) in [("original.mp4", CGSize(width: manifest["originalWidth"] as? Int ?? width, height: manifest["originalHeight"] as? Int ?? height)), ("comparison.mp4", CGSize(width: 1280, height: 720))] {
             let asset = AVURLAsset(url: directory.appendingPathComponent(file))

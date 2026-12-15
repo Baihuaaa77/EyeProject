@@ -768,7 +768,7 @@ private struct GazeTargetView: View {
 
                 ZStack(alignment: .topLeading) {
                     EyeStyle.reflectionBackground
-                    // 上灯 L1（看近/看远/动态遮盖全环节应用上下对称双灯编码）
+                    // 上灯 L1（看近、看远时双灯编码，遮盖时仅上灯常亮）
                     Circle()
                         .fill(EyeStyle.reflectionTarget)
                         .frame(width: diameter, height: diameter)

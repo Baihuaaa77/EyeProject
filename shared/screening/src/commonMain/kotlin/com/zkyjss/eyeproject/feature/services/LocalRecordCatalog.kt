@@ -1,5 +1,6 @@
 package com.zkyjss.eyeproject.feature.services
 
+import com.zkyjss.eyeproject.core.sync.RecordSummaries
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -92,6 +93,15 @@ object LocalRecordCatalog {
         val snapshot = root["report"] as? JsonObject
         val assessment = root["assessment"] as? JsonObject
         val subject = root["subject"] as? JsonObject
+        if (RecordSummaries.unverifiedLegacyEyePosition(root)) {
+            return entry.copy(
+                level = "UNKNOWN", badge = "需要重测", lines = listOf("这次没能看清眼位"),
+                advice = "请避开反光，正对手机重新测试。",
+                version = assessment?.string("modelVersion").orEmpty(),
+                subjectLabel = subject?.string("name") ?: subject?.string("relation")?.let(SubjectProfiles::relationLabel) ?: "未选择成员",
+                subjectRelation = subject?.string("relation"), diagnosticSessionId = root.string("diagnosticSessionId"),
+            )
+        }
         val savedSections = snapshot?.objects("sections").orEmpty().map { section ->
             ResultSection(section.string("title").orEmpty(), section.objects("rows").map {
                 ResultRow(it.string("label").orEmpty(), it.string("value") ?: "未记录")

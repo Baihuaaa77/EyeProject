@@ -22,6 +22,10 @@ targets:
         buildPhase: resources
       - path: ../core/camera/src/main/assets/face_landmarker.task
         buildPhase: resources
+      - path: ../shared/eye-networks/glint.onnx
+        buildPhase: resources
+      - path: ../shared/eye-networks/iris.onnx
+        buildPhase: resources
       - path: ../core/designsystem/src/main/res/font/eye_noto_regular.ttf
         buildPhase: resources
       - path: ../core/designsystem/src/main/res/font/eye_noto_semibold.ttf

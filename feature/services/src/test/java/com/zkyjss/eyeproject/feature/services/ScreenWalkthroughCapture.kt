@@ -234,7 +234,8 @@ class ScreenWalkthroughCapture {
 
         val (samples, marks) = strabismusSamples()
         val measured = base.copy(coverMarks = marks, pursuitMaxDeg = 9f to 9f)
-        val assessment = ScreeningAssessmentModel.strabismus(measured, samples, 100, 92)
+        val assessment = ScreeningAssessmentModel.strabismus(measured, samples, 100, 92,
+            verifiedEyeStage(4.0), verifiedEyeStage(2.0))
         state.value = measured.copy(step = ScreeningStep.RESULT, riskLevel = assessment.riskLevel, category = assessment.category,
             findings = assessment.findings, limitations = assessment.limitations, features = assessment.features,
             evidence = assessment.evidence, result = assessment.displayLines(), savedFile = "strabismus_demo.json")
@@ -249,12 +250,9 @@ class ScreenWalkthroughCapture {
     private fun strabismusSamples(): Pair<List<EyeMotionSample>, List<CoverMark>> {
         val fixation = List(120) { i -> EyeMotionSample(i * 100L, ScreeningStep.FIXATION, 0f, 0f, 0f, 0f, 33f,
             leftNasal = 0.123f + if (i % 2 == 0) 0.004f else -0.004f, rightNasal = 0.1f, leftVertical = 0.002f, rightVertical = 0f) }
-        val marks = listOf(CoverMark("移开遮盖，双眼注视", 15_000, uncovered = VisionEye.RIGHT),
-            CoverMark("移开遮盖，双眼注视", 16_000, uncovered = VisionEye.LEFT))
-        val cover = marks.flatMap { mark -> listOf(100L to 0.1f, 400L to 0.115f).map { (offset, nasal) ->
-            EyeMotionSample(mark.timeMs + offset, ScreeningStep.COVER, 0f, 0f, 0f, 0f, 33f,
-                leftNasal = nasal, rightNasal = nasal, leftVertical = 0f, rightVertical = 0f)
-        } }
+        val marks = listOf(CoverMark("移开遮盖，双眼注视", 15_000, uncovered = VisionEye.RIGHT, source = "CAMERA"),
+            CoverMark("移开遮盖，双眼注视", 16_000, uncovered = VisionEye.LEFT, source = "CAMERA"))
+        val cover = releaseSamples(marks, 0.015f)
         val pursuit = List(72) { i ->
             val segment = i / 24; val a = sin(i * 0.3f) * 0.2f
             val x = if (segment == 1) 0f else a; val y = if (segment == 0) 0f else a

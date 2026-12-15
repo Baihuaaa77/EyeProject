@@ -25,22 +25,3 @@ object PresbyopiaMetrics {
         }
     }
 }
-
-object StrabismusMetrics {
-    fun summarize(samples: List<EyeMotionSample>, marks: List<CoverMark>, total: Int, valid: Int,
-                  eligible: Int, eligibleValid: Int, pursuitMaxDeg: Pair<Float, Float>?): List<String> {
-        val m = StrabismusMeasures.compute(samples, marks)
-        val quality = if (eligible > 0) 100f * eligibleValid / eligible else 0f
-        fun f(v: Double?) = v?.let { "%.1f".reportFormat(it) } ?: "—"
-        return buildList {
-            add("有效帧 $valid/$total；双眼可测阶段 $eligibleValid/$eligible（${"%.0f".reportFormat(quality)}%）；注视最长连续有效 ${"%.1f".reportFormat(m.fixationContinuousMs / 1000f)} 秒")
-            add("注视（角膜映光）：HDE ${f(m.hdePrism)}Δ ± ${f(m.hdeSdPrism)}；VDE ${f(m.vdePrism)}Δ ± ${f(m.vdeSdPrism)}；有效 ${m.fixationFrames} 帧")
-            add("交替遮盖：确认 ${marks.size}/${StrabismusProtocol.COVER_SEQUENCE.size} 个动作；再注视事件 ${m.refixations.size} 次")
-            add("追踪：r_h ${f(m.rH)} · r_v ${f(m.rV)} · d_norm ${f(m.dNorm)} · BSI ${f(m.bsi)}")
-            pursuitMaxDeg?.let { (x, y) ->
-                if (x < StrabismusProtocol.PURSUIT_AMPLITUDE_DEG || y < StrabismusProtocol.PURSUIT_AMPLITUDE_DEG)
-                    add("本机屏幕在 33 cm 处最多显示水平 ±${"%.1f".reportFormat(x)}°、垂直 ±${"%.1f".reportFormat(y)}°，原文 ±10° 轨迹已按屏幕缩小")
-            }
-        }
-    }
-}

@@ -65,6 +65,44 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     internal val farSymFrames = mutableListOf<SymmetricObsFrame>()
     internal val farSymTicks = mutableListOf<SymmetricDisplayTick>()
     internal var farSymStartMs = 0L
+    internal var nearAnalysis: Deferred<SymmetricStageAnalysis?>? = null
+    internal var farAnalysis: Deferred<SymmetricStageAnalysis?>? = null
+
+    /** 阶段结束立即转移缓存并异步分析，不在相机队列或 UI 线程运行网络。 */
+    internal fun analyzeLights(far: Boolean): Deferred<SymmetricStageAnalysis?>? {
+        val frames = if (far) farSymFrames else nearSymFrames
+        val ticks = if (far) farSymTicks else nearSymTicks
+        val start = if (far) farSymStartMs else nearSymStartMs
+        val images = frames.toList()
+        val lights = ticks.toList()
+        frames.clear()
+        ticks.clear()
+        val g = cachedGeometry?.takeIf { it.focalLengthPx > 10f } ?: return null
+        if (images.isEmpty() || lights.isEmpty()) return null
+        val f = g.focalLengthPx.toDouble()
+        val camera = LabCameraIntrinsics(f,f,g.imageWidth*0.5,g.imageHeight*0.5)
+        return scope.async(Dispatchers.Default) {
+            try {
+                val networks = platform.eyeNetworks() ?: return@async null
+                SymmetricDualCodeAnalyzer.analyzeStage(
+                    images, lights, start, camera, far, networks,
+                    if (far) StrabismusProtocol.FAR_SETTLE_MS else 0L,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // 模型缺失或推理失败时，该段按缺测处理，绝不回退到未验真的单帧值。
+                null
+            }
+        }
+    }
+
+    internal fun cancelAnalysis() {
+        nearAnalysis?.cancel()
+        farAnalysis?.cancel()
+        nearAnalysis = null
+        farAnalysis = null
+    }
     internal var coverIndex = 0
     internal var coverStageStartMs = 0L
     internal var coverHoldJob: Job? = null
@@ -381,7 +419,8 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
 
     internal fun runTimedStep(seconds: Int, after: () -> Unit) = strabismus.runTimedStep(seconds, after)
 
-    internal fun finish() = resultWriter.finish()
+    internal fun finish(near: SymmetricStageAnalysis? = null, far: SymmetricStageAnalysis? = null) =
+        resultWriter.finish(near, far)
 
     /** 追踪画布在当前距离下能显示的最大视角（度），用于报告原文 ±10° 是否被屏幕限制。 */
     fun reportPursuitCapacity(maxXDeg: Float, maxYDeg: Float) = strabismus.reportPursuitCapacity(maxXDeg, maxYDeg)
@@ -397,7 +436,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     /**
      * StrabismusLab 上下对称双灯实时槽位：
      * - `FIXATION` / `FAR_FIXATION`：按 64 码元 × 125 ms 平衡 m-序列返回 0=OFF / 1=上灯 L1 / 2=下灯 L2；
-     * - `COVER`：遮盖与去遮盖全程同样循环应用 64 码元上下对称双灯互斥编码，保证角膜映光抗干扰一致。
+     * - `COVER`：遮盖阶段固定点亮上灯，持续跟踪同一光源。
      */
     fun symmetricChip(): Int {
         val s = _state.value
@@ -406,15 +445,14 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         val elapsed = platform.nowMs() - stepStartMs
         if (elapsed < 0L) return -1
         return if (s.step == ScreeningStep.COVER) {
-            SymmetricDualCodeProtocol.chipAt(elapsed % SymmetricDualCodeProtocol.DURATION_MS)
+            0 // 第 0 码为上灯
         } else if (elapsed < SymmetricDualCodeProtocol.DURATION_MS) {
             SymmetricDualCodeProtocol.chipAt(elapsed)
         } else -1
     }
 
     fun symmetricSlot(chip: Int = symmetricChip()): Int {
-        if (chip in 0 until SymmetricDualCodeProtocol.TOTAL_CHIPS) return SymmetricDualCodeProtocol.PER_ON_CHIP_SLOTS[chip]
-        return 1
+        return SymmetricDualCodeProtocol.PER_ON_CHIP_SLOTS.getOrNull(chip) ?: 0
     }
 
     /** 中央动态准星靶：每 500 ms 切换四向箭头方向（0..3）与等灰红/绿配色。 */
@@ -439,7 +477,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         val s = _state.value
         if (s.guidePending || s.farWaiting || s.stabilityInterrupted) return
         val now = platform.nowMs()
-        diagnostics.reportLight(s.step, now, chip, slot != 0)
+        diagnostics.reportLight(s.step, now, chip, slot != 0, slot)
         if (chip < 0) return
         val targetList = when (s.step) {
             ScreeningStep.FIXATION -> nearSymTicks
@@ -557,6 +595,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         timer?.cancel(); coverHoldJob?.cancel(); coverMonitorJob?.cancel(); coverDetector.clear()
         platform.setExposureLocked(false)
         stopCamera()
+        cancelAnalysis()
         samples.clear(); nearSymFrames.clear(); nearSymTicks.clear(); farSymFrames.clear(); farSymTicks.clear()
         renderedTargets.clear(); reflectionCode.clear(); resetGazeWindow()
         distanceTracker.clear()
@@ -571,6 +610,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     fun restart() {
         diagnostics.finish("重新开始测试")
         timer?.cancel(); coverHoldJob?.cancel(); coverMonitorJob?.cancel(); platform.setExposureLocked(false); stopCamera()
+        cancelAnalysis()
         samples.clear(); nearSymFrames.clear(); nearSymTicks.clear(); farSymFrames.clear(); farSymTicks.clear()
         distanceTracker.clear(); coverDetector.clear()
         renderedTargets.clear(); reflectionCode.clear(); resetGazeWindow()
@@ -607,6 +647,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
 
 
     fun close() {
+        cancelAnalysis()
         diagnostics.finish("离开测试")
         timer?.cancel(); coverHoldJob?.cancel(); coverMonitorJob?.cancel(); stopCamera(); frames.close()
     }

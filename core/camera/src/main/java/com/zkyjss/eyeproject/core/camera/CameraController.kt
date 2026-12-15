@@ -2,6 +2,7 @@ package com.zkyjss.eyeproject.core.camera
 
 import android.content.Context
 import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
@@ -9,6 +10,7 @@ import android.os.Build
 import android.util.Size
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
@@ -143,7 +145,7 @@ class CameraController @Inject constructor(
                             .setResolutionStrategy(ResolutionStrategy(analysisResolution,
                                 if (opticalPrecision) ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER else ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
                             .build())
-                    attachExposureObserver(analysisBuilder)
+                    attachExposureObserver(analysisBuilder, eyeAnalyzer.frameClock)
                     val analysis = analysisBuilder
                         .build()
                         .also { it.setAnalyzer(executor, eyeAnalyzer) }
@@ -155,6 +157,7 @@ class CameraController @Inject constructor(
                         *buildUseCases(previewView, analysis)
                     )
 
+                    if (opticalPrecision) eyeAnalyzer.frameClock.realtime = usesRealtimeTimestamps(camera)
                     boundCamera = camera
                     analyzer = eyeAnalyzer
                     analysisExecutor = executor
@@ -186,7 +189,14 @@ class CameraController @Inject constructor(
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
-    private fun attachExposureObserver(builder: ImageAnalysis.Builder) {
+    private fun usesRealtimeTimestamps(camera: Camera): Boolean = runCatching {
+        Camera2CameraInfo.from(camera.cameraInfo)
+            .getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
+            CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+    }.getOrDefault(false)
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun attachExposureObserver(builder: ImageAnalysis.Builder, clock: CameraFrameClock) {
         runCatching {
             Camera2Interop.Extender(builder).setSessionCaptureCallback(
                 object : CameraCaptureSession.CaptureCallback() {
@@ -198,6 +208,7 @@ class CameraController @Inject constructor(
                         val ns = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
                         if (ns != null && ns > 0L) {
                             latestExposureSec = ns / 1_000_000_000.0
+                            result.get(CaptureResult.SENSOR_TIMESTAMP)?.let { clock.recordExposure(it, ns) }
                         }
                     }
                 },

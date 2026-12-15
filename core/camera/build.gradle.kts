@@ -23,4 +23,5 @@ dependencies {
 
     // MediaPipe Tasks（Face Landmarker，478 点）
     implementation(libs.mediapipe.tasks.vision)
+    testImplementation(libs.junit)
 }

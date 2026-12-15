@@ -57,7 +57,22 @@ object RecordSummaries {
             summary(kind, protocol, assessment.string("modelVersion"), assessment.string("riskLevel"),
                 if (quality == "不足") RecordQuality.INSUFFICIENT else RecordQuality.SUFFICIENT, assessment["features"])
         }
+        if (unverifiedLegacyEyePosition(root)) {
+            return summary.copy(riskLevel = "UNKNOWN", quality = RecordQuality.INSUFFICIENT, features = emptyMap(), ageYears = age)
+        }
         return summary.copy(ageYears = age)
+    }
+
+    /** 旧双灯版曾把验真失败的偏斜按异常保存。只屏蔽其衍生展示和解读，保留原始文件以便复核。 */
+    fun unverifiedLegacyEyePosition(root: JsonObject): Boolean {
+        if (root.string("kind") != "STRABISMUS") return false
+        val assessment = root["assessment"] as? JsonObject ?: return false
+        if (assessment.string("modelVersion") != "strabismuslab-sym-v40-3d-core") return false
+        return listOf("symmetricNear", "symmetricFar").any { key ->
+            val stage = root[key] as? JsonObject
+            (stage?.get("bothCodeVerified") as? JsonPrimitive)?.booleanOrNull != true ||
+                (stage?.get("bothSpatialVerified") as? JsonPrimitive)?.booleanOrNull != true
+        }
     }
 
     /** 记录里本机成员的编号（shared/screening 写入的 `subject.id`）；旧记录没有时返回 null。 */

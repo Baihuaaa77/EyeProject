@@ -50,7 +50,7 @@ class PursuitMotionTest {
     @Test fun streamlinedStrabismusExcludesPursuitFromAssessment() {
         val samples = pursuit(behavior = "still")
         val result = ScreeningAssessmentModel.strabismus(ScreeningState(kind = ScreeningKind.STRABISMUS), samples, 100, 100)
-        assertEquals(ScreeningRiskLevel.UNCERTAIN, result.riskLevel)
+        assertEquals(ScreeningRiskLevel.UNKNOWN, result.riskLevel)
         assertTrue(result.evidence.none { it.key == "coordination" })
         assertTrue(result.evidence.any { it.key == "symmetricCheck" })
     }

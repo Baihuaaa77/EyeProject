@@ -20,6 +20,11 @@ kotlin {
         apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_2)
     }
     sourceSets {
+        // Android 由 feature:services 提供 Android AAR，不能把桌面原生库打进 APK。
+        val ort = "com.microsoft.onnxruntime:onnxruntime:1.24.3"
+        jvmMain.dependencies { compileOnly(ort) }
+        jvmTest.dependencies { implementation(ort) }
+        getByName("jvmTest").resources.srcDir("../eye-networks")
         commonMain.dependencies {
             api(project(":model"))
             api(project(":domain"))

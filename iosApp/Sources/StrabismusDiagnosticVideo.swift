@@ -94,6 +94,8 @@ final class StrabismusDiagnosticVideo {
         do {
             if s.raw == nil {
                 s.base = time
+                // 编码视频的零点与逐帧日志共用回调键，源帧时刻由对应日志单独提供。
+                s.manifest["videoTimeOriginMs"] = time
                 let creationStart = ProcessInfo.processInfo.systemUptime
                 s.raw = try DiagnosticMovie.original(url: s.directory.appendingPathComponent("original.mp4"), width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
                 s.composite = try DiagnosticMovie(url: s.directory.appendingPathComponent("comparison.mp4"), width: 1280, height: 720, bitrate: 3_000_000)

@@ -97,7 +97,7 @@ internal fun StrabismusDarkSession(
             val l1On = lightSlot == 1
             val l2On = isDualStage && lightSlot == 2
 
-            // 上灯 L1（看近/看远/动态遮盖全环节应用上下对称双灯编码）
+            // 上灯 L1（看近、看远时双灯编码，遮盖时仅上灯常亮）
             if (l1On) drawCircle(colors.white, radius, l1Center)
             if (s.step != ScreeningStep.FAR_FIXATION) {
                 drawCircle(

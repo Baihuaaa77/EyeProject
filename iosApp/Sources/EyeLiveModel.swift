@@ -36,11 +36,14 @@ final class EyeLiveModel: ObservableObject {
         // 会话此时从未运行：挂预览层不会与相机队列争抢会话
         previewView.previewLayer.session = camera.captureSession
         previewView.previewLayer.videoGravity = .resizeAspectFill
-        camera.onFrame = { [weak self] face, width, height, focal, time, _ in
+        camera.onFrame = { [weak self] frame in
             guard let self else { return }
-            if self.running { self.monitor.update(face: face, imageWidth: width, imageHeight: height, timeMs: time, focalLengthPx: focal) }
+            if self.running {
+                self.monitor.update(face: frame.face, imageWidth: frame.width, imageHeight: frame.height,
+                    timeMs: frame.time, focalLengthPx: frame.focal)
+            }
             self.exerciseLock.lock(); let exercise = self.exerciseFrame; self.exerciseLock.unlock()
-            exercise?(face, time)
+            exercise?(frame.face, frame.time)
         }
         camera.onError = { [weak self] message in DispatchQueue.main.async { self?.error = message } }
         camera.onPressure = { [weak self] note in DispatchQueue.main.async { self?.cameraNote = note } }

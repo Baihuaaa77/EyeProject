@@ -1,7 +1,7 @@
 package com.zkyjss.eyeproject.core.camera
 
 import com.zkyjss.eyeproject.core.model.EyeLandmarks
-import com.zkyjss.eyeproject.core.model.NormalizedEyePatch
+import com.zkyjss.eyeproject.core.model.EyeRegion
 import com.zkyjss.eyeproject.core.model.OpticalEyeMeasurement
 import com.zkyjss.eyeproject.core.model.Point2f
 import com.zkyjss.eyeproject.core.model.ReflexCandidate
@@ -15,15 +15,13 @@ import kotlin.math.roundToInt
  * Hirschberg 法本可用「映光点相对角膜缘中心」，左右眼共同的瞳孔偏心在鼻侧差中相互抵消。
  */
 object EyeOpticalAlgorithm {
-    const val DEFAULT_PATCH_SIZE = 96
-    const val DEFAULT_PATCH_HALF_RADIUS = 1.45f
 
     fun measure(bitmap: GrayImage, eye: EyeLandmarks?): OpticalEyeMeasurement? = measure(bitmap, eye, 0.75f)
 
     /** 旧版光码实验的全虹膜基线；保留供历史回放比较，主 App 使用 measureScreenPoint。 */
     fun measureFullIris(bitmap: GrayImage, eye: EyeLandmarks?): OpticalEyeMeasurement? = measure(bitmap, eye, 1f)
 
-    /** 主 App 的黑屏白点分支：原像素局部峰，默认搜索范围为虹膜半径的 60%；科研模式可放宽至 0.80f 并可选采样归一化眼区。 */
+    /** 主 App 的黑屏白点分支：原像素局部峰，默认搜索范围为虹膜半径的 60%；科研模式可放宽至 0.80f 并可选采样等比例眼区。 */
     fun measureScreenPoint(
         bitmap: GrayImage,
         eye: EyeLandmarks?,
@@ -40,59 +38,35 @@ object EyeOpticalAlgorithm {
             captureNormalizedPatch = captureNormalizedPatch,
         )
 
-    /**
-     * 以虹膜中心为原点，双线性采样覆盖 [-halfRadius*R, +halfRadius*R] 的 size×size 归一化灰度眼区。
-     * 仅约 4 KB/帧，覆盖完整虹膜及左右巩膜弧段，供 PTMF 光码解调与 OFF 水平虹膜缘圆心精修共用。
-     */
-    fun sampleNormalizedPatch(
-        bitmap: GrayImage,
-        irisCenter: Point2f,
-        irisRadiusPx: Float,
-        size: Int = DEFAULT_PATCH_SIZE,
-        halfRadius: Float = DEFAULT_PATCH_HALF_RADIUS,
-    ): NormalizedEyePatch? {
-        if (size < 16 || !irisRadiusPx.isFinite() || irisRadiusPx < 5f || bitmap.width < 8 || bitmap.height < 8) return null
-        val span = irisRadiusPx * halfRadius
-        val x0 = floor((irisCenter.x - span).toDouble()).toInt().coerceIn(0, bitmap.width - 1)
-        val y0 = floor((irisCenter.y - span).toDouble()).toInt().coerceIn(0, bitmap.height - 1)
-        val x1 = (kotlin.math.ceil((irisCenter.x + span).toDouble()).toInt()).coerceIn(x0, bitmap.width - 1)
-        val y1 = (kotlin.math.ceil((irisCenter.y + span).toDouble()).toInt()).coerceIn(y0, bitmap.height - 1)
-        val rw = x1 - x0 + 1
-        val rh = y1 - y0 + 1
-        if (rw < 4 || rh < 4) return null
+    /** 先按相机像素做面积降采样，不能按估计的虹膜直径缩放网络输入。 */
+    internal fun sampleEyeRegion(bitmap: GrayImage, center: Point2f): EyeRegion? {
+        if (!center.x.isFinite() || !center.y.isFinite()) return null
+        val w = EyeRegion.WIDTH
+        val h = EyeRegion.HEIGHT
+        val scale = minOf(1f, 1920f / maxOf(bitmap.width, bitmap.height))
+        val x = (center.x * scale).roundToInt() - w / 2
+        val y = (center.y * scale).roundToInt() - h / 2
+        val x0 = floor(x / scale).toInt()
+        val y0 = floor(y / scale).toInt()
+        val rw = kotlin.math.ceil((x + w) / scale).toInt() - x0
+        val rh = kotlin.math.ceil((y + h) / scale).toInt() - y0
+        if (x0 < 0 || y0 < 0 || x0 + rw > bitmap.width || y0 + rh > bitmap.height) return null
         val region = bitmap.grayRegion(x0, y0, rw, rh)
-        if (region.size < rw * rh) return null
-
-        val out = ByteArray(size * size)
-        val invHalfN = 2.0f / size.toFloat()
-        val maxX = (rw - 1).toFloat()
-        val maxY = (rh - 1).toFloat()
-        for (py in 0 until size) {
-            val ny = (py + 0.5f) * invHalfN - 1.0f // [-1, +1]
-            val srcY = (irisCenter.y + ny * span - y0).coerceIn(0f, maxY)
-            val iy0 = srcY.toInt().coerceIn(0, rh - 1)
-            val iy1 = (iy0 + 1).coerceAtMost(rh - 1)
-            val fy = srcY - iy0
-            val row0 = iy0 * rw
-            val row1 = iy1 * rw
-            val outRow = py * size
-            for (px in 0 until size) {
-                val nx = (px + 0.5f) * invHalfN - 1.0f
-                val srcX = (irisCenter.x + nx * span - x0).coerceIn(0f, maxX)
-                val ix0 = srcX.toInt().coerceIn(0, rw - 1)
-                val ix1 = (ix0 + 1).coerceAtMost(rw - 1)
-                val fx = srcX - ix0
-                val v00 = region[row0 + ix0]
-                val v10 = region[row0 + ix1]
-                val v01 = region[row1 + ix0]
-                val v11 = region[row1 + ix1]
-                val top = v00 + (v10 - v00) * fx
-                val bot = v01 + (v11 - v01) * fx
-                val valInt = (top + (bot - top) * fy).roundToInt().coerceIn(0, 255)
-                out[outRow + px] = valInt.toByte()
+        if (region.size != rw * rh) return null
+        val gray = ByteArray(w * h)
+        if (scale == 0.5f) {
+            for (j in 0 until h) for (i in 0 until w) {
+                val a = 2 * (j * rw + i)
+                gray[j * w + i] = ((region[a] + region[a+1] + region[a+rw] + region[a+rw+1] + 2) / 4).toByte()
+            }
+        } else {
+            for (j in 0 until h) for (i in 0 until w) {
+                val a = ((x + i + 0.5f) / scale).toInt() - x0
+                val b = ((y + j + 0.5f) / scale).toInt() - y0
+                gray[j * w + i] = region[b * rw + a].toByte()
             }
         }
-        return NormalizedEyePatch(size = size, halfRadius = halfRadius, pixels = out)
+        return EyeRegion(x, y, scale, gray)
     }
 
     private fun measure(
@@ -157,7 +131,7 @@ object EyeOpticalAlgorithm {
                 it.copy(point = Point2f(it.point.x + x0, it.point.y + y0))
             }
             val best = candidates.firstOrNull()?.takeIf { it.quality >= 0.32f }
-            val patch = if (captureNormalizedPatch) sampleNormalizedPatch(bitmap, iris, radius) else null
+            val patch = if (captureNormalizedPatch) sampleEyeRegion(bitmap, iris) else null
             return OpticalEyeMeasurement(
                 pupilCenter = pupil ?: iris,
                 cornealReflex = best?.point,
@@ -169,7 +143,7 @@ object EyeOpticalAlgorithm {
                 irisVisibilityContrast = visibility,
                 reflexCandidates = candidates,
                 reflexConfidence = best?.quality,
-                normalizedPatch = patch,
+                eyeRegion = patch,
             )
         }
 

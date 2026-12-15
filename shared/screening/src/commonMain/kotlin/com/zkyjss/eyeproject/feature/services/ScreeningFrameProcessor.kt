@@ -10,6 +10,14 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 
+/** 原始帧和回调在同一时钟域，扣除二者差值后与暂停过的灯光时间对齐。 */
+internal fun FaceLandmarkFrame.opticalTimeMs(sessionTimeMs: Long): Long? {
+    val callback = sourceElapsedRealtimeMs ?: return null
+    val captured = sourceTimestampMs?.takeIf { it > 0 } ?: return null
+    val delayMs = (callback - captured).takeIf { it in 0L..1_000L } ?: return null
+    return sessionTimeMs - delayMs
+}
+
 /** 相机帧处理与质量门控，向病种工作流提供观测。 */
 internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
     private val leftSmoother = GazeSmoother()
@@ -64,34 +72,40 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 distanceTracker.add(time, distance)
             }
             val smoothedDistance = if (face != null) distanceTracker.estimate(time)?.distanceCm ?: 0f else 0f
+            var dualBuffered = false
+            val opticalTime = frame.opticalTimeMs(time)
+            val exposureSec = frame.exposureSec ?: platform.latestExposureSec()
             if (_state.value.kind == ScreeningKind.STRABISMUS && !state.guidePending && !state.farWaiting &&
-                !state.stabilityInterrupted && state.step == step && time >= stepStartMs &&
+                !state.stabilityInterrupted && state.step == step && opticalTime != null && opticalTime >= stepStartMs &&
                 (step == ScreeningStep.FIXATION || step == ScreeningStep.FAR_FIXATION)) {
                 val targetList = if (step == ScreeningStep.FIXATION) nearSymFrames else farSymFrames
-                if (targetList.size < 450 && face != null && (face.leftOptical?.normalizedPatch != null || face.rightOptical?.normalizedPatch != null)) {
+                if (StrabismusProtocol.farCameraDistanceOk(smoothedDistance) && targetList.size < 450 &&
+                    opticalTime > (targetList.lastOrNull()?.timeMs ?: Long.MIN_VALUE) &&
+                    face != null && (face.leftOptical?.eyeRegion != null || face.rightOptical?.eyeRegion != null)) {
                     val lCenter = face.leftEye?.irisPoints?.firstOrNull()
                     val rCenter = face.rightEye?.irisPoints?.firstOrNull()
                     if (lCenter != null && rCenter != null) nasalSign = if (rCenter.x > lCenter.x) 1f else -1f
                     val lOpen = face.leftEye?.let { (BlinkDetector.ear(it.earPoints) ?: 0f) >= 0.14f } == true
                     val rOpen = face.rightEye?.let { (BlinkDetector.ear(it.earPoints) ?: 0f) >= 0.14f } == true
                     targetList += SymmetricObsFrame(
-                        timeMs = time,
+                        timeMs = opticalTime,
                         distanceCm = smoothedDistance,
-                        exposureSec = platform.latestExposureSec(),
+                        exposureSec = exposureSec,
                         nasalSign = nasalSign,
                         imageWidth = frame.sourceWidth,
                         imageHeight = frame.sourceHeight,
                         leftIrisX = lCenter?.x,
                         leftIrisY = lCenter?.y,
                         leftIrisDiameterPx = face.leftEye?.irisDiameterPx,
-                        leftPatch = face.leftOptical?.normalizedPatch,
+                        leftPatch = face.leftOptical?.eyeRegion,
                         leftOpen = lOpen,
                         rightIrisX = rCenter?.x,
                         rightIrisY = rCenter?.y,
                         rightIrisDiameterPx = face.rightEye?.irisDiameterPx,
-                        rightPatch = face.rightOptical?.normalizedPatch,
+                        rightPatch = face.rightOptical?.eyeRegion,
                         rightOpen = rOpen,
                     )
+                    dualBuffered = true
                 }
             }
             val coding = reflectionCoding(step, time)
@@ -169,14 +183,20 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                         else eyeFramePosition(visibleEye,frame.sourceWidth,frame.sourceHeight)
                     }
                 val stabilityReading = stability.observe(time,step,positions,smoothedDistance,poseStable && headStable,before.stabilityInterrupted)
-                // 稳定性只作质量记录，不作为连续采集或动作识别的阻断条件。
-                stabilityFrameGood = true
+                // 偶发移出距离范围只丢弃该帧。持续越界时在本段重试，不让用户走完全程后才知道缺测。
+                val alignment = step == ScreeningStep.FIXATION || step == ScreeningStep.FAR_FIXATION
+                stabilityFrameGood = !alignment || StrabismusProtocol.farCameraDistanceOk(smoothedDistance)
                 if (before.stabilityInterrupted) _state.update {
                     val message = if (stabilityReading.ready) "距离与位置已稳定，请重新开始本段" else stabilityReading.reason ?: "正在确认稳定，请保持手机和注视稳定"
                     it.copy(stabilityReady = stabilityReading.ready,stabilityReason = message,instruction = message,gazeWarning = message)
                 }
-                // 轻微姿态、距离或手机移动仅记录质量提示，不再中断当前阶段。
-                else stabilityReading.reason?.let { _state.update { state -> state.copy(stabilityReason = it) } }
+                else if (alignment && !stabilityFrameGood && smoothedDistance > 0f && stabilityReading.reason != null) {
+                    interruptStability(stabilityReading.reason,time,smoothedDistance)
+                    faceCenterBaseline = null
+                    stability.clear()
+                } else if (stabilityReading.reason != before.stabilityReason) {
+                    _state.update { it.copy(stabilityReason = stabilityReading.reason) }
+                }
             }
             val valid = smoothedDistance in 10f..100f &&
                 !_state.value.stabilityInterrupted && stabilityFrameGood &&
@@ -211,7 +231,9 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             val smoothRight = if (rightBlinking) null else rightSmoother.update(time,gazeRight)
             if (_state.value.kind == ScreeningKind.STRABISMUS) diagnostics.frame(frame,
                 _state.value.copy(distanceCm = smoothedDistance), valid, opticalReady,
-                coding, time, gazeLeft, gazeRight, leftOptical, rightOptical, leftBlinking, rightBlinking)
+                coding, time, gazeLeft, gazeRight, leftOptical, rightOptical, leftBlinking, rightBlinking, exposureSec,
+                stageStartMs = stepStartMs.takeIf { !state.guidePending && !state.farWaiting && step == state.step },
+                focalLengthPx = focalPx, dualBuffered = dualBuffered)
             if (!coding && !_state.value.stabilityInterrupted && !_state.value.guidePending && !_state.value.farWaiting && step == _state.value.step && time >= stepStartMs && step != ScreeningStep.PROFILE && step != ScreeningStep.ENVIRONMENT && step != ScreeningStep.RESULT) {
                 totalFrames++
                 // 看远与追踪单独评估，两者的帧率分别于各自证据中反映。

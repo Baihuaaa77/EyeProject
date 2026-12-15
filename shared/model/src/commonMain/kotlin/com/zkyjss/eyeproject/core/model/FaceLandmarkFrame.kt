@@ -12,8 +12,12 @@ data class FaceLandmarkFrame(
     val imageBrightness: Float? = null,
     /** 图像进入分析器的单调时钟时间，早于异步模型回调；尚非相机曝光时间。 */
     val analysisElapsedRealtimeMs: Long? = null,
-    /** 未扣除帮助页暂停的源帧时间，用于将诊断信息与同一幅相机图像配对。 */
+    /** 未扣除帮助页暂停的回调时间，保留为录像配对键。 */
     val sourceElapsedRealtimeMs: Long? = analysisElapsedRealtimeMs,
+    /** 相机帧时间戳，已映射到平台单调时钟，未扣除帮助页暂停。无法确定来源时留空。 */
+    val sourceTimestampMs: Long? = null,
+    /** 与本帧一起采集的曝光时长，单位秒。 */
+    val exposureSec: Double? = null,
 ) {
     val faceDetected: Boolean get() = faces.isNotEmpty()
 }

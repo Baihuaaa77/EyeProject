@@ -20,6 +20,16 @@
 - 测试协议、规则、问卷与 JSON 格式在共享层维护。修改记录要检查版本、旧记录兼容、重测保存回调、同步摘要及服务端读取。平台校准不能靠改动判定阈值补偿。
 - 独立实验与产品的眼位实现随分支而异。先核对实际调用和本分支的 `commonTest`，历史规则与仿真结果不能替代真机验证。
 
+## 眼位双灯模型
+
+[eye-networks](eye-networks/) 存放 EXP-024 采用的 3A 映光和 3B 虹膜模型。安卓和 iOS 加载同一份 ONNX。灰度分位数与输入校验在 `EyeNetworks.kt`，高斯局部对比、分类概率和映光亚像素解码在模型图内。推理在本机完成。
+
+在应用工作树根目录，使用 PyTorch 2.9.1、OpenCV、NumPy、ONNX 1.19.1、ONNX Runtime 1.23.2 的导出环境运行 `python -B scripts/export_eye_networks.py <独立实验树中的StrabismusLab目录>`。脚本核对两份权重的哈希，并用合成输入和随机输入对照实验模型。升级权重时同步检查 `scripts/ios/check_project.py`、`OrtEyeNetworksTest` 和 `AppleEyeTensorsTests`。
+
+Windows 运行 `OrtEyeNetworksTest` 时，若 `onnxruntime.dll` 初始化失败，请检查 JDK 自带的 VC++ 运行库是否过旧。可仅为共享层 JVM 测试切换到 Temurin 25。
+
+运行库双端锁定 1.24.3。iOS 的 [两个 podspec](../iosApp/Dependencies/) 从微软 NuGet 提取真机和模拟器框架，从同版 GitHub 标签编译 Objective-C 接口，绕开[上游下载域名故障](https://github.com/microsoft/onnxruntime/issues/34408)。升级时核实 NuGet 公开的 SHA-512 并更新下载校验值。
+
 ## 验证
 
 新增规则用例放对应模块 `src/commonTest`。在仓库根按[验证入口](../README.md#验证)执行 JVM 和安卓测试，再按 [iOS 指南](../docs/iOS适配与双端构建.md)检查模拟器。KMP 工具链看 [build.gradle.kts](build.gradle.kts)，修改时保持安卓 JVM API 兼容。
