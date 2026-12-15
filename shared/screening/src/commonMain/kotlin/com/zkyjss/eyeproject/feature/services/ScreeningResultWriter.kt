@@ -12,46 +12,15 @@ import kotlinx.coroutines.flow.*
 
 /** 冻结结果快照并在应用级作用域完成持久化。 */
 internal class ScreeningResultWriter(private val host: ScreeningEngine) {
-    fun finish() {
+    fun finish(nearSym: SymmetricStageAnalysis?, farSym: SymmetricStageAnalysis?) {
         with(host) {
             timer?.cancel()
             platform.setExposureLocked(false)
             val s = _state.value
-            val symIntrinsics = cachedGeometry?.takeIf { it.focalLengthPx > 10f }?.let { g ->
-                LabCameraIntrinsics(
-                    fx = g.focalLengthPx.toDouble(),
-                    fy = g.focalLengthPx.toDouble(),
-                    cx = g.imageWidth * 0.5,
-                    cy = g.imageHeight * 0.5,
-                    lightOffsetXMm = 0.0,
-                    lightOffsetYMm = SymmetricDualCodeProtocol.POS1_OFFSET_Y_MM,
-                )
-            }
-            val nearSym = if (s.kind == ScreeningKind.STRABISMUS && symIntrinsics != null) {
-                SymmetricDualCodeAnalyzer.analyzeStage(
-                    frames = nearSymFrames.toList(),
-                    ticks = nearSymTicks.toList(),
-                    stageStartMs = nearSymStartMs,
-                    intrinsics = symIntrinsics,
-                    farFixation = false,
-                )
-            } else null
-            val farSym = if (s.kind == ScreeningKind.STRABISMUS && symIntrinsics != null) {
-                SymmetricDualCodeAnalyzer.analyzeStage(
-                    frames = farSymFrames.toList(),
-                    ticks = farSymTicks.toList(),
-                    stageStartMs = farSymStartMs,
-                    intrinsics = symIntrinsics,
-                    farFixation = true,
-                    settleMs = StrabismusProtocol.FAR_SETTLE_MS,
-                    lagPriorMs = nearSym?.lagMs,
-                )
-            } else null
             val assessment = if (s.kind == ScreeningKind.PRESBYOPIA) ScreeningAssessmentModel.presbyopia(s)
             else ScreeningAssessmentModel.strabismus(s, samples, qualityEligibleFrames, qualityEligibleValidFrames, nearSym, farSym)
             val metrics = if (s.kind == ScreeningKind.PRESBYOPIA) PresbyopiaMetrics.summarize(s.answers, s.nearPoints, s.curvePoints, s.nearResolutionLimitedEyes, s.flipperIncomplete)
-            else StrabismusMetrics.summarize(samples, s.coverMarks, totalFrames, validFrames,
-                qualityEligibleFrames, qualityEligibleValidFrames, s.pursuitMaxDeg)
+            else emptyList()
             val result = assessment.displayLines() + metrics
             val capturedSamples = samples.toList()
             val capturedReflectionCode = reflectionCode.record()
@@ -75,26 +44,14 @@ internal class ScreeningResultWriter(private val host: ScreeningEngine) {
             recordScope.launch(recordDispatcher) {
                 runCatching {
                     val data = RecordObject().apply {
-                        put("protocolVersion", if (s.kind == ScreeningKind.STRABISMUS) 11 else 4)
+                        put("protocolVersion", if (s.kind == ScreeningKind.STRABISMUS) 12 else 4)
                         if (s.kind == ScreeningKind.STRABISMUS) {
                             put("stimulusSource", "symmetric-vertical-dual-pos-v40")
-                            put("acquisitionVersion", "strabismuslab-core-3stage-1")
-                            put("opticsAlgorithm", "symmetric-dir-surplus-3d-corneal-optics")
+                            put("acquisitionVersion", "strabismuslab-v40-source-time-2")
+                            put("opticsAlgorithm", "v40-3a-3b-shared-r-held-out")
                             put("sourceIdentityVerified", capturedReflectionCode)
-                            nearSym?.let { ns ->
-                                put("symmetricNear", RecordObject().apply {
-                                    put("hde3dPrism", ns.hde3dPrism); put("vde3dPrism", ns.vde3dPrism)
-                                    put("deltaL1L2Prism", ns.deltaL1L2Prism); put("lagMs", ns.lagMs)
-                                    put("bothCodeVerified", ns.bothCodeVerified); put("bothSpatialVerified", ns.bothSpatialVerified)
-                                })
-                            }
-                            farSym?.let { fs ->
-                                put("symmetricFar", RecordObject().apply {
-                                    put("hde3dPrism", fs.hde3dPrism); put("vde3dPrism", fs.vde3dPrism)
-                                    put("deltaL1L2Prism", fs.deltaL1L2Prism); put("lagMs", fs.lagMs)
-                                    put("bothCodeVerified", fs.bothCodeVerified); put("bothSpatialVerified", fs.bothSpatialVerified)
-                                })
-                            }
+                            nearSym?.let { put("symmetricNear", it.diagnosticRecord()) }
+                            farSym?.let { put("symmetricFar", it.diagnosticRecord()) }
                             put("stabilityInterruptions", s.stabilityInterruptions)
                             put("stabilityEvents", RecordArray(s.stabilityEvents.map { event -> RecordObject().apply {
                                 put("step",event.step.name); put("timeMs",event.timeMs); put("reason",event.reason); put("distanceCm",event.distanceCm)
@@ -225,5 +182,34 @@ internal class ScreeningResultWriter(private val host: ScreeningEngine) {
                     .onFailure { error -> _state.update { if (it.step == ScreeningStep.RESULT && it.result === resultState.result) it.copy(saveError = saveFailureText(error)) else it } }
             }
         }
+    }
+}
+
+
+/** 仅保留验真信息和通过后的值，区分识别失败和真正的零值。 */
+private fun SymmetricStageAnalysis.diagnosticRecord() = RecordObject().apply {
+    put("lagMs",lagMs)
+    put("bothCodeVerified",bothCodeVerified)
+    put("bothSpatialVerified",bothSpatialVerified)
+    put("horizontalConsistent",horizontalConsistent)
+    put("effectiveFrames",effectiveFrames)
+    put("deltaL1L2Prism",deltaL1L2Prism)
+    if (reportable()) {
+        put("hde3dPrism",hde3dPrism)
+        put("vde3dPrism",vde3dPrism)
+    }
+    for ((side,eye) in listOf("left" to left,"right" to right)) {
+        put(side,RecordObject().apply {
+            put("lagMs",eye.verificationLagMs)
+            put("neuralTracking",eye.neuralTracking)
+            put("neuralGlint",eye.neuralGlint)
+            put("irisConfidence",eye.irisConfidence)
+            put("trainR",eye.trainR)
+            put("heldOutR",eye.heldOutR)
+            put("maxWrongR",eye.maxWrongR)
+            put("shiftResidualPx",eye.shiftResidualPx)
+            put("codeVerified",eye.codeVerified)
+            put("spatialVerified",eye.spatialVerified)
+        })
     }
 }

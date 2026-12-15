@@ -15,12 +15,14 @@ android {
 
 androidComponents {
     onVariants(selector().all()) { variant ->
+        variant.sources.assets?.addStaticSourceDirectory("../../shared/eye-networks")
         variant.sources.res?.addStaticSourceDirectory("../../shared/feedback/res")
         variant.sources.res?.addStaticSourceDirectory("../../shared/guide/res")
     }
 }
 
 dependencies {
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.24.3")
     implementation("com.zkyjss.eyeproject.shared:screening:1.0.0")
     implementation(project(":core:model"))
     implementation(project(":core:common"))

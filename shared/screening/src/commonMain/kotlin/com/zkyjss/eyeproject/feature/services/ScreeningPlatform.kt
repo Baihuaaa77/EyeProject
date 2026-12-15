@@ -1,6 +1,7 @@
 package com.zkyjss.eyeproject.feature.services
 
 import com.zkyjss.eyeproject.core.model.FaceLandmarkFrame
+import com.zkyjss.eyeproject.strabismuslab.EyeNetworks
 import kotlinx.coroutines.flow.Flow
 
 data class DisplayGeometry(val widthPixels: Int, val heightPixels: Int, val xdpi: Float, val ydpi: Float)
@@ -8,6 +9,7 @@ data class CameraGeometry(val imageWidth: Int, val imageHeight: Int, val focalLe
 
 /** 系统能力端口。流程、计时、质量判断和记录格式都留在共用引擎。 */
 interface ScreeningPlatform {
+    fun eyeNetworks(): EyeNetworks? = null
     val display: DisplayGeometry
     val platformName: String get() = "Android"
     val displaySizeSource: String get() = "ANDROID_DISPLAY_METRICS"

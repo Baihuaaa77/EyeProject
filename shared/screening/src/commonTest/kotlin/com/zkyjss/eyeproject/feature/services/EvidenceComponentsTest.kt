@@ -17,9 +17,10 @@ class EvidenceComponentsTest {
     }
 
     @Test fun nearAndFarKeepIndependentAxisStatusWithoutChangingOverallGrade() {
-        val samples = fixation(ScreeningStep.FIXATION, 0f, 0.13f) + fixation(ScreeningStep.FAR_FIXATION, 0.1f, 0f)
+        val samples = releaseFrames()
         val result = ScreeningAssessmentModel.strabismus(
-            ScreeningState(kind = ScreeningKind.STRABISMUS), samples, samples.size, samples.size)
+            ScreeningState(kind = ScreeningKind.STRABISMUS, coverMarks = releaseMarks()), samples, samples.size, samples.size,
+            verifiedStage(v = 22.8), verifiedStage(h = 17.5))
         assertEquals(mapOf("horizontal" to EvidenceStatus.NORMAL, "vertical" to EvidenceStatus.ABNORMAL),
             result.item("alignment").components)
         assertEquals(mapOf("horizontal" to EvidenceStatus.ABNORMAL, "vertical" to EvidenceStatus.NORMAL),
@@ -34,13 +35,13 @@ class EvidenceComponentsTest {
         assertEquals(listOf("看远水平偏斜", "看近垂直偏斜"), report.readings.take(2).map { it.label })
         assertTrue(report.readings.take(2).all { it.verdict == "偏高" && it.value.endsWith(" Δ") })
         assertEquals("正常", report.readings.single { it.label == "看近水平偏斜" }.verdict)
-        assertEquals("未测到", report.readings.last().verdict)
+        assertEquals("正常", report.readings.last().verdict)
         val snapshot = Json.parseToJsonElement(report.toRecordObject().toString()).jsonObject
         assertEquals(report.readings.size, snapshot.getValue("readings").jsonArray.size)
         val visible = snapshot.getValue("userSections").toString()
         assertTrue(" Δ" in visible)
         assertTrue(listOf("3D", "判定线", "标准差", "反演", "有效帧", "°").none { it in visible })
-        assertTrue("逐帧标准差" in snapshot.getValue("sections").toString())
+        assertTrue("逐帧标准差" !in snapshot.getValue("sections").toString())
     }
 
     @Test fun measuredAxesKeepPrismDioptersAndPreserveTheOriginalSignInStorage() {
@@ -60,7 +61,7 @@ class EvidenceComponentsTest {
         val samples = fixation(ScreeningStep.FIXATION, 0.1f, 0f).take(2)
         val result = ScreeningAssessmentModel.strabismus(
             ScreeningState(kind = ScreeningKind.STRABISMUS), samples, samples.size, samples.size)
-        assertTrue(result.features["fixation_hde_prism"] != null)
+        assertEquals(null, result.features["fixation_hde_prism"])
         for (key in listOf("alignment", "far")) {
             assertEquals(mapOf("horizontal" to EvidenceStatus.UNAVAILABLE, "vertical" to EvidenceStatus.UNAVAILABLE),
                 result.item(key).components)

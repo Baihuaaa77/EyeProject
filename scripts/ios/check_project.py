@@ -1,6 +1,7 @@
 """Windows 和 CI 都可运行的跨平台工程检查，不代替 Xcode 编译。"""
 from pathlib import Path
 import hashlib
+import json
 import re
 import sys
 import plistlib
@@ -87,6 +88,23 @@ if hashlib.sha256(model.read_bytes()).hexdigest() != expected:
     errors.append('MediaPipe model changed: review both platform fixtures and update model manifest')
 versions = (root / 'gradle/libs.versions.toml').read_text(encoding='utf-8')
 pod = (root / 'iosApp/Podfile').read_text(encoding='utf-8')
+services_gradle = (root / 'feature/services/build.gradle.kts').read_text(encoding='utf-8')
+if '../../shared/eye-networks' not in services_gradle:
+    errors.append('安卓未接入共享眼位模型目录')
+for name, digest in {
+    'glint.onnx': '7b3dc7dea7bef9d2ae01df4a69cc3d57e4ff7cb223355505bd7018411b796f08',
+    'iris.onnx': 'ee22aad6f583a27e70c94237bcd060790caff616a83916b41d7423e361bb0cc3',
+}.items():
+    path = root / 'shared/eye-networks' / name
+    if f'../shared/eye-networks/{name}' not in ios_project or not path.is_file():
+        errors.append('iOS 缺少眼位模型 ' + name)
+    elif hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        errors.append('眼位模型已改变，需复核实验对拍结果 ' + name)
+for name in ('onnxruntime-c', 'onnxruntime-objc'):
+    spec = f'Dependencies/{name}.podspec.json'
+    version = json.loads((root / 'iosApp' / spec).read_text(encoding='utf-8'))['version']
+    if spec not in pod or f'onnxruntime-android:{version}"' not in services_gradle:
+        errors.append('双端 ONNX Runtime 依赖未对齐 ' + name)
 android_sdk = re.search(r'^mediapipe = "([^"]+)"',versions,re.M).group(1)
 ios_sdk = re.search(r"pod 'MediaPipeTasksVision', '([^']+)'",pod).group(1)
 if android_sdk != ios_sdk:

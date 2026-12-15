@@ -179,15 +179,15 @@ object ResultReports {
         if (s.step != ScreeningStep.RESULT) return null
         val strabismus = s.kind == ScreeningKind.STRABISMUS
         val path = s.presbyopiaPath ?: if (s.mode.startsWith("标准")) PresbyopiaPath.A1 else PresbyopiaPath.B
-        val level = s.riskLevel
+        val noObservation = strabismus && s.evidence.missingEyePosition()
+        val level = if (noObservation) ScreeningRiskLevel.UNKNOWN else s.riskLevel
         val valid = level != ScreeningRiskLevel.UNKNOWN
         fun status(key: String) = s.evidence.firstOrNull { it.key == key }?.status ?: EvidenceStatus.UNAVAILABLE
-        // 眼位流程可能已结束，却没有可判读的画面。沿用已有置信度，避免把缺测说成正常。
-        val noObservation = strabismus && level == ScreeningRiskLevel.UNCERTAIN && s.evidence.missingEyePosition()
-        val badge = if (!valid || noObservation) "需要重测" else level.label
+        val badge = if (!valid) "需要重测" else level.label
         val title = when {
-            !valid -> "数据不足，暂时无法判断"
             noObservation -> "这次没能看清眼位"
+            strabismus && !valid -> "本次数据不足"
+            !valid -> "数据不足，暂时无法判断"
             strabismus -> when (level) {
                 ScreeningRiskLevel.LOW -> "眼位评估：健康"
                 ScreeningRiskLevel.UNCERTAIN -> "斜视评估：低风险"
@@ -202,18 +202,16 @@ object ResultReports {
             }
         }
         val advice = when {
-            !valid -> retryAdvice(s.findings)
-            noObservation -> "请在光线均匀处正对手机，按提示重新测试。"
-            strabismus && level == ScreeningRiskLevel.UNCERTAIN -> when {
-                status("far") == EvidenceStatus.ABNORMAL -> "看远时两眼的反光位置不对称，建议到眼科复查眼位。"
-                s.evidence.any { it.key == "alignment" && it.status == EvidenceStatus.UNAVAILABLE } ->
-                    "看近时双眼反光不清，请正对手机再测。"
-                s.evidence.any { it.key == "far" && it.status == EvidenceStatus.UNAVAILABLE } ->
-                    "看远时画面不足，请稳住手机，越过屏幕看远处。"
-                s.evidence.any { it.key == "cover" && it.status == EvidenceStatus.UNAVAILABLE } ->
-                    "遮眼记录不足，请按提示轮流遮眼，保持头部不动。"
-                else -> "建议在光线均匀处再测一次。"
+            strabismus && !valid -> when {
+                s.findings.any { "手机距离超出" in it } -> "请保持手机距离约 33 厘米，重新测试。"
+                status("alignment") == EvidenceStatus.UNAVAILABLE -> "请避开反光，正对手机重新测试。"
+                status("far") == EvidenceStatus.UNAVAILABLE -> "请稳住手机，越过屏幕看远处再测。"
+                else -> "移开遮盖后请保持头部不动，再测一次。"
             }
+            !valid -> retryAdvice(s.findings)
+            strabismus && level == ScreeningRiskLevel.UNCERTAIN ->
+                if (status("far") == EvidenceStatus.ABNORMAL) "看远时两眼的反光位置不对称，建议到眼科复查眼位。"
+                else "建议在光线均匀处再测一次。"
             level == ScreeningRiskLevel.UNCERTAIN -> "看近时调焦能力接近参考下限，请按原戴镜方式再测。"
             strabismus && level == ScreeningRiskLevel.HIGH -> "双眼的位置可能不一致，建议尽快到眼科检查眼位。"
             strabismus && level == ScreeningRiskLevel.MEDIUM -> "双眼位置或移动有差异，建议近期到眼科复查。"
@@ -233,13 +231,11 @@ object ResultReports {
             eye in s.nearResolutionLimitedEyes -> "≥ ${decimalString(value, 1)}（屏限）"
             else -> decimalString(value, 1)
         }
-        val metrics = if (noObservation) emptyList() else if (strabismus) listOf(
-            ResultMetric("看近 3D 水平偏斜", f["fixation_hde_prism"]?.let { "${fmt1(kotlin.math.abs(it))} Δ" } ?: "—", status("alignment")),
-            ResultMetric("看远 3D 水平偏斜", f["far_hde_prism"]?.takeIf { status("far") != EvidenceStatus.UNAVAILABLE }
-                ?.let { "${fmt1(kotlin.math.abs(it))} Δ" } ?: "—", status("far")),
-            ResultMetric("动态遮盖复位", f["cover_refix_median_prism"]?.let { "${fmt1(it)} Δ" } ?: "—", status("cover")),
-            ResultMetric("双灯对称自检", f["near_delta_l1_l2_prism"]?.let { "Δ ${fmt1(it)} Δ" } ?: "—", status("symmetricCheck")),
-        ) else if (path.standardAmplitude) listOf(
+        val eyeReadings = if (strabismus && !noObservation) s.eyePositionReadings() else emptyList()
+        val metrics = if (strabismus) {
+            eyeReadings.filter { it.status != EvidenceStatus.UNAVAILABLE }
+                .map { ResultMetric(it.label, it.value, it.status) }
+        } else if (path.standardAmplitude) listOf(
             ResultMetric("调节能力（较差眼）", f["amplitude_d"]?.let { "${fmt1(it)} D" } ?: "—", status("amplitude")),
             ResultMetric("初步 ADD", f["add_d"]?.let { if (it > 0.0) "+${decimalString(it, 2)} D" else "暂不需要" } ?: "—", EvidenceStatus.UNAVAILABLE),
             ResultMetric("40 cm 双眼视力", nearMetricValue(VisionEye.BOTH, f["near_both_decimal"]), status("near")),
@@ -251,36 +247,9 @@ object ResultReports {
             ResultMetric("检查方式", "${path.code} ${path.short}", EvidenceStatus.UNAVAILABLE),
         )
         val sections = buildList {
-            if (noObservation) add(ResultSection("分级记录", listOf(ResultRow("原始分级", "${level.label}（缺少可判读画面，请以重测为准）"))))
             if (strabismus) {
-                s.evidence.firstOrNull { it.key == "riskConfidence" }?.let {
-                    add(ResultSection("风险估计置信度", listOf(ResultRow("等级", it.summary)) +
-                        it.details.map { reason -> ResultRow("依据", reason) }))
-                }
-                add(ResultSection("注视眼位", listOf(
-                    ResultRow("水平偏斜", "${fmt1(f["fixation_hde_prism"])} Δ（误差 ±${fmt1(f["fixation_hde_ci_half_prism"])}）"),
-                    ResultRow("垂直偏斜", "${fmt1(f["fixation_vde_prism"])} Δ（误差 ±${fmt1(f["fixation_vde_ci_half_prism"])}）"),
-                    ResultRow("逐帧标准差", "${fmt1(f["fixation_hde_sd_prism"])} / ${fmt1(f["fixation_vde_sd_prism"])} Δ"),
-                    ResultRow("有效帧 / 最长连续", "${f["fixation_frames"]?.toInt() ?: 0} 帧 / ${fmt1((f["fixation_continuous_ms"] ?: 0.0) / 1000)} 秒"),
-                )))
-                add(ResultSection("看远映光差", listOf(
-                    ResultRow("水平偏斜", f["far_hde_ci_half_prism"]?.let { "${fmt1(f["far_hde_prism"])} Δ（误差 ±${fmt1(it)}）" } ?: "未评估"),
-                    ResultRow("垂直偏斜", f["far_vde_ci_half_prism"]?.let { "${fmt1(f["far_vde_prism"])} Δ（误差 ±${fmt1(it)}）" } ?: "未评估"),
-                    ResultRow("有效帧 / 最长连续", "${f["far_frames"]?.toInt() ?: 0} 帧 / ${fmt1((f["far_continuous_ms"] ?: 0.0) / 1000)} 秒"),
-                )))
-                add(ResultSection("动态遮盖（4 步对称双灯）", listOf(
-                    ResultRow("再注视中位偏移", "${fmt1(f["cover_refix_median_prism"])} Δ"),
-                    ResultRow("可用事件", "${f["cover_refix_events"]?.toInt() ?: 0} 次"),
-                    ResultRow("无遮盖时的抖动", f["cover_noise_floor_prism"]?.let { "${fmt1(it)} Δ" } ?: "—"),
-                    ResultRow("相机识别动作", "${s.coverMarks.count { it.source == "CAMERA" }}/${StrabismusProtocol.COVER_SEQUENCE.size} 个动作"),
-                )))
-                if (f["symmetric_dual_used"] == 1.0) {
-                    add(ResultSection("上下对称双灯 3D 自检", listOf(
-                        ResultRow("看近跨灯差 ΔL1–L2", f["near_delta_l1_l2_prism"]?.let { "${fmt1(it)} Δ" } ?: "—"),
-                        ResultRow("看远跨灯差 ΔL1–L2", f["far_delta_l1_l2_prism"]?.let { "${fmt1(it)} Δ" } ?: "—"),
-                        ResultRow("拟合硬件显示延迟", f["near_lag_ms"]?.let { "${fmt1(it)} ms" } ?: "—"),
-                    )))
-                }
+                // 导出与结果页共用同一份已验真的分项。不从原始数值另造一套结论。
+                if (metrics.isNotEmpty()) add(ResultSection("眼位", metrics.map { ResultRow(it.label, it.value) }))
                 add(ResultSection("数据质量", listOf(
                     ResultRow("可测阶段有效帧", pct(f["quality_rate"])),
                     ResultRow("光学测量有效帧", "${s.opticalValidFrames} 帧"),
@@ -332,17 +301,17 @@ object ResultReports {
                     if (path.standardAmplitude) add(ResultRow("作废的移近", "${s.invalidTrialCount} 次"))
                 }))
             }
-            if (s.history.isNotEmpty()) add(ResultSection("与上次对比", s.history.map { ResultRow("", it) }))
+            if (s.history.isNotEmpty() && valid) add(ResultSection("与上次对比", s.history.map { ResultRow("", it) }))
             profileSection(s.fields, s.subject)?.let(::add)
-            add(ResultSection(if (noObservation) "原始报告（本次缺少可判读画面）" else "完整报告", s.result.map { ResultRow("", it) }))
+            if (!strabismus) add(ResultSection("完整报告", s.result.map { ResultRow("", it) }))
         }
         return ResultReport(
             kind = s.kind.name, level = level, badge = badge, title = title, advice = advice, mood = mood(level),
             metrics = metrics, evidence = s.evidence, problems = if (valid) emptyList() else s.findings,
             sections = sections, version = ScreeningAssessmentModel.version(s.kind),
             readings = when {
-                !valid || noObservation -> emptyList()
-                strabismus -> s.eyePositionReadings()
+                strabismus -> eyeReadings.takeIf { metrics.isNotEmpty() }.orEmpty()
+                !valid -> emptyList()
                 else -> s.nearReadings(path)
             },
             qualityNotes = if (strabismus) s.evidence.firstOrNull { it.key == "riskConfidence" }?.let { confidence ->

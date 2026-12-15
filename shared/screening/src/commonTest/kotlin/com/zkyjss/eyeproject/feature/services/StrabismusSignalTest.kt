@@ -94,15 +94,15 @@ class StrabismusSignalTest {
         assertNull(reflectionOffset(eye, optics.copy(cornealReflex = null), ScreeningStep.FIXATION, false))
     }
 
-    @Test fun noCalibrationAndShortGapsRetainPositiveAlignmentEvidence() {
+    @Test fun singleSpotFramesCannotReplaceDualVerification() {
         val samples = (0..65).filter { it % 10 < 6 }.map { frame ->
             EyeMotionSample(frame * 50L,ScreeningStep.FIXATION,0f,0f,0f,0f,33f,leftNasal = 0.15f,
                 rightNasal = 0.05f,leftVertical = 0f,rightVertical = 0f,
                 reflectionCodeMatched = true)
         }
         val result = ScreeningAssessmentModel.strabismus(ScreeningState(kind = ScreeningKind.STRABISMUS),samples,100,40)
-        assertEquals(ScreeningRiskLevel.HIGH,result.riskLevel)
-        assertEquals(1.0,result.features["risk_evidence_confidence"])
-        assertTrue(result.evidence.first { it.key == "riskConfidence" }.details.any { "标定" in it })
+        assertEquals(ScreeningRiskLevel.UNKNOWN,result.riskLevel)
+        assertNull(result.features["fixation_hde_prism"])
+        assertEquals(0.0,result.features["risk_evidence_confidence"])
     }
 }

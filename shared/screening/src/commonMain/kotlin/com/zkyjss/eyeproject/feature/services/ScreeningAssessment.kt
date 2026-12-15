@@ -7,7 +7,7 @@ import kotlin.math.sqrt
 
 /**
  * 风险等级仅供研究原型演示；UNKNOWN（数据无效）不能解释为正常或低风险。
- * 斜视报告将 UNCERTAIN 显示为「风险未定」。其他自测沿用各自的风险用语。
+ * 眼位各环节未通过验真时用 UNKNOWN，已验真的单项可单独显示。
  * UNCERTAIN（rules-2 起）：数据有效，但指标落在测量误差范围内、无法区分正常与异常——建议延长测试或复测，
  * 不给出居中等级，也不能当作正常。
  */
@@ -45,10 +45,8 @@ data class ScreeningAssessment(
 }
 
 object ScreeningAssessmentModel {
-    /**
-     * 斜视 rules-2：眼位按中位数误差判定、再注视扣除噪声底、双眼协调受屏幕幅度限制时不评估；新增「结果不确定」。
-     */
-    const val VERSION = "strabismuslab-sym-v40-3d-core"
+    /** 双眼时空验真、恒亮遮盖跟踪和分段拒判。 */
+    const val VERSION = "strabismuslab-sym-v40-verified-2"
 
     /**
      * 老视 rules-3（专家 2026-11-02）：按测前戴镜问卷分 A1 / A2 / B / C 检查路径；只有 A1 / A2 做单眼移近法
@@ -258,215 +256,121 @@ object ScreeningAssessmentModel {
         nearSym: SymmetricStageAnalysis? = null,
         farSym: SymmetricStageAnalysis? = null,
     ): ScreeningAssessment {
-        val m = StrabismusMeasures.compute(samples, state.coverMarks, emptySet())
+        // 分段验真先于提取任何数值。保留原始样本用于复核，禁止将旧单点解算补进正式报告。
+        val near = nearSym?.takeIf { it.reportable() }
+        val far = farSym?.takeIf { it.reportable() }
+        val m = StrabismusMeasures.compute(samples, state.coverMarks, emptySet(), near)
         val qualityRate = if (eligible > 0) eligibleValid.toDouble() / eligible else 0.0
-        val nearHde = nearSym?.hde3dPrism ?: m.hdePrism
-        val nearVde = nearSym?.vde3dPrism ?: m.vdePrism
-        val farHde = farSym?.hde3dPrism ?: m.farHdePrism
-        val farVde = farSym?.vde3dPrism ?: m.farVdePrism
-        val nearFrames = nearSym?.effectiveFrames ?: m.fixationFrames
-        val farFrames = farSym?.effectiveFrames ?: m.farFrames
-        val nearCodeConfirmed = nearSym?.fullyVerified ?: m.nearCodeConfirmed
-        val farCodeConfirmed = farSym?.fullyVerified ?: m.farCodeConfirmed
-        val features = linkedMapOf<String, Double?>(
-            "age_years" to state.fields["年龄"]?.toDoubleOrNull(),
-            "quality_rate" to qualityRate,
-            "fixation_hde_prism" to nearHde,
-            "fixation_vde_prism" to nearVde,
-            "fixation_hde_sd_prism" to (nearSym?.sigmaGeomHdePrism ?: m.hdeSdPrism),
-            "fixation_vde_sd_prism" to (nearSym?.sigmaGeomVdePrism ?: m.vdeSdPrism),
-            "fixation_frames" to nearFrames.toDouble(),
-            "fixation_continuous_ms" to m.fixationContinuousMs.toDouble(),
-            "near_delta_l1_l2_prism" to nearSym?.deltaL1L2Prism,
-            "near_lag_ms" to nearSym?.lagMs,
-            "far_hde_prism" to farHde,
-            "far_vde_prism" to farVde,
-            "far_hde_sd_prism" to (farSym?.sigmaGeomHdePrism ?: m.farHdeSdPrism),
-            "far_vde_sd_prism" to (farSym?.sigmaGeomVdePrism ?: m.farVdeSdPrism),
-            "far_frames" to farFrames.toDouble(),
-            "far_distance_rejected_frames" to m.farDistanceRejectedFrames.toDouble(),
-            "far_continuous_ms" to m.farContinuousMs.toDouble(),
-            "far_delta_l1_l2_prism" to farSym?.deltaL1L2Prism,
-            "cover_refix_median_prism" to median(m.refixations.map { it.amplitudePrism }),
-            "cover_refix_events" to m.refixations.size.toDouble(),
-            "symmetric_dual_used" to if (nearSym != null || farSym != null) 1.0 else 0.0,
-        )
-        val nearMeasured = nearSym != null || (m.fixationFrames >= 12 && m.fixationObservedMs >= 1_200L)
-        val farMeasured = farSym != null || (m.farFrames >= 12 && m.farObservedMs >= 1_200L)
-        val riskScope = "看近（33 cm）与看远 3D 眼位偏斜及动态遮盖复位"
-        val qualityReasons = buildList {
-            if (eligible > 0 && qualityRate < 0.5 && nearSym == null) add("可测阶段有效帧率低于 50%")
-            if (!nearMeasured) add("看近对称双灯有效数据不足")
-            else if (nearSym == null && m.fixationObservedMs < 3_000L) add("看近可观测映光累计不足 3 秒")
-            if (!farMeasured) add(if (m.farDistanceRejectedFrames > 0)
-                "看远时有 ${m.farDistanceRejectedFrames} 帧因手机距离超出 33±5 厘米而排除，合格映光数据不足"
-                else "看远对称双灯有效数据不足")
-            else if (farSym == null && m.farObservedMs < 2_000L) add("看远可观测映光累计不足 2 秒")
-            if (m.refixations.size < 2) add("相机确认且可测量的解除遮盖事件不足 2 次")
-            if (!nearCodeConfirmed && nearMeasured) add("看近上下对称光码未获双眼时空双重确认")
-            if (!farCodeConfirmed && farMeasured) add("看远上下对称光码未获双眼时空双重确认")
-        }
-
-        val h = abs(nearHde ?: 0.0)
-        val v = abs(nearVde ?: 0.0)
-        val hHalf = nearSym?.sigmaGeomHdePrism?.let { 1.96 * it } ?: (1.96 * (m.hdeSePrism ?: 0.0))
-        val vHalf = nearSym?.sigmaGeomVdePrism?.let { 1.96 * it } ?: (1.96 * (m.vdeSePrism ?: 0.0))
-        val stable = if (nearSym != null) {
-            nearSym.deltaL1L2Prism <= 6.0 && (nearSym.sigmaGeomHdePrism ?: 0.0) <= StrabismusProtocol.STABLE_SD_H_PRISM
-        } else {
-            (m.hdeSdPrism ?: Double.MAX_VALUE) <= StrabismusProtocol.STABLE_SD_H_PRISM &&
-                (m.vdeSdPrism ?: Double.MAX_VALUE) <= StrabismusProtocol.STABLE_SD_V_PRISM
-        }
-        val nearHStatus = if (!nearMeasured) EvidenceStatus.UNAVAILABLE else horizontalStatus(h, hHalf, stable)
-        val nearVStatus = if (!nearMeasured) EvidenceStatus.UNAVAILABLE else verticalStatus(v, vHalf, stable)
-        val eyeStatus = when {
-            nearHStatus == EvidenceStatus.ABNORMAL || nearVStatus == EvidenceStatus.ABNORMAL -> EvidenceStatus.ABNORMAL
-            nearHStatus == EvidenceStatus.UNCERTAIN || nearVStatus == EvidenceStatus.UNCERTAIN -> EvidenceStatus.UNCERTAIN
-            nearMeasured -> EvidenceStatus.NORMAL
-            else -> EvidenceStatus.UNAVAILABLE
-        }
-        val farH = abs(farHde ?: 0.0)
-        val farV = abs(farVde ?: 0.0)
-        val farHHalf = farSym?.sigmaGeomHdePrism?.let { 1.96 * it } ?: (1.96 * (m.farHdeSePrism ?: 0.0))
-        val farVHalf = farSym?.sigmaGeomVdePrism?.let { 1.96 * it } ?: (1.96 * (m.farVdeSePrism ?: 0.0))
-        val farStable = if (farSym != null) {
-            farSym.deltaL1L2Prism <= 6.0 && (farSym.sigmaGeomHdePrism ?: 0.0) <= StrabismusProtocol.STABLE_SD_H_PRISM
-        } else {
-            (m.farHdeSdPrism ?: Double.MAX_VALUE) <= StrabismusProtocol.STABLE_SD_H_PRISM &&
-                (m.farVdeSdPrism ?: Double.MAX_VALUE) <= StrabismusProtocol.STABLE_SD_V_PRISM
-        }
-        val farHStatus = if (!farMeasured) EvidenceStatus.UNAVAILABLE else horizontalStatus(farH, farHHalf, farStable)
-        val farVStatus = if (!farMeasured) EvidenceStatus.UNAVAILABLE else verticalStatus(farV, farVHalf, farStable)
-        val farStatus = combineStatus(listOf(farHStatus, farVStatus))
-        val refixMedian = median(m.refixations.map { it.amplitudePrism }) ?: 0.0
-        val noiseFloor = m.refixNoisePrism
-        val coverThresh = maxOf(StrabismusProtocol.COVER_SIGNIFICANT_MIN_PRISM, StrabismusProtocol.REFIX_PRISM, noiseFloor ?: 9.0)
+        val refixations = m.refixations
+        val refixMedian = if (refixations.size == 2 && refixations[0].eye != refixations[1].eye) {
+            median(refixations.map { it.amplitudePrism })
+        } else null
+        val coverThresh = maxOf(StrabismusProtocol.COVER_SIGNIFICANT_MIN_PRISM, StrabismusProtocol.REFIX_PRISM,
+            m.refixNoisePrism ?: 9.0)
         val coverStatus = when {
-            m.refixations.isEmpty() -> EvidenceStatus.UNAVAILABLE
-            refixMedian < coverThresh -> if (m.refixations.size >= 2) EvidenceStatus.NORMAL else EvidenceStatus.UNCERTAIN
-            else -> EvidenceStatus.ABNORMAL
+            refixMedian == null -> EvidenceStatus.UNAVAILABLE
+            refixMedian >= coverThresh -> EvidenceStatus.ABNORMAL
+            else -> EvidenceStatus.NORMAL
         }
-        val dualCheckStatus = when {
-            nearSym == null -> EvidenceStatus.UNAVAILABLE
-            nearSym.fullyVerified && nearSym.deltaL1L2Prism <= 5.0 -> EvidenceStatus.NORMAL
-            nearSym.bothCodeVerified -> EvidenceStatus.UNCERTAIN
-            else -> EvidenceStatus.ABNORMAL
+        val qualityReasons = buildList {
+            if (near == null) add("看近时没能看清双眼反光")
+            if (far == null) add(if (m.farDistanceRejectedFrames > 0) "看远时手机距离超出范围" else "看远时没能看清双眼反光")
+            if (near != null && refixMedian == null) add("移开遮盖时没能连续看清双眼")
         }
-        val evidence = listOf(
-            Evidence("alignment", "看近 3D 眼位（上下对称双灯）", eyeStatus,
-                when (eyeStatus) {
-                    EvidenceStatus.ABNORMAL -> "看近时双眼 3D 光轴持续不对称（水平约 ${fmt(h)}Δ、垂直约 ${fmt(v)}Δ）"
-                    EvidenceStatus.UNCERTAIN -> "眼位偏差接近判定线，或测量不确定度较大，建议复测"
-                    EvidenceStatus.UNAVAILABLE -> "看近时双眼对称映光数据不足"
-                    EvidenceStatus.NORMAL -> "看近时未见明显眼位偏斜（水平 ${fmt(h)}Δ、垂直 ${fmt(v)}Δ）"
-                },
-                if (!nearMeasured) listOf("双眼有效观测 $nearFrames 帧")
-                else buildList {
-                    add("水平偏斜 ${fmt(h)}Δ（95% 误差 ±${fmt(hHalf)}Δ，判定线 ${StrabismusProtocol.HIGH_H_PRISM.toInt()}Δ）")
-                    add("垂直偏斜 ${fmt(v)}Δ（95% 误差 ±${fmt(vHalf)}Δ，防上睑误报判定线 ${StrabismusProtocol.HIGH_V_PRISM.toInt()}Δ）")
-                    if (nearSym != null) {
-                        add("上下双灯独立 3D 解算：上灯 L1 ${fmt(nearSym.hdeL1Prism)}Δ · 下灯 L2 ${fmt(nearSym.hdeL2Prism)}Δ（跨灯自检差 ${fmt(nearSym.deltaL1L2Prism)}Δ）")
-                        add("63 错位码留出验证：左眼 r=${decimalString(nearSym.left.heldOutR, 2)} · 右眼 r=${decimalString(nearSym.right.heldOutR, 2)}（延迟 ${fmt(nearSym.lagMs)} ms）")
-                    } else {
-                        add("逐帧标准差 ${fmt(m.hdeSdPrism ?: 0.0)}/${fmt(m.vdeSdPrism ?: 0.0)}Δ，有效 $nearFrames 帧")
-                    }
-                    add("3D 球面角膜镜反演（Rc=7.8 mm）自动抵消对称生理 κ 角与离轴偏置；孤立垂直越线不单独判高度疑似")
-                },
-                components = mapOf("horizontal" to nearHStatus, "vertical" to nearVStatus)),
-            Evidence("far", "看远 3D 眼位（越屏 6 米）", farStatus,
-                when (farStatus) {
-                    EvidenceStatus.ABNORMAL -> "看远时双眼 3D 映光不对称（水平约 ${fmt(farH)}Δ），需结合复查"
-                    EvidenceStatus.UNCERTAIN -> "看远时眼位偏差接近判定线，建议复测"
-                    EvidenceStatus.UNAVAILABLE -> if (m.farDistanceRejectedFrames > 0)
-                        "手机距离合格的映光画面不足" else "看远时双眼映光画面不足"
-                    EvidenceStatus.NORMAL -> "看远时双眼眼位在参考范围内（水平 ${fmt(farH)}Δ）"
-                },
-                buildList {
-                    if (farMeasured) {
-                        add("水平映光差 ${fmt(farH)}Δ（95% 误差 ±${fmt(farHHalf)}Δ，判定线 ${StrabismusProtocol.HIGH_H_PRISM.toInt()}Δ）")
-                        add("垂直映光差 ${fmt(farV)}Δ（95% 误差 ±${fmt(farVHalf)}Δ）")
-                        if (farSym != null) add("上下双灯跨灯自检差 ${fmt(farSym.deltaL1L2Prism)}Δ（有效 $farFrames 帧）")
-                    } else add("有效 $farFrames 帧（越过手机注视 ${StrabismusProtocol.FAR_TARGET_M} 米外目标，前 ${fmt(StrabismusProtocol.FAR_SETTLE_MS / 1000.0)} 秒调节放松不计入）")
-                    if (m.farDistanceRejectedFrames > 0) add("排除 ${m.farDistanceRejectedFrames} 帧手机距离超出 33±5 厘米的映光")
-                },
-                components = mapOf("horizontal" to farHStatus, "vertical" to farVStatus)),
-            Evidence("cover", "动态遮盖 4 步复位", coverStatus,
-                when (coverStatus) {
-                    EvidenceStatus.ABNORMAL -> "移开遮盖后眼睛明显复位移动（中位约 ${fmt(refixMedian)}Δ）"
-                    EvidenceStatus.UNCERTAIN -> "可测遮盖事件不足，建议复测"
-                    EvidenceStatus.UNAVAILABLE -> "未取得可判读的去遮盖事件"
-                    EvidenceStatus.NORMAL -> "4 步上下对称双灯动态遮盖中未见明显去遮盖眼位复位"
-                },
-                buildList {
-                    if (m.refixations.isNotEmpty()) add("再注视中位偏移 ${fmt(refixMedian)}Δ（${m.refixations.size} 次，动态显著门槛 ${fmt(coverThresh)}Δ）")
-                    m.refixations.forEach { add("${it.eye.label}：${fmt(it.amplitudePrism)}Δ、${fmt(it.speedDegPerSec)}°/s、残余 ${fmt(it.residualPrism)}Δ") }
-                    add("动态遮盖与去遮盖阶段同样应用上下对称双灯映光编码，提升复杂环境抗干扰能力")
-                }),
-            Evidence("symmetricCheck", "上下对称双灯自检", dualCheckStatus,
-                when {
-                    nearSym == null -> "本次未取得对称双灯全帧眼区，已回退基础映光解算"
-                    nearSym.fullyVerified -> "上下双灯时空双重验证通过（跨灯差 ${fmt(nearSym.deltaL1L2Prism)}Δ）"
-                    nearSym.bothCodeVerified -> "时间 63 错码通过，空间位移残差偏大（左 ${fmt(nearSym.left.shiftResidualPx)} / 右 ${fmt(nearSym.right.shiftResidualPx)} px）"
-                    else -> "上下对称光码未通过双眼验证，结果仅供参考"
-                },
-                buildList {
-                    if (nearSym != null) {
-                        add("上灯 L1 / 下灯 L2 间距 40 mm，单侧亮灯 ≤ 125 ms 防止追视眼跳")
-                        add("三弧避上睑 OFF 虹膜精修 + 方向性盈余匹配，有效抑制静态窗斑与眼镜片鬼影")
-                        add("跨灯自检差 ΔL1–L2 = ${fmt(nearSym.deltaL1L2Prism)}Δ（越小越可信）")
-                    } else {
-                        add("基础映光路径：看近 ${m.fixationFrames} 帧、看远 ${m.farFrames} 帧")
-                    }
-                }),
-        )
-        val measurements = buildList {
-            if (nearMeasured) add("看近 3D 眼位：水平偏斜约 ${fmt(h)}Δ、垂直约 ${fmt(v)}Δ${nearSym?.let { "（L1/L2 融合，跨灯差 ${fmt(it.deltaL1L2Prism)}Δ）" } ?: ""}。")
-            add(if (farMeasured) "看远 3D 眼位：水平约 ${fmt(farH)}Δ、垂直约 ${fmt(farV)}Δ。" else "看远 3D 眼位：合格画面不足，本次未评估。")
-            if (m.refixations.isNotEmpty()) add("动态遮盖复位：中位偏移 ${fmt(refixMedian)}Δ（${m.refixations.size} 次事件）。")
-            if (farStatus == EvidenceStatus.ABNORMAL) add("看远时映光不对称，建议由眼科在远距视标下核查眼位。")
-            if (m.farDistanceRejectedFrames > 0) add("看远时有 ${m.farDistanceRejectedFrames} 帧因手机距离超出 33±5 厘米而排除。")
-        }
-        // 对齐 StrabismusLab：孤立垂直越线绝不单独触发 HIGH_RISK，须伴水平异常或遮盖异常；看远偏斜作复核线索不单判中风险
-        val highTriggered = nearHStatus == EvidenceStatus.ABNORMAL ||
-            (nearVStatus == EvidenceStatus.ABNORMAL && (nearHStatus == EvidenceStatus.ABNORMAL || coverStatus == EvidenceStatus.ABNORMAL))
+        val nearEvidence = alignmentEvidence("alignment", "看近", near)
+        val farEvidence = alignmentEvidence("far", "看远", far)
+        val highTriggered = nearEvidence.components["horizontal"] == EvidenceStatus.ABNORMAL ||
+            (nearEvidence.components["vertical"] == EvidenceStatus.ABNORMAL && coverStatus == EvidenceStatus.ABNORMAL)
+        // 采集不足时只能重测。保留通过验证的单项，不能把缺测当作低风险。
         val riskLevel = when {
-            highTriggered && nearCodeConfirmed -> ScreeningRiskLevel.HIGH
-            eyeStatus == EvidenceStatus.ABNORMAL || coverStatus == EvidenceStatus.ABNORMAL -> ScreeningRiskLevel.MEDIUM
-            eyeStatus == EvidenceStatus.NORMAL && farStatus == EvidenceStatus.NORMAL && coverStatus == EvidenceStatus.NORMAL &&
-                nearCodeConfirmed && farCodeConfirmed && stable && farStable -> ScreeningRiskLevel.LOW
+            qualityReasons.isNotEmpty() -> ScreeningRiskLevel.UNKNOWN
+            highTriggered -> ScreeningRiskLevel.HIGH
+            nearEvidence.status == EvidenceStatus.ABNORMAL || coverStatus == EvidenceStatus.ABNORMAL -> ScreeningRiskLevel.MEDIUM
+            nearEvidence.status == EvidenceStatus.NORMAL && farEvidence.status == EvidenceStatus.NORMAL &&
+                coverStatus == EvidenceStatus.NORMAL && near?.stable() == true && far?.stable() == true -> ScreeningRiskLevel.LOW
             else -> ScreeningRiskLevel.UNCERTAIN
         }
         val confidence = when {
-            !nearMeasured && !farMeasured && m.refixations.isEmpty() -> 0
-            qualityReasons.isEmpty() && nearCodeConfirmed && stable && farStable && riskLevel != ScreeningRiskLevel.UNCERTAIN -> 2
+            near == null && far == null -> 0
+            qualityReasons.isEmpty() && near?.stable() == true && far?.stable() == true && riskLevel != ScreeningRiskLevel.UNCERTAIN -> 2
             else -> 1
         }
-        val confidenceLabel = when (confidence) { 2 -> "中等"; 1 -> "低"; else -> "极低" }
-        val reasons = buildList {
-            if (nearHStatus == EvidenceStatus.ABNORMAL) add("看近 3D 水平眼位偏斜超出参考线（≥ ${StrabismusProtocol.HIGH_H_PRISM.toInt()}Δ）")
-            if (nearVStatus == EvidenceStatus.ABNORMAL) add("看近 3D 垂直偏斜偏大（≥ ${StrabismusProtocol.HIGH_V_PRISM.toInt()}Δ）")
-            if (farStatus == EvidenceStatus.ABNORMAL) add("看远 3D 映光不对称，需结合复查")
-            if (coverStatus == EvidenceStatus.ABNORMAL) add("动态遮盖去遮盖后出现明显眼位复位")
-            if (riskLevel == ScreeningRiskLevel.LOW) add("看近/看远 3D 眼位与动态遮盖均在参考范围内，且上下对称双灯验真通过")
-            if (riskLevel == ScreeningRiskLevel.UNCERTAIN) addAll(qualityReasons.ifEmpty { listOf("眼位偏差接近参考线或不确定度较大，建议复测") })
+        val features = linkedMapOf<String, Double?>(
+            "age_years" to state.fields["年龄"]?.toDoubleOrNull(),
+            "quality_rate" to qualityRate,
+            "fixation_hde_prism" to near?.hde3dPrism,
+            "fixation_vde_prism" to near?.vde3dPrism,
+            "fixation_hde_sd_prism" to near?.sigmaGeomHdePrism,
+            "fixation_vde_sd_prism" to near?.sigmaGeomVdePrism,
+            "fixation_hde_ci_half_prism" to near?.sigmaGeomHdePrism?.times(1.96),
+            "fixation_vde_ci_half_prism" to near?.sigmaGeomVdePrism?.times(1.96),
+            "fixation_frames" to (near?.effectiveFrames ?: 0).toDouble(),
+            "near_delta_l1_l2_prism" to near?.deltaL1L2Prism,
+            "near_lag_ms" to near?.lagMs,
+            "far_hde_prism" to far?.hde3dPrism,
+            "far_vde_prism" to far?.vde3dPrism,
+            "far_hde_sd_prism" to far?.sigmaGeomHdePrism,
+            "far_vde_sd_prism" to far?.sigmaGeomVdePrism,
+            "far_hde_ci_half_prism" to far?.sigmaGeomHdePrism?.times(1.96),
+            "far_vde_ci_half_prism" to far?.sigmaGeomVdePrism?.times(1.96),
+            "far_frames" to (far?.effectiveFrames ?: 0).toDouble(),
+            "far_distance_rejected_frames" to m.farDistanceRejectedFrames.toDouble(),
+            "far_delta_l1_l2_prism" to far?.deltaL1L2Prism,
+            "cover_refix_median_prism" to refixMedian,
+            "cover_refix_events" to refixations.size.toDouble(),
+            "cover_noise_floor_prism" to m.refixNoisePrism?.takeIf { refixMedian != null },
+            "symmetric_dual_used" to if (near != null || far != null) 1.0 else 0.0,
+            "risk_evidence_confidence" to confidence.toDouble(),
+        )
+        val complete = riskLevel != ScreeningRiskLevel.UNKNOWN
+        val evidence = listOf(
+            nearEvidence,
+            farEvidence,
+            Evidence("cover", "移开遮盖后眼动", coverStatus,
+                when {
+                    refixMedian == null -> "没有取得连续的眼动记录"
+                    coverStatus == EvidenceStatus.ABNORMAL -> "移开遮盖后眼动偏大"
+                    else -> "移开遮盖后眼动在参考范围内"
+                },
+                if (refixMedian == null) emptyList() else refixations.map { "${it.eye.label} ${fmt(it.amplitudePrism)} Δ" }),
+            Evidence("symmetricCheck", "双眼反光验证",
+                if (near != null && far != null) EvidenceStatus.NORMAL else EvidenceStatus.UNAVAILABLE,
+                if (near != null && far != null) "看近和看远的反光均已确认" else "双眼反光验证不完整"),
+            Evidence("riskConfidence", "数据质量",
+                when (confidence) { 0 -> EvidenceStatus.UNAVAILABLE; 1 -> EvidenceStatus.UNCERTAIN; else -> EvidenceStatus.NORMAL },
+                if (complete) "已完成检测" else "需要重测", qualityReasons),
+        )
+        val findings = if (!complete) qualityReasons else buildList {
+            add(nearEvidence.summary)
+            add(farEvidence.summary)
+            add(evidence.first { it.key == "cover" }.summary)
         }
-        features["risk_evidence_confidence"] = confidence.toDouble()
-        features["fixation_hde_ci_half_prism"] = hHalf.takeIf { nearMeasured }
-        features["fixation_vde_ci_half_prism"] = vHalf.takeIf { nearMeasured }
-        features["far_hde_ci_half_prism"] = if (farMeasured) farHHalf else null
-        features["far_vde_ci_half_prism"] = if (farMeasured) farVHalf else null
-        features["cover_noise_floor_prism"] = noiseFloor
-        return ScreeningAssessment(VERSION, "StrabismusLab 对称双灯 3D 评估 · 置信度$confidenceLabel", riskLevel, riskScope, riskLevel.labelFor(ScreeningKind.STRABISMUS),
-            features, listOf("分级理由：${reasons.joinToString("；")}。") + measurements,
-            listOf("采用 3D 球面角膜镜反演（Rc=7.8 mm）抵消对称生理 κ 角与光源离轴偏置；非对称 κ 角仍需临床三棱镜遮盖试验确诊。"),
-            evidence + Evidence("riskConfidence", "风险估计置信度",
-                if (confidence == 0) EvidenceStatus.UNAVAILABLE else if (confidence == 1) EvidenceStatus.UNCERTAIN else EvidenceStatus.NORMAL,
-                "置信度$confidenceLabel",
-                buildList {
-                    add("精简三环节完成：看近 $nearFrames 帧、看远 $farFrames 帧、可测去遮盖 ${m.refixations.size} 次。")
-                    addAll(qualityReasons)
-                    add("这是当前采集证据的可信程度，尚未标定为患病概率，仅供就诊参考。")
-                }))
+        return ScreeningAssessment(VERSION, if (complete) "已验证" else "不足", riskLevel,
+            "看近与看远眼位及移开遮盖后眼动", riskLevel.labelFor(ScreeningKind.STRABISMUS), features, findings,
+            listOf("手机自测不能代替眼科检查。"), evidence)
+    }
+
+    private fun SymmetricStageAnalysis.stable() =
+        (sigmaGeomHdePrism ?: Double.MAX_VALUE) <= StrabismusProtocol.STABLE_SD_H_PRISM &&
+            (sigmaGeomVdePrism ?: Double.MAX_VALUE) <= StrabismusProtocol.STABLE_SD_V_PRISM
+
+    private fun alignmentEvidence(key: String, label: String, stage: SymmetricStageAnalysis?): Evidence {
+        val horizontal = stage?.let {
+            horizontalStatus(abs(it.hde3dPrism), 1.96 * it.sigmaGeomHdePrism!!, it.stable())
+        } ?: EvidenceStatus.UNAVAILABLE
+        val vertical = stage?.let {
+            verticalStatus(abs(it.vde3dPrism), 1.96 * it.sigmaGeomVdePrism!!, it.stable())
+        } ?: EvidenceStatus.UNAVAILABLE
+        val status = combineStatus(listOf(horizontal, vertical))
+        val summary = when (status) {
+            EvidenceStatus.UNAVAILABLE -> "${label}时没有取得可靠的眼位数据"
+            EvidenceStatus.NORMAL -> "${label}时眼位在参考范围内"
+            EvidenceStatus.UNCERTAIN -> "${label}时眼位需要复测"
+            EvidenceStatus.ABNORMAL -> "${label}时眼位偏斜偏高"
+        }
+        return Evidence(key, "${label}眼位", status, summary,
+            if (stage == null) emptyList() else listOf("水平 ${fmt(abs(stage.hde3dPrism))} Δ", "垂直 ${fmt(abs(stage.vde3dPrism))} Δ"),
+            components = mapOf("horizontal" to horizontal, "vertical" to vertical))
     }
 
     private fun horizontalStatus(h: Double, hHalf: Double, stable: Boolean) = when {
@@ -540,6 +444,7 @@ data class StrabismusMeasures(
          */
         fun compute(
             samples: List<EyeMotionSample>, marks: List<CoverMark>, pursuitSegments: Set<Int> = setOf(0, 1, 2),
+            nearReference: SymmetricStageAnalysis? = null,
         ): StrabismusMeasures {
             val k = StrabismusProtocol.PRISM_PER_IRIS_UNIT
             val fixed = samples.filter {
@@ -548,37 +453,7 @@ data class StrabismusMeasures(
             }
             val hde = fixed.map { (it.leftNasal!! - it.rightNasal!!).toDouble() * k }
             val vde = fixed.map { (it.leftVertical!! - it.rightVertical!!).toDouble() * k }
-            val baselineL = ScreeningAssessmentModel.median(fixed.map { it.leftNasal!!.toDouble() })
-            val baselineR = ScreeningAssessmentModel.median(fixed.map { it.rightNasal!!.toDouble() })
-
-            val cover = samples.filter { it.step == ScreeningStep.COVER }
-            val refix = marks.mapNotNull { mark ->
-                if (mark.source == "TIMEOUT" || mark.source == "USER_CONFIRMED") return@mapNotNull null
-                val eye = mark.uncovered ?: return@mapNotNull null
-                val eventFrames = cover.filter { it.timeMs in mark.timeMs..(mark.timeMs + StrabismusProtocol.REFIX_SEARCH_MS) }
-                val window = eventFrames.mapNotNull { s ->
-                        val n = if (eye == VisionEye.LEFT) s.leftNasal else s.rightNasal
-                        val v = if (eye == VisionEye.LEFT) s.leftVertical else s.rightVertical
-                        if (n != null && v != null) Triple(s.timeMs, n.toDouble(), v.toDouble()) else null
-                    }
-                if (window.size < 2) return@mapNotNull null
-                val first = window.first()
-                val last = window.last()
-                if (first.first - mark.timeMs > 160L || last.first - first.first < 100L) return@mapNotNull null
-                val early = window.takeWhile { it.first - first.first <= 65L }
-                val late = window.takeLastWhile { last.first - it.first <= 120L }
-                val finalNasal = ScreeningAssessmentModel.median(late.map { it.second })!!
-                val amp = hypot(finalNasal - ScreeningAssessmentModel.median(early.map { it.second })!!,
-                    ScreeningAssessmentModel.median(late.map { it.third })!! - ScreeningAssessmentModel.median(early.map { it.third })!!) * k
-                val dt = (last.first - first.first) / 1000.0
-                val baseline = if (eye == VisionEye.LEFT) baselineL else baselineR
-                Refixation(
-                    eye, amp,
-                    if (dt > 0) amp * StrabismusProtocol.DEG_PER_PRISM / dt else 0.0,
-                    baseline?.let { abs(finalNasal - it) * k } ?: 0.0,
-                    eventFrames.count { it.reflectionCodeMatched } * 2 >= window.size,
-                )
-            }
+            val refix = refixations(samples, marks, nearReference)
 
             val pursuit = samples.filter { it.step == ScreeningStep.PURSUIT && it.pursuitSegment in pursuitSegments && it.leftX.isFinite() && it.leftY.isFinite() && it.rightX.isFinite() && it.rightY.isFinite() }
             fun velocityCorr(segments: Set<Int>, horizontal: Boolean): Double? {
@@ -634,7 +509,7 @@ data class StrabismusMeasures(
                 vdePrism = ScreeningAssessmentModel.median(vde),
                 hdeSdPrism = sd(hde), vdeSdPrism = sd(vde),
                 hdeSePrism = se(hde), vdeSePrism = se(vde),
-                refixNoisePrism = noiseFloor(fixed, k),
+                refixNoisePrism = noiseFloor(fixed.filter { it.reflectionCodeMatched }, k),
                 fixationFrames = fixed.size,
                 fixationContinuousMs = longestContinuousMs(fixed),
                 refixations = refix,
@@ -651,6 +526,67 @@ data class StrabismusMeasures(
                 nearCodeConfirmed = fixed.isNotEmpty() && fixed.count { it.reflectionCodeMatched } * 2 >= fixed.size,
                 farCodeConfirmed = far.isNotEmpty() && far.count { it.reflectionCodeMatched } * 2 >= far.size,
             )
+        }
+
+        /**
+         * 只比较相机确认移开遮盖后的同一上灯反光。双灯解算横坐标向图像右侧为正、以半径计；
+         * 帧记录向鼻侧为正、以直径计。左右顺序取自同一视频里可见的双眼，不能假定前摄已镜像。
+         */
+        private fun refixations(
+            samples: List<EyeMotionSample>, marks: List<CoverMark>, near: SymmetricStageAnalysis?,
+        ): List<Refixation> {
+            if (near == null || !near.fullyVerified) return emptyList()
+            val cover = samples.filter { it.step == ScreeningStep.COVER }
+            val sign = cover.firstNotNullOfOrNull { f ->
+                val l = f.leftReflexX ?: return@firstNotNullOfOrNull null
+                val r = f.rightReflexX ?: return@firstNotNullOfOrNull null
+                when {
+                    !l.isFinite() || !r.isFinite() || l == r -> null
+                    r > l -> 1.0
+                    else -> -1.0
+                }
+            } ?: return emptyList()
+            return marks.mapNotNull { mark ->
+                if (mark.source != "CAMERA") return@mapNotNull null
+                val eye = mark.uncovered?.takeIf { it != VisionEye.BOTH } ?: return@mapNotNull null
+                val left = eye == VisionEye.LEFT
+                val lamp = if (left) near.left else near.right
+                val anchorX = lamp.glint1RelX * (if (left) sign else -sign) / 2.0
+                val anchorY = lamp.glint1RelY / 2.0
+                if (!anchorX.isFinite() || !anchorY.isFinite()) return@mapNotNull null
+                val window = mutableListOf<Triple<Long, Double, Double>>()
+                for (frame in cover) {
+                    if (frame.timeMs !in mark.timeMs..(mark.timeMs + StrabismusProtocol.REFIX_SEARCH_MS)) continue
+                    if (!StrabismusProtocol.farCameraDistanceOk(frame.distanceCm) ||
+                        frame.headYawDeg?.let { abs(it) > 18f } == true ||
+                        frame.headPitchDeg?.let { abs(it) > 22f } == true ||
+                        frame.headRollDeg?.let { abs(it) > 15f } == true) continue
+                    val x = (if (left) frame.leftNasal else frame.rightNasal)?.toDouble() ?: continue
+                    val y = (if (left) frame.leftVertical else frame.rightVertical)?.toDouble() ?: continue
+                    if (!x.isFinite() || !y.isFinite()) continue
+                    // 实验的 0.32R 锚点门和原有遮盖跟踪门。拒绝整次跳点，避免删掉中间几帧后跨光源拼接。
+                    if (hypot(x - anchorX, y - anchorY) > 0.16) return@mapNotNull null
+                    val previous = window.lastOrNull()
+                    if (previous != null && (frame.timeMs - previous.first !in 1L..180L ||
+                            hypot(x - previous.second, y - previous.third) > 0.095)) return@mapNotNull null
+                    window += Triple(frame.timeMs, x, y)
+                }
+                val first = window.firstOrNull() ?: return@mapNotNull null
+                val last = window.last()
+                if (first.first - mark.timeMs > 160L) return@mapNotNull null
+                val early = window.takeWhile { it.first - first.first <= 100L }
+                val late = window.takeLastWhile { last.first - it.first <= 120L }
+                if (early.size < 2 || late.size < 2 || late.first().first <= early.last().first ||
+                    last.first < mark.timeMs + StrabismusProtocol.REFIX_SEARCH_MS - 120L) return@mapNotNull null
+
+                // 与研究版去遮盖同侧眼一致，只用水平位移，避免把上眼睑回弹当成复位。
+                val finalX = ScreeningAssessmentModel.median(late.map { it.second })!!
+                val k = StrabismusProtocol.PRISM_PER_IRIS_UNIT
+                val amp = abs(finalX - ScreeningAssessmentModel.median(early.map { it.second })!!) * k
+                val dt = (last.first - first.first) / 1000.0
+                Refixation(eye, amp, amp * StrabismusProtocol.DEG_PER_PRISM / dt, abs(finalX - anchorX) * k,
+                    codeConfirmed = true)
+            }
         }
 
         private fun observedMs(frames: List<EyeMotionSample>): Long =
@@ -709,3 +645,9 @@ data class StrabismusMeasures(
         }
     }
 }
+
+internal fun SymmetricStageAnalysis.reportable() =
+        fullyVerified && effectiveFrames >= 12 && deltaL1L2Prism in 0.0..6.0 &&
+            hde3dPrism.isFinite() && vde3dPrism.isFinite() &&
+            sigmaGeomHdePrism?.let { it.isFinite() && it >= 0.0 } == true &&
+            sigmaGeomVdePrism?.let { it.isFinite() && it >= 0.0 } == true

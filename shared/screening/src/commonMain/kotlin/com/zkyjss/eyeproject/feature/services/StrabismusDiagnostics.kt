@@ -15,12 +15,17 @@ internal class StrabismusDiagnostics(private val platform: ScreeningPlatform) {
         targets.addLast(PresentedTarget(step, time, GazePoint(x / platform.display.widthPixels, y / platform.display.heightPixels)))
         while (targets.size > 256) targets.removeFirst()
     }
-    private data class PresentedLight(val step: ScreeningStep, val time: Long, val chip: Int, val on: Boolean)
+    private data class PresentedLight(val step: ScreeningStep, val time: Long, val chip: Int, val on: Boolean, val slot: Int?)
     private val lights = ArrayDeque<PresentedLight>()
-    fun reportLight(step: ScreeningStep, timeMs: Long, chip: Int, on: Boolean) {
-        if (!active || lights.lastOrNull()?.let { it.step == step && it.chip == chip } == true) return
-        lights.addLast(PresentedLight(step, timeMs, chip, on))
+    fun reportLight(step: ScreeningStep, timeMs: Long, chip: Int, on: Boolean, slot: Int? = null) {
+        if (!active || lights.lastOrNull()?.let { it.step == step && it.chip == chip && it.slot == slot && it.on == on } == true) return
+        lights.addLast(PresentedLight(step, timeMs, chip, on, slot))
         while (lights.size > 256) lights.removeFirst()
+        // 摄像头可能跳过完整的码元，回放时不能仅靠邻近视频帧推测实际灯光回调。
+        if (slot != null) emit(RecordObject().apply {
+            put("event", "light"); put("phase", step.name); put("lightRenderTimeMs", timeMs)
+            put("lightChip", chip); put("lightSlot", slot)
+        })
     }
     private var serial = 0
     private val reasons = mutableMapOf<String, Int>()
@@ -31,7 +36,7 @@ internal class StrabismusDiagnostics(private val platform: ScreeningPlatform) {
         sessionId = "strabismus_${platform.epochMs()}_${serial++}"
         active = true; reasons.clear(); phases.clear(); lights.clear(); targets.clear()
         emit(RecordObject().apply {
-            put("event", "start"); put("createdAtMs", platform.epochMs()); put("version", 2)
+            put("event", "start"); put("createdAtMs", platform.epochMs()); put("version", 3)
             put("displayWidth", platform.display.widthPixels); put("displayHeight", platform.display.heightPixels)
         })
     }
@@ -41,9 +46,13 @@ internal class StrabismusDiagnostics(private val platform: ScreeningPlatform) {
               inputLeft: GazePoint? = null, inputRight: GazePoint? = null,
               leftMeasurement: OpticalEyeMeasurement? = frame.faces.singleOrNull()?.leftOptical,
               rightMeasurement: OpticalEyeMeasurement? = frame.faces.singleOrNull()?.rightOptical,
-              leftBlinking: Boolean = false, rightBlinking: Boolean = false) {
+              leftBlinking: Boolean = false, rightBlinking: Boolean = false,
+              effectiveExposureSec: Double = frame.exposureSec ?: platform.latestExposureSec(),
+              stageStartMs: Long? = null, focalLengthPx: Float? = null, dualBuffered: Boolean = false) {
         if (!active || state.kind != ScreeningKind.STRABISMUS) return
-        val presented = targets.lastOrNull { it.step == state.step && it.time <= sessionTime }
+        val opticalTime = frame.opticalTimeMs(sessionTime)
+        val displayedAt = opticalTime ?: sessionTime
+        val presented = targets.lastOrNull { it.step == state.step && it.time <= displayedAt }
         val actualTarget = presented?.point
         val face = frame.faces.singleOrNull()
         val pose = face?.headPose
@@ -53,8 +62,13 @@ internal class StrabismusDiagnostics(private val platform: ScreeningPlatform) {
             if (state.distanceCm !in 20f..55f) add("距离不可用或超范围")
             if (pose == null) add("头姿不可用")
             if (pose != null && (abs(pose.yawDeg) > 25f || abs(pose.pitchDeg) > (if (state.step == ScreeningStep.FAR_FIXATION) 30f else 25f) || abs(pose.rollDeg) > 20f)) add("头姿偏离")
-            if (state.step == ScreeningStep.FAR_FIXATION && !state.farWaiting && !state.guidePending &&
-                !StrabismusProtocol.farCameraDistanceOk(state.distanceCm)) add("看远手机距离超出 33±5 厘米")
+            if ((state.step == ScreeningStep.FIXATION || state.step == ScreeningStep.FAR_FIXATION) &&
+                !state.farWaiting && !state.guidePending) {
+                if (opticalTime == null) add("相机源帧时间不可用，跳过双灯解码")
+                if (!StrabismusProtocol.farCameraDistanceOk(state.distanceCm)) {
+                    add(if (state.step == ScreeningStep.FAR_FIXATION) "看远手机距离超出 33±5 厘米" else "看近手机距离超出 33±5 厘米")
+                }
+            }
             if (!valid) add("采样质量门控未通过")
             if (inputLeft == null && inputRight == null) add("无可用的睁眼虹膜位置")
             if (actualTarget == null) add("目标绘制位置缺失")
@@ -68,14 +82,24 @@ internal class StrabismusDiagnostics(private val platform: ScreeningPlatform) {
         phases[state.step.name] = (phases[state.step.name] ?: 0) + 1
         emit(RecordObject().apply {
             put("event", "frame"); put("captureTimeMs", frame.sourceElapsedRealtimeMs ?: frame.analysisElapsedRealtimeMs ?: sessionTime)
+            // captureTimeMs 沿用旧版录像配对键。opticalTimeMs 与灯光回调都已扣除暂停。
+            put("callbackTimeMs", frame.sourceElapsedRealtimeMs)
+            put("sourceTimestampMs", frame.sourceTimestampMs); put("opticalTimeMs", opticalTime)
+            put("exposureSec", frame.exposureSec); put("effectiveExposureSec", effectiveExposureSec)
+            if (state.step == ScreeningStep.FIXATION || state.step == ScreeningStep.FAR_FIXATION) {
+                // 同一段可能重试。记录真实分段与接收情况，避免回放时用首个亮灯时刻猜起点。
+                put("stageStartMs", stageStartMs); put("focalLengthPx", focalLengthPx)
+                put("dualBuffered", dualBuffered)
+            }
             put("inputLeft", point(inputLeft)); put("inputRight", point(inputRight))
             put("sessionTimeMs", sessionTime); put("phase", state.step.name)
             put("imageWidth", frame.sourceWidth); put("imageHeight", frame.sourceHeight)
             put("displayWidth", platform.display.widthPixels); put("displayHeight", platform.display.heightPixels)
             put("targetRenderTimeMs", presented?.time)
-            val light = lights.lastOrNull { it.step == state.step && it.time <= sessionTime }
+            val light = lights.lastOrNull { it.step == state.step && it.time <= displayedAt }
             put("lightRenderTimeMs", light?.time)
             put("lightChip", light?.chip)
+            put("lightSlot", light?.slot)
             put("targetVisible", actualTarget != null && !state.guidePending &&
                 (state.step !in setOf(ScreeningStep.FIXATION, ScreeningStep.COVER, ScreeningStep.FAR_FIXATION) || light?.on == true))
             put("targetColor", if (state.step in setOf(ScreeningStep.FIXATION, ScreeningStep.COVER, ScreeningStep.FAR_FIXATION)) "white" else "orange")

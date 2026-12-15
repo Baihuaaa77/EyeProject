@@ -1,23 +1,11 @@
 package com.zkyjss.eyeproject.core.model
 
-/**
- * 虹膜中心归一化灰度眼区小块（覆盖 [-halfRadius*R, +halfRadius*R]，默认 64×64、halfRadius = 1.45f）。
- * 供 StrabismusLab 像素级时域带通匹配滤波（PTMF）与 OFF 帧水平虹膜缘圆心精修使用；主 App 默认 null 零开销。
- */
-class NormalizedEyePatch(
-    val size: Int,
-    val halfRadius: Float,
-    val pixels: ByteArray,
-) {
-    override fun equals(other: Any?): Boolean =
-        this === other || (
-            other is NormalizedEyePatch &&
-                size == other.size &&
-                halfRadius == other.halfRadius &&
-                pixels.contentEquals(other.pixels)
-            )
-
-    override fun hashCode(): Int = (size * 31 + halfRadius.toBits()) * 31 + pixels.contentHashCode()
+/** 与实验 1080p 录像同一像素尺度。外圈留给跨帧配准，中心 160×96 供网络推理。 */
+class EyeRegion(val originX: Int, val originY: Int, val scale: Float, val pixels: ByteArray) {
+    companion object {
+        const val WIDTH = 192
+        const val HEIGHT = 128
+    }
 }
 
 /** 同一相机帧、同一像素坐标系内的眼部光学候选测量。 */
@@ -35,8 +23,8 @@ data class OpticalEyeMeasurement(
     val reflexCandidates: List<ReflexCandidate> = emptyList(),
     val reflexConfidence: Float? = null,
     val reflexCodeMatched: Boolean = false,
-    /** 科研光码模式采集的 64×64 虹膜归一化灰度眼区小块（主 App 默认 null）。 */
-    val normalizedPatch: NormalizedEyePatch? = null,
+    /** 仅在屏幕光码采集时保留眼区，不写入个人记录。 */
+    val eyeRegion: EyeRegion? = null,
 ) {
     val usable: Boolean get() = pupilCenter != null && cornealReflex != null && rejectionReason == null
     val horizontalIrisUnits: Float?

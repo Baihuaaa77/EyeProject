@@ -7,7 +7,6 @@ import com.zkyjss.eyeproject.core.model.EyeLandmarks
 import com.zkyjss.eyeproject.core.model.Point2f
 import kotlin.math.exp
 import kotlin.math.log10
-import kotlin.math.sin
 import kotlin.random.Random
 import kotlin.test.*
 import kotlinx.serialization.json.*
@@ -257,26 +256,19 @@ class RuleRevisionTest {
 
     // region 斜视
 
-    private fun strabismus(nasal: (Int) -> Float, pursuitDeg: Pair<Float, Float>? = null, coordinated: Boolean = true,
-                           far: ((Int) -> Float)? = null, farFrames: Int = 100, farPhoneCm: Float = 33f): ScreeningAssessment {
-        val fixation = List(120) { i -> EyeMotionSample(i * 100L, ScreeningStep.FIXATION, 0f, 0f, 0f, 0f, 33f,
-            leftNasal = 0.1f + nasal(i), rightNasal = 0.1f, leftVertical = 0f, rightVertical = 0f, reflectionCodeMatched = true) }
-        val marks = listOf(CoverMark("移开遮盖，双眼注视", 15_000, uncovered = VisionEye.RIGHT),
-            CoverMark("移开遮盖，双眼注视", 16_000, uncovered = VisionEye.LEFT))
-        val cover = marks.flatMap { mark -> listOf(100L, 400L).map { offset ->
-            EyeMotionSample(mark.timeMs + offset, ScreeningStep.COVER, 0f, 0f, 0f, 0f, 33f,
-                leftNasal = 0.1f, rightNasal = 0.1f, leftVertical = 0f, rightVertical = 0f)
-        } }
-        val pursuit = List(72) { i ->
-            val segment = i / 24; val a = sin(i * 0.3f) * 0.2f
-            val b = if (coordinated) a else kotlin.math.cos(i * 0.3f) * 0.2f
-            val (lx, ly) = when (segment) { 0 -> a to 0f; 1 -> 0f to a; else -> a to a }
-            val (rx, ry) = when (segment) { 0 -> b to 0f; 1 -> 0f to b; else -> b to b }
-            EyeMotionSample(17_000 + i * 100L, ScreeningStep.PURSUIT, lx, ly, rx, ry, 33f, pursuitSegment = segment,
-                targetScreenX = 0.5f + lx, targetScreenY = 0.5f + ly)
-        }
-        return ScreeningAssessmentModel.strabismus(ScreeningState(kind = ScreeningKind.STRABISMUS, coverMarks = marks,
-            pursuitMaxDeg = pursuitDeg), fixation + cover + pursuit + farSamples(far, farFrames, farPhoneCm), 100, 90)
+    private fun strabismus(nasal: (Int) -> Float, far: ((Int) -> Float)? = { 0f },
+                            farFrames: Int = 100, farPhoneCm: Float = 33f): ScreeningAssessment {
+        val fixed = List(120) { nasal(it) * StrabismusProtocol.PRISM_PER_IRIS_UNIT }
+        val mean = fixed.average()
+        val sigma = kotlin.math.sqrt(fixed.map { (it - mean) * (it - mean) }.average())
+        val farSamples = farSamples(far, farFrames, farPhoneCm)
+        val validFar = farSamples.filter { it.timeMs >= 30_000 + StrabismusProtocol.FAR_SETTLE_MS &&
+            StrabismusProtocol.farCameraDistanceOk(it.distanceCm) }
+        val farResult = if (validFar.isEmpty() || far == null) null else
+            verifiedStage(h = far(0) * StrabismusProtocol.PRISM_PER_IRIS_UNIT, frames = validFar.size)
+        return ScreeningAssessmentModel.strabismus(ScreeningState(kind = ScreeningKind.STRABISMUS,
+            coverMarks = releaseMarks()), releaseFrames() + farSamples, 100, 90,
+            verifiedStage(h = mean, sigma = sigma), farResult)
     }
 
     /** 看远 10 秒（每 100 ms 一帧）。 */
@@ -291,7 +283,7 @@ class RuleRevisionTest {
         assertEquals(EvidenceStatus.NORMAL, result.evidence.first { it.key == "alignment" }.status)
         assertEquals(EvidenceStatus.ABNORMAL, result.evidence.first { it.key == "far" }.status)
         assertEquals(ScreeningRiskLevel.UNCERTAIN, result.riskLevel)
-        assertTrue(result.findings.any { "远距视标下核查" in it })
+        assertTrue(result.findings.any { "看远时眼位" in it })
         // 前 1.5 秒视线转向远处、调节放松，不计入
         assertEquals(85.0, result.features["far_frames"])
     }
@@ -304,18 +296,19 @@ class RuleRevisionTest {
         assertTrue(result.findings.any { "手机距离超出" in it })
     }
 
-    @Test fun missingDistanceDataOnlySkipsTheDistanceEvidence() {
-        // 看远拍不清（如手机挡住、头低得太多）：只是不评估看远，整次测试仍有效
-        for (result in listOf(strabismus({ 0f }), strabismus({ 0f }, far = { 0.1f }, farFrames = 24))) {
+    @Test fun missingDistanceDataKeepsNearResultsButRequiresRetest() {
+        // 保留通过验证的看近指标，不对缺少看远证据的会话分级。
+        for (result in listOf(strabismus({ 0f }, far = null), strabismus({ 0f }, far = { 0.1f }, farFrames = 24))) {
             assertEquals(EvidenceStatus.UNAVAILABLE, result.evidence.first { it.key == "far" }.status)
-            assertEquals(ScreeningRiskLevel.UNCERTAIN, result.riskLevel)
+            assertEquals(EvidenceStatus.NORMAL, result.evidence.first { it.key == "alignment" }.status)
+            assertEquals(ScreeningRiskLevel.UNKNOWN, result.riskLevel)
         }
         assertEquals(EvidenceStatus.NORMAL, strabismus({ 0f }, far = { 0f }).evidence.first { it.key == "far" }.status)
     }
 
     @Test fun measurementJitterCannotHideALargeDeviation() {
-        // 约 20Δ 的偏斜叠加 ±0.06 虹膜单位（约 ±10Δ）的逐帧抖动：旧规则判「注视不稳定」后不能报高度疑似
-        val result = strabismus({ i -> 0.114f + if (i % 2 == 0) 0.06f else -0.06f })
+        // 约 35Δ 的偏斜叠加约 10Δ 的几何不确定度，误差下界仍高于判定线。
+        val result = strabismus({ i -> 0.2f + if (i % 2 == 0) 0.06f else -0.06f })
         assertTrue(result.features["fixation_hde_sd_prism"]!! > StrabismusProtocol.STABLE_SD_H_PRISM)
         assertEquals(ScreeningRiskLevel.HIGH, result.riskLevel)
     }
@@ -419,10 +412,10 @@ class RuleRevisionTest {
         assertTrue(view.metrics.isEmpty())
         val json = Json.parseToJsonElement(view.toRecordObject().toString()).jsonObject
         assertEquals(view.dataStatus, json["dataStatus"]!!.jsonPrimitive.content)
-        assertEquals("UNCERTAIN", json["level"]!!.jsonPrimitive.content)
+        assertEquals("UNKNOWN", json["level"]!!.jsonPrimitive.content)
         assertEquals("需要重测", json["badge"]!!.jsonPrimitive.content)
-        assertTrue(view.sections.any { section -> section.rows.any { it.label == "原始分级" && "低风险" in it.value } })
-        assertTrue(view.valid)
+        assertFalse("低风险" in json.toString())
+        assertFalse(view.valid)
     }
 
     @Test fun presbyopiaEyeAgeFromAmplitude() {

@@ -4,6 +4,9 @@ use_frameworks! :linkage => :static
 target 'EyeProject' do
   # 与安卓锁定同一 MediaPipe Tasks 发布版本，模型文件也只维护一份。
   pod 'MediaPipeTasksVision', '1.0.0'
+  # 官方下载域名有证书故障（microsoft/onnxruntime#34408）。从同版微软 NuGet 和源码标签取包。
+  pod 'onnxruntime-c', :podspec => 'Dependencies/onnxruntime-c.podspec.json'
+  pod 'onnxruntime-objc', :podspec => 'Dependencies/onnxruntime-objc.podspec.json'
   target 'EyeProjectTests' do
     inherit! :search_paths
   end

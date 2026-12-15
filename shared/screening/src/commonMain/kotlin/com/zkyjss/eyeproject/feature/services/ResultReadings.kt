@@ -72,7 +72,7 @@ internal fun ScreeningState.eyePositionReadings(): List<ResultReading> {
         val value = if (measured) features[prefix + "_prism"].prismText() else null
         return reading(label, value, source?.components?.get(component), "偏高")
     }
-    val movement = features["cover_refix_median_prism"]?.takeIf { (features["cover_refix_events"] ?: 0.0) > 0 }
+    val movement = features["cover_refix_median_prism"]?.takeIf { (features["cover_refix_events"] ?: 0.0) >= 2 }
     return listOf(
         axis("看近水平偏斜", "fixation_hde", near, "horizontal"),
         axis("看远水平偏斜", "far_hde", far, "horizontal"),

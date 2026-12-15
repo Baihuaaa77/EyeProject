@@ -14,9 +14,14 @@ import org.json.JSONObject
 internal object ScreeningHistory {
     fun compare(context: Context, current: ScreeningState, assessment: ScreeningAssessment): List<String> = runCatching {
         val prefix = current.kind.name.lowercase() + "_"
-        fun sameCondition(json: JSONObject) = current.kind != ScreeningKind.PRESBYOPIA ||
-            (json.optString("presbyopiaPath") == current.presbyopiaPath?.code &&
-                json.optJSONObject("profile")?.optString(PresbyopiaIntake.TEST_STATE).orEmpty() == current.fields[PresbyopiaIntake.TEST_STATE].orEmpty())
+        fun sameCondition(json: JSONObject) = when (current.kind) {
+            ScreeningKind.PRESBYOPIA -> json.optString("presbyopiaPath") == current.presbyopiaPath?.code &&
+                json.optJSONObject("profile")?.optString(PresbyopiaIntake.TEST_STATE).orEmpty() == current.fields[PresbyopiaIntake.TEST_STATE].orEmpty()
+            ScreeningKind.STRABISMUS -> json.optJSONObject("assessment")?.let {
+                it.optString("modelVersion") == assessment.version && it.optString("quality") != "不足" &&
+                    it.optString("riskLevel") != "UNKNOWN" && assessment.riskLevel != ScreeningRiskLevel.UNKNOWN
+            } == true
+        }
         val (previous, json) = context.filesDir.listFiles { f -> f.name.startsWith(prefix) && f.name.endsWith(".json") }
             ?.sortedByDescending { it.name }?.asSequence()
             ?.map { it to JSONObject(it.readText()) }?.firstOrNull { (_, json) -> sameCondition(json) } ?: return emptyList()

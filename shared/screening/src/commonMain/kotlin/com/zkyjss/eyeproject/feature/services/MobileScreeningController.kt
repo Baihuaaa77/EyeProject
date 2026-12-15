@@ -4,6 +4,7 @@ import com.zkyjss.eyeproject.core.camera.GrayImage
 import com.zkyjss.eyeproject.core.camera.LandmarkGeometry
 import com.zkyjss.eyeproject.core.model.FaceLandmarkFrame
 import com.zkyjss.eyeproject.core.model.FaceMetrics
+import com.zkyjss.eyeproject.strabismuslab.EyeNetworks
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
@@ -20,6 +21,8 @@ class MobileScreeningController(
     private val recordSaved: (String, String) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var networks: EyeNetworks? = null
+    fun setEyeNetworks(value: EyeNetworks?) { networks = value }
     private var diagnosticObserver: ((String) -> Unit)? = null
     fun setDiagnosticObserver(observer: ((String) -> Unit)?) { diagnosticObserver = observer }
     private var display = DisplayGeometry(0,0,0f,0f)
@@ -32,9 +35,9 @@ class MobileScreeningController(
     private var captureStartedMs = 0L
     private var lastCameraFaceMs = 0L
     private var observedFps = 0f
-    private var lastExposureSec = 0.016
     private val feedbackSession = ScreeningFeedbackSession()
     private val platform = object : ScreeningPlatform {
+        override fun eyeNetworks() = networks
         override val display get() = this@MobileScreeningController.display
         override val platformName = "iOS"
         override val displaySizeSource = "USER_RULER_SCREEN_CALIBRATION"
@@ -47,7 +50,6 @@ class MobileScreeningController(
         }
         override fun stopCamera() { cameraFrame = null; cameraError = null; systemEvent("camera:stop") }
         override fun setExposureLocked(locked: Boolean) { systemEvent(if (locked) "camera:lockExposure" else "camera:unlockExposure") }
-        override fun latestExposureSec(): Double = lastExposureSec
         override fun feedback(cue: ScreeningFeedbackCue) = feedbackSession.offer(cue)
         override fun startLight(onLux: (Float) -> Unit) = false
         override suspend fun saveRecord(name: String,json: String) { recordSaved(name,json) }
@@ -220,7 +222,6 @@ class MobileScreeningController(
     fun symmetricReticleRed(): Boolean = screening.symmetricReticleCue().second
     fun symmetricProgress(): Float = screening.symmetricProgress()
     fun reportSymmetricLight(chip: Int, slot: Int) = screening.reportSymmetricLight(chip, slot)
-    fun setLatestExposureSec(exposureSec: Double) { if (exposureSec.isFinite() && exposureSec > 0.0) lastExposureSec = exposureSec }
     fun feedbackJson(enabled: Boolean): String {
         val frame = when (kind) {
             "DRY_EYE" -> screeningFeedbackFrame(dry.uiState.value)
@@ -284,7 +285,8 @@ class MobileScreeningController(
      * 已在相机线程算好关键点几何与光学测量的帧。苹果端在相机队列调用 [LandmarkGeometry.face]，
      * 主线程只做状态更新，避免逐帧图像计算拖慢界面与分析帧率。
      */
-    fun cameraFace(face: FaceMetrics?,imageWidth: Int,imageHeight: Int,focalLengthPx: Float,timeMs: Long,brightness: Float) {
+    fun cameraFace(face: FaceMetrics?, imageWidth: Int, imageHeight: Int, focalLengthPx: Float,
+                   timeMs: Long, brightness: Float, sourceTimestampMs: Long = -1, exposureSec: Double = 0.0) {
         if (closed || cameraFrame == null || timeMs < captureStartedMs) return
         if (focalChanged(focalPx, focalLengthPx)) { focalPx = focalLengthPx; cameraVersion++ }
         val delta = timeMs-lastCameraFaceMs
@@ -293,7 +295,11 @@ class MobileScreeningController(
             observedFps = if (observedFps<=0f) current else observedFps*0.85f+current*0.15f
         } else observedFps = 0f
         lastCameraFaceMs = timeMs
-        cameraFrame?.invoke(FaceLandmarkFrame(listOfNotNull(face),imageWidth,imageHeight,timeMs,0,observedFps,brightness,timeMs))
+        cameraFrame?.invoke(FaceLandmarkFrame(
+            listOfNotNull(face), imageWidth, imageHeight, timeMs, 0, observedFps, brightness, timeMs,
+            sourceTimestampMs = sourceTimestampMs.takeIf { it >= captureStartedMs && it > 0L },
+            exposureSec = exposureSec.takeIf { it.isFinite() && it > 0.0 },
+        ))
     }
     fun snapshotJson(): String {
         val result = RecordObject().apply { put("kind",kind) }

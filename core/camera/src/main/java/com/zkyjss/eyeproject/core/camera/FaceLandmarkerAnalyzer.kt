@@ -54,10 +54,13 @@ class FaceLandmarkerAnalyzer(
     private var lastInferenceNanos = 0L
 
     private val pendingFrames = LinkedHashMap<Long, PendingFrame>()
+    internal val frameClock = CameraFrameClock()
 
     private data class PendingFrame(
         val startNanos: Long,
         val analysisElapsedRealtimeMs: Long,
+        val sensorTimestampNs: Long,
+        val exposureStartNs: Long?,
         val sourceWidth: Int,
         val sourceHeight: Int,
         val fps: Float,
@@ -94,6 +97,7 @@ class FaceLandmarkerAnalyzer(
 
         // 开始分析前记录时刻
         val startNanos = System.nanoTime()
+        val elapsedNs = SystemClock.elapsedRealtimeNanos()
 
         // 模拟器在 CPU 上推理：限制最高推理频率，避免把电脑 CPU 跑满
         if (isEmulator && startNanos - lastInferenceNanos < EMULATOR_MIN_INTERVAL_NANOS) {
@@ -127,11 +131,15 @@ class FaceLandmarkerAnalyzer(
             val inference = if (factor<1f) Bitmap.createScaledBitmap(upright,(sourceWidth*factor).toInt(),(sourceHeight*factor).toInt(),true) else upright
             val mpImage = BitmapImageBuilder(inference).build()
 
-            val timestampMs = imageProxy.imageInfo.timestamp / 1_000_000
+            val sensorNs = imageProxy.imageInfo.timestamp
+            val timestampMs = sensorNs / 1_000_000
             synchronized(pendingFrames) {
                 pendingFrames[timestampMs] = PendingFrame(
                 startNanos = startNanos,
                 analysisElapsedRealtimeMs = SystemClock.elapsedRealtime(),
+                sensorTimestampNs = sensorNs,
+                exposureStartNs = if (opticalPrecision && hostFrame == null)
+                    frameClock.exposureStartNanos(sensorNs, elapsedNs, startNanos) else null,
                 sourceWidth = sourceWidth,
                 sourceHeight = sourceHeight,
                 fps = fps,
@@ -162,6 +170,8 @@ class FaceLandmarkerAnalyzer(
                 val matrix = result.facialTransformationMatrixes().orElse(emptyList()).firstOrNull()
                 toFaceMetrics(lms, frame.sourceWidth, frame.sourceHeight, frame.bitmap, matrix)
             }
+            // Camera2 时间戳为曝光开始时刻，双灯解码按曝光中心对齐。
+            val exposureNs = frameClock.takeExposure(frame.sensorTimestampNs)
             onResult(
                 FaceLandmarkFrame(
                     faces = listOfNotNull(face),
@@ -172,6 +182,8 @@ class FaceLandmarkerAnalyzer(
                     fps = frame.fps,
                     imageBrightness = frame.imageBrightness,
                     analysisElapsedRealtimeMs = frame.analysisElapsedRealtimeMs,
+                    sourceTimestampMs = frame.exposureStartNs?.let { (it + (exposureNs ?: 0L) / 2) / 1_000_000L },
+                    exposureSec = exposureNs?.div(1_000_000_000.0),
                 )
             )
         } finally {

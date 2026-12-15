@@ -17,6 +17,7 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
     private var countsBeforeCover: CoverCounts? = null
     fun startFixation() {
         with(host) {
+            cancelAnalysis()
             renderedTargets.clear()
             nearSymFrames.clear(); nearSymTicks.clear(); nearSymStartMs = 0L
             farSymFrames.clear(); farSymTicks.clear(); farSymStartMs = 0L
@@ -48,7 +49,10 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
             platform.setExposureLocked(true)
             reflectionCode.begin(ScreeningStep.FAR_FIXATION)
             _state.update { it.copy(farWaiting = false, instruction = "${ScreeningInstructions.farTarget}，头和手机保持不动（${StrabismusProtocol.FAR_FIXATION_SECONDS} 秒）。", warning = null) }
-            runTimedStep(StrabismusProtocol.FAR_FIXATION_SECONDS) { startCover() }
+            runTimedStep(StrabismusProtocol.FAR_FIXATION_SECONDS) {
+                farAnalysis = analyzeLights(far = true)
+                startCover()
+            }
         }
     }
 
@@ -75,7 +79,7 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
         acceptCover(platform.nowMs(), platform.nowMs(), "USER_CONFIRMED")
     }
 
-    /** 动态遮盖：同样应用上下对称双灯互斥编码，直接进入 4 步遮盖与去遮盖识别。 */
+    /** 动态遮盖固定上灯，避免换灯引起的反光位移被计入眼动。 */
     fun monitorCover() = with(host) {
         coverMonitorJob?.cancel()
         platform.setExposureLocked(true)
@@ -201,7 +205,9 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
                     if (_state.value.step == ScreeningStep.COVER) {
                         _state.update { it.copy(coverHolding = false) }
                         platform.setExposureLocked(false)
-                        finish()
+                        val near = nearAnalysis?.await()
+                        val far = farAnalysis?.await()
+                        if (isActive && _state.value.step == ScreeningStep.COVER) finish(near,far)
                     }
                 } else {
                     helpSession.delay((action.holdMs - (platform.nowMs() - eventTime)).coerceAtLeast(0L))
@@ -238,7 +244,10 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
         reflectionCode.begin(ScreeningStep.FIXATION)
         _state.update { it.copy(secondsLeft = StrabismusProtocol.FIXATION_SECONDS,
             instruction = "盯住中央红绿准星，保持约 ${StrabismusProtocol.DISTANCE_CM.toInt()} 厘米不动。", warning = null) }
-        runTimedStep(StrabismusProtocol.FIXATION_SECONDS) { startFarFixation() }
+        runTimedStep(StrabismusProtocol.FIXATION_SECONDS) {
+            nearAnalysis = analyzeLights(far = false)
+            startFarFixation()
+        }
     }
 
     fun reportGazeTarget(xPx: Float, yPx: Float) {

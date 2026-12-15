@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import CoreVideo
 import CoreImage
+import ImageIO
 import UIKit
 import EyeScreening
 import MediaPipeTasksVision
@@ -82,10 +83,19 @@ struct CameraStats {
     var dropReason = ""
 }
 
+/// 整帧交给主线程，避免排队时混用另一帧的曝光时长。
+struct CameraSample {
+    let face: FaceMetrics?
+    let width: Int32, height: Int32
+    let focal: Float
+    let time: Int64
+    let brightness: Float
+    let sourceTimestampMs: Int64?
+    let exposureSec: Double?
+}
+
 final class EyeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
-    /// 相机队列上已算好的一帧：关键点几何与光学测量、图像宽高、焦距、单调时间、亮度。
-    var onFrame: ((FaceMetrics?, Int32, Int32, Float, Int64, Float) -> Void)?
-    var onExposure: ((Double) -> Void)?
+    var onFrame: ((CameraSample) -> Void)?
     var onError: ((String) -> Void)?
     /// 系统压力（发热、耗电）提示：降帧时给一句说明，恢复后为 nil。在相机队列回调。
     var onPressure: ((String?) -> Void)?
@@ -338,14 +348,38 @@ final class EyeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         return scaled
     }
 
+    /// 只用相机时刻与当前主机时刻的差值，对齐界面灯光使用的 systemUptime。
+    static func sourceTimeMs(pts: CMTime, sessionClock: CMClock?, hostNow: CMTime, uptime: Double) -> Int64? {
+        guard pts.isNumeric, let sessionClock else { return nil }
+        let hostPTS = CMSyncConvertTime(pts, from: sessionClock, to: CMClockGetHostTimeClock())
+        let delay = CMTimeSubtract(hostNow, hostPTS).seconds
+        guard delay.isFinite, (0...1).contains(delay), uptime > delay else { return nil }
+        return Int64((uptime - delay) * 1000)
+    }
+
+    private func exposureSeconds(_ sample: CMSampleBuffer) -> Double? {
+        // 部分设备给出帧级 EXIF，缺失时在相机回调入口读取当前曝光，避免等待推理与主线程队列。
+        if let exif = CMGetAttachment(sample, key: kCGImagePropertyExifDictionary, attachmentModeOut: nil) as? [String: Any],
+           let duration = (exif[kCGImagePropertyExifExposureTime as String] as? NSNumber)?.doubleValue,
+           duration.isFinite, duration > 0 { return duration }
+        return device?.exposureDuration.seconds
+    }
+
     private func process(_ sampleBuffer: CMSampleBuffer) {
-        let time = Int64(ProcessInfo.processInfo.systemUptime * 1000)
+        let hostNow = CMClockGetTime(CMClockGetHostTimeClock())
+        let uptime = ProcessInfo.processInfo.systemUptime
+        let time = Int64(uptime * 1000)
         guard active else { return }
         // 约 30 帧/秒：眨眼只持续 100–150 ms，帧率过低会漏检；追随速度相关也需要足够的相邻帧。
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer), let detector = detector, shouldAnalyze(at: time) else {
             recordStats(analyzed: false, now: time); return
         }
         lastTime = time
+        let sourceTimestampMs = opticalPrecision ? Self.sourceTimeMs(
+            pts: CMSampleBufferGetPresentationTimeStamp(sampleBuffer), sessionClock: session.synchronizationClock,
+            hostNow: hostNow, uptime: uptime
+        ) : nil
+        let exposureSec = opticalPrecision ? exposureSeconds(sampleBuffer) : nil
         handAnalyzer?.offer(buffer, time: time)
         let started = DispatchTime.now().uptimeNanoseconds
         do {
@@ -391,15 +425,12 @@ final class EyeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             }
             focal *= distanceScale
             // 关键点几何与光学测量在相机队列完成，主线程只接收结果。
-            if let dev = device {
-                let expSec = dev.exposureDuration.seconds
-                if expSec.isFinite && expSec > 0 { onExposure?(expSec) }
-            }
             let face = points.isEmpty ? nil : opticalPrecision
                 ? ScreenPointOptics.shared.face(points: array, matrix: transform, image: frame, searchRadiusFraction: ScreenPointOptics.shared.RESEARCH_SEARCH_RADIUS)
                 : LandmarkGeometry.shared.face(points: array, matrix: transform, image: frame, optics: measureOptics)
             onAnalyzedFrame?(buffer, face, time)
-            onFrame?(face, frame.width, frame.height, focal, time, frame.brightness())
+            onFrame?(CameraSample(face: face, width: frame.width, height: frame.height, focal: focal,
+                time: time, brightness: frame.brightness(), sourceTimestampMs: sourceTimestampMs, exposureSec: exposureSec))
             let finished = DispatchTime.now().uptimeNanoseconds
             recordStats(analyzed: true, detectMs: Double(detected - started) / 1_000_000, frameMs: Double(finished - started) / 1_000_000, now: time)
         } catch { onError?("眼部检测失败：\(error.localizedDescription)") }

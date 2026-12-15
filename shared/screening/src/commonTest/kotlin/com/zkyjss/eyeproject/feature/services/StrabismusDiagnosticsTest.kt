@@ -6,6 +6,41 @@ import kotlin.test.*
 
 /** 失败帧与原始时钟必须可追溯，退出和重测不能串会话。 */
 class StrabismusDiagnosticsTest {
+    @Test fun opticalTimeUsesSourceClockAndPreservesHelpPause() {
+        val frame = FaceLandmarkFrame(emptyList(), 640, 480, 9000, 12, 15f,
+            analysisElapsedRealtimeMs = 5000, sourceTimestampMs = 4952, exposureSec = 0.020)
+        assertEquals(4952L, frame.opticalTimeMs(5000))
+        val adjusted = frame.copy(analysisElapsedRealtimeMs = 4000)
+        assertEquals(3952L, adjusted.opticalTimeMs(4000))
+        assertNull(adjusted.copy(sourceTimestampMs = null).opticalTimeMs(4000))
+        assertNull(adjusted.copy(sourceTimestampMs = 5001).opticalTimeMs(4000))
+        assertNull(adjusted.copy(sourceTimestampMs = 1345).opticalTimeMs(4000))
+
+        val platform = Platform()
+        val audit = StrabismusDiagnostics(platform)
+        audit.start()
+        audit.reportLight(ScreeningStep.FIXATION, 3750, 1, true, 2)
+        audit.reportLight(ScreeningStep.FIXATION, 3875, 2, true, 1)
+        audit.reportLight(ScreeningStep.FIXATION, 3876, 2, true, 1)
+        audit.reportLight(ScreeningStep.FIXATION, 3990, 3, false, 0)
+        audit.frame(adjusted, ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.FIXATION),
+            false, false, true, 4000, stageStartMs = 3500, focalLengthPx = 500f, dualBuffered = true)
+        val lights = platform.rows.filter { it["event"]!!.jsonPrimitive.content == "light" }
+        assertEquals(listOf(3750L, 3875L, 3990L), lights.map { it["lightRenderTimeMs"]!!.jsonPrimitive.long })
+        val row = platform.rows.last()
+        assertEquals(5000L, row["captureTimeMs"]!!.jsonPrimitive.long)
+        assertEquals(5000L, row["callbackTimeMs"]!!.jsonPrimitive.long)
+        assertEquals(3500L, row["stageStartMs"]!!.jsonPrimitive.long)
+        assertEquals(500f, row["focalLengthPx"]!!.jsonPrimitive.float)
+        assertTrue(row["dualBuffered"]!!.jsonPrimitive.boolean)
+        assertEquals(4952L, row["sourceTimestampMs"]!!.jsonPrimitive.long)
+        assertEquals(3952L, row["opticalTimeMs"]!!.jsonPrimitive.long)
+        assertEquals(4000L, row["sessionTimeMs"]!!.jsonPrimitive.long)
+        assertEquals(0.020, row["exposureSec"]!!.jsonPrimitive.double)
+        assertEquals(0.020, row["effectiveExposureSec"]!!.jsonPrimitive.double)
+        assertEquals(2, row["lightChip"]!!.jsonPrimitive.int)
+        assertEquals(1, row["lightSlot"]!!.jsonPrimitive.int)
+    }
     private class Platform : ScreeningPlatform {
         val rows = mutableListOf<JsonObject>()
         override val display = DisplayGeometry(1080, 2400, 400f, 400f)
@@ -33,6 +68,8 @@ class StrabismusDiagnosticsTest {
         val frame = platform.rows[1]
         assertEquals(5000, frame["captureTimeMs"]!!.jsonPrimitive.long)
         assertEquals(4000, frame["sessionTimeMs"]!!.jsonPrimitive.long)
+        assertEquals(JsonNull, frame["opticalTimeMs"])
+        assertTrue(frame["reasons"]!!.jsonArray.any { it.jsonPrimitive.content.contains("源帧时间不可用") })
         assertEquals(JsonNull, frame["inputLeft"])
         assertEquals(1, frame["lightChip"]!!.jsonPrimitive.int)
         assertFalse(frame["targetVisible"]!!.jsonPrimitive.boolean)

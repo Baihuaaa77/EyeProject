@@ -3,7 +3,6 @@ package com.zkyjss.eyeproject.feature.services
 import com.zkyjss.eyeproject.core.camera.*
 import com.zkyjss.eyeproject.core.model.*
 import kotlin.test.*
-import kotlin.math.sin
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
@@ -67,25 +66,11 @@ class SharedParityTest {
 
     @Test fun missingMeasurementsNeverBecomeNormal() {
         assertEquals(ScreeningRiskLevel.UNKNOWN,ScreeningAssessmentModel.presbyopia(ScreeningState()).riskLevel)
-        assertEquals(ScreeningRiskLevel.UNCERTAIN,ScreeningAssessmentModel.strabismus(ScreeningState(),emptyList(),0,0).riskLevel)
+        assertEquals(ScreeningRiskLevel.UNKNOWN,ScreeningAssessmentModel.strabismus(ScreeningState(),emptyList(),0,0).riskLevel)
     }
     @Test fun strabismusGoldenSessionProducesHighRisk() {
-        val fixation = List(40) { i -> EyeMotionSample(i * 100L,ScreeningStep.FIXATION,0f,0f,0f,0f,33f,
-            leftNasal = 0.18f,rightNasal = 0.1f,leftVertical = 0f,rightVertical = 0f,reflectionCodeMatched = true) }
-        val marks = listOf(CoverMark("移开遮盖，双眼注视",5_000,uncovered = VisionEye.RIGHT),
-            CoverMark("移开遮盖，双眼注视",6_000,uncovered = VisionEye.LEFT))
-        val cover = marks.flatMap { mark -> listOf(100L,400L).map { offset ->
-            EyeMotionSample(mark.timeMs + offset,ScreeningStep.COVER,0f,0f,0f,0f,33f,
-                leftNasal = 0.1f,rightNasal = 0.1f,leftVertical = 0f,rightVertical = 0f)
-        }}
-        val pursuit = List(72) { i ->
-            val segment = i / 24; val a = sin(i * 0.3f) * 0.2f
-            val x = if (segment == 1) 0f else a; val y = if (segment == 0) 0f else a
-            EyeMotionSample(7_000 + i * 100L,ScreeningStep.PURSUIT,x,y,x,y,33f,pursuitSegment = segment,
-                targetScreenX = 0.5f + x,targetScreenY = 0.5f + y)
-        }
         val result = ScreeningAssessmentModel.strabismus(ScreeningState(kind = ScreeningKind.STRABISMUS,
-            coverMarks = marks),fixation + cover + pursuit,100,90)
+            coverMarks = releaseMarks()),releaseFrames(),100,90,verifiedStage(h = 14.04),verifiedStage())
         assertEquals(ScreeningRiskLevel.HIGH,result.riskLevel)
         assertEquals("高风险",result.category)
         assertEquals(14.04,result.features["fixation_hde_prism"]!!,0.05)

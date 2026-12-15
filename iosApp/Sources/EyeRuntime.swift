@@ -80,6 +80,7 @@ final class EyeRuntime: ObservableObject {
         previewView.previewLayer.session = camera.captureSession
         previewView.previewLayer.videoGravity = .resizeAspectFill
         if kind == "STRABISMUS" {
+            controller.setEyeNetworks(value: ModelEyeNetworks(runtime: AppleEyeTensors.shared))
             controller.setDiagnosticObserver(observer: { [weak self] json in self?.diagnosticVideo?.event(json) })
             camera.onAnalyzedFrame = { [weak self] buffer, face, time in self?.diagnosticVideo?.capture(buffer, face: face, time: time) }
         }
@@ -87,15 +88,11 @@ final class EyeRuntime: ObservableObject {
             guard let self = self, !self.closed else { return }
             for f in batch {
                 self.controller.cameraFace(face: f.face, imageWidth: f.width, imageHeight: f.height,
-                    focalLengthPx: f.focal, timeMs: f.time, brightness: f.brightness)
+                    focalLengthPx: f.focal, timeMs: f.time, brightness: f.brightness,
+                    sourceTimestampMs: f.sourceTimestampMs ?? -1, exposureSec: f.exposureSec ?? 0)
             }
         }
-        camera.onExposure = { [weak self] expSec in
-            self?.controller.setLatestExposureSec(exposureSec: expSec)
-        }
-        camera.onFrame = { [weak self] face, width, height, focal, time, brightness in
-            self?.frames.post(CameraSample(face: face, width: width, height: height, focal: focal, time: time, brightness: brightness))
-        }
+        camera.onFrame = { [weak self] frame in self?.frames.post(frame) }
         camera.onPressure = { [weak self] note in DispatchQueue.main.async { self?.cameraNote = note } }
         camera.onError = { [weak self] message in
             DispatchQueue.main.async { self?.error = message; self?.controller.cameraFailed(message: message) }
@@ -307,15 +304,6 @@ final class EyeRuntime: ObservableObject {
         guard let data = text.data(using: .utf8) else { return [:] }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
-}
-
-/// 相机队列上算好的一帧（见 EyeCamera.onFrame）。
-struct CameraSample {
-    let face: FaceMetrics?
-    let width: Int32, height: Int32
-    let focal: Float
-    let time: Int64
-    let brightness: Float
 }
 
 /// 与安卓的两次 withFrameNanos 对齐：经过两个显示刷新回调后才标记题目已呈现。
