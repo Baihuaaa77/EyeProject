@@ -159,7 +159,7 @@ object SymmetricDualCodeAnalyzer {
         val time = DualCodeTiming(sortedTicks,split)
         val sorted = frames.filter {
             it.timeMs >= stageStartMs+settleMs && it.timeMs < stageStartMs+SymmetricDualCodeProtocol.DURATION_MS &&
-                it.exposureSec.isFinite() && it.exposureSec > 0 && StrabismusProtocol.farCameraDistanceOk(it.distanceCm)
+                it.exposureSec.isFinite() && it.exposureSec > 0 && StrabismusProtocol.cameraDistanceOk(it.distanceCm)
         }.sortedBy { it.timeMs }.distinctBy { it.timeMs }
         val train = sorted.takeWhile { it.timeMs < split }
         if (train.size < 12 || sorted.size-train.size < 12) return null

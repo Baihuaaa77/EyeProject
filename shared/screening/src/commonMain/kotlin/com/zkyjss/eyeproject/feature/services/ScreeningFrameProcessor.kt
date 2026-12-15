@@ -43,7 +43,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             val iris = if (presbyopia.needsCoverCheck(state) && state.visionEye != VisionEye.BOTH && !state.guidePending) {
                 val eye = if (state.visionEye == VisionEye.LEFT) face?.leftEye else face?.rightEye
                 listOfNotNull(eye?.irisDiameterPx?.takeIf { it > 0f })
-            } else if (step == ScreeningStep.COVER) {
+            } else if (step == ScreeningStep.COVER && !state.guidePending) {
                 // 手掌下的虹膜是关键点预测，直径可能失真；遮盖期间只让仍可见的睁眼参与测距。
                 val knownCovered = _state.value.coverMarks.lastOrNull()?.covered
                 listOf(Triple(face?.leftEye, face?.leftOptical, VisionEye.LEFT),
@@ -58,6 +58,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             if (cachedFocalWidth != frame.sourceWidth || cachedGeometry?.imageHeight != frame.sourceHeight ||
                 cachedCalibrationVersion != calibrationVersion) {
                 distanceTracker.clear()
+                alignmentDistance.clear()
                 cachedFocalWidth = frame.sourceWidth
                 cachedCalibrationVersion = calibrationVersion
                 cachedGeometry = platform.cameraGeometry(frame.sourceWidth, frame.sourceHeight)
@@ -67,11 +68,17 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             val rawDistance = if (iris.isNotEmpty()) DepthFromIris.distanceCm(iris.average().toFloat(), focalPx) else 0f
             val distance = rawDistance
             val pushApproaching = state.step == ScreeningStep.PUSH_UP && state.pushStage == PushStage.APPROACH
-            if (face != null && (!presbyopia.needsCoverCheck(state) || state.guidePending ||
+            val eyePosition = state.kind == ScreeningKind.STRABISMUS
+            if (!eyePosition && face != null && (!presbyopia.needsCoverCheck(state) || state.guidePending ||
                     _state.value.presbyopiaCoverReady || pushApproaching)) {
                 distanceTracker.add(time, distance)
             }
-            val smoothedDistance = if (face != null) distanceTracker.estimate(time)?.distanceCm ?: 0f else 0f
+            val smoothedDistance = when {
+                eyePosition -> alignmentDistance.observe(time, distance, left != null && right != null && iris.size == 2)
+                face != null -> distanceTracker.estimate(time)?.distanceCm ?: 0f
+                else -> 0f
+            }
+            val alignmentReady = eyePosition && alignmentDistance.ready(time)
             var dualBuffered = false
             val opticalTime = frame.opticalTimeMs(time)
             val exposureSec = frame.exposureSec ?: platform.latestExposureSec()
@@ -79,7 +86,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 !state.stabilityInterrupted && state.step == step && opticalTime != null && opticalTime >= stepStartMs &&
                 (step == ScreeningStep.FIXATION || step == ScreeningStep.FAR_FIXATION)) {
                 val targetList = if (step == ScreeningStep.FIXATION) nearSymFrames else farSymFrames
-                if (StrabismusProtocol.farCameraDistanceOk(smoothedDistance) && targetList.size < 450 &&
+                if (StrabismusProtocol.cameraDistanceOk(smoothedDistance) && targetList.size < 450 &&
                     opticalTime > (targetList.lastOrNull()?.timeMs ?: Long.MIN_VALUE) &&
                     face != null && (face.leftOptical?.eyeRegion != null || face.rightOptical?.eyeRegion != null)) {
                     val lCenter = face.leftEye?.irisPoints?.firstOrNull()
@@ -166,7 +173,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             val headStable = center != null && baseline != null &&
                 abs(center.first - baseline.first) <= frame.sourceWidth * 0.08f &&
                 abs(center.second - baseline.second) <= frame.sourceHeight * 0.08f
-            var stabilityFrameGood = true
+            val distanceInRange = !eyePosition || StrabismusProtocol.cameraDistanceOk(smoothedDistance)
             val before = _state.value
             if (before.kind == ScreeningKind.STRABISMUS && before.step == step && !before.guidePending && !before.farWaiting &&
                 step in setOf(ScreeningStep.FIXATION,ScreeningStep.FAR_FIXATION,ScreeningStep.COVER,ScreeningStep.PURSUIT)) {
@@ -184,13 +191,11 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                     }
                 val stabilityReading = stability.observe(time,step,positions,smoothedDistance,poseStable && headStable,before.stabilityInterrupted)
                 // 偶发移出距离范围只丢弃该帧。持续越界时在本段重试，不让用户走完全程后才知道缺测。
-                val alignment = step == ScreeningStep.FIXATION || step == ScreeningStep.FAR_FIXATION
-                stabilityFrameGood = !alignment || StrabismusProtocol.farCameraDistanceOk(smoothedDistance)
                 if (before.stabilityInterrupted) _state.update {
                     val message = if (stabilityReading.ready) "距离与位置已稳定，请重新开始本段" else stabilityReading.reason ?: "正在确认稳定，请保持手机和注视稳定"
                     it.copy(stabilityReady = stabilityReading.ready,stabilityReason = message,instruction = message,gazeWarning = message)
                 }
-                else if (alignment && !stabilityFrameGood && smoothedDistance > 0f && stabilityReading.reason != null) {
+                else if (!distanceInRange && smoothedDistance > 0f && stabilityReading.reason != null) {
                     interruptStability(stabilityReading.reason,time,smoothedDistance)
                     faceCenterBaseline = null
                     stability.clear()
@@ -199,15 +204,15 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 }
             }
             val valid = smoothedDistance in 10f..100f &&
-                !_state.value.stabilityInterrupted && stabilityFrameGood &&
+                !_state.value.stabilityInterrupted && distanceInRange &&
                 (_state.value.kind != ScreeningKind.PRESBYOPIA || (left != null || right != null)) &&
                 (_state.value.kind != ScreeningKind.STRABISMUS ||
                     ((if (step == ScreeningStep.COVER) left != null || right != null else left != null && right != null) &&
-                        smoothedDistance in 20f..55f && poseStable)) &&
+                        poseStable)) &&
                 (_state.value.kind == ScreeningKind.STRABISMUS || _state.value.lux == null || _state.value.lux!! >= 15f)
             if (state.kind == ScreeningKind.STRABISMUS && step == _state.value.step &&
                 !_state.value.guidePending && !_state.value.stabilityInterrupted)
-                observeCover(time, face, coverQuality, step)
+                observeCover(time, face, coverQuality && distanceInRange, step)
             val rendered = renderedTargets.lastOrNull { it.timeMs <= time && it.step == step }
             val covered = if (step == ScreeningStep.COVER) {
                 if (coverDetector.hasObservation) coverDetector.coveredEye else _state.value.coverMarks.lastOrNull()?.covered
@@ -297,13 +302,14 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                     _state.update { it.copy(gazeWarning = gazeWarning) }
                 }
             }
-            if (time - lastUiFrameMs >= 200) {
+            if (time - lastUiFrameMs >= 200 || alignmentReady != _state.value.alignmentDistanceReady) {
                 lastUiFrameMs = time
                 val normCenterX = center?.first?.takeIf { frame.sourceWidth > 0 }?.let { (it / frame.sourceWidth).coerceIn(0f, 1f) }
                 val normCenterY = center?.second?.takeIf { frame.sourceHeight > 0 }?.let { (it / frame.sourceHeight).coerceIn(0f, 1f) }
                 val leftVis = face?.leftEye?.let { (BlinkDetector.ear(it.earPoints) ?: 0f) >= 0.14f } == true
                 val rightVis = face?.rightEye?.let { (BlinkDetector.ear(it.earPoints) ?: 0f) >= 0.14f } == true
                 _state.update { it.copy(faceDetected = left != null && right != null, distanceCm = smoothedDistance,
+                    alignmentDistanceReady = alignmentReady,
                     faceCenterX = normCenterX, faceCenterY = normCenterY,
                     leftEyeVisible = leftVis, rightEyeVisible = rightVis,
                     frameCount = totalFrames, acceptedFrames = validFrames, cameraFrames = cameraFrameCount,

@@ -179,7 +179,10 @@ internal fun StrabismusDarkSession(
                 )
                 EyeButton("重新开始整个测试", EyeButtonRole.SECONDARY, vm::restart, Modifier.fillMaxWidth())
             } else if (s.farWaiting) {
-                EyeButton("已在看远处，开始（8 秒）", EyeButtonRole.PRIMARY, vm::startFarCountdown, Modifier.fillMaxWidth())
+                EyeButton(
+                    "已在看远处，开始（8 秒）", EyeButtonRole.PRIMARY, vm::startFarCountdown,
+                    Modifier.fillMaxWidth(), enabled = s.alignmentDistanceReady,
+                )
             } else if (s.coverRetryAvailable) {
                 EyeButton("已做好动作，继续", EyeButtonRole.PRIMARY, vm::markCover, Modifier.fillMaxWidth())
                 EyeButton("重新识别本段", EyeButtonRole.SECONDARY, vm::retryCoverDetection, Modifier.fillMaxWidth())

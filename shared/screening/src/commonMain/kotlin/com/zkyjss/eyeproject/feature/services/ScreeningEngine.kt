@@ -45,6 +45,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     /** 远近切换看清确认：当前距离答错的次数。 */
     internal var flipperCheckMisses = 0
     internal val distanceTracker = ScreeningDistanceTracker()
+    internal val alignmentDistance = StrabismusDistance()
     internal val nearDistanceToleranceCm = PresbyopiaProtocol.DISTANCE_TOLERANCE_CM
     /** 上一帧的目标距离；变化时进入「请移动到 xx 厘米处」。 */
     internal var lastDistanceTargetCm: Float? = null
@@ -158,11 +159,19 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
 
     fun setField(key: String, value: String) = _state.update { it.copy(fields = it.fields + (key to value)) }
 
+    internal fun resetDistance() {
+        lastUiFrameMs = 0L
+        distanceTracker.clear()
+        alignmentDistance.clear()
+        _state.update { it.copy(faceDetected = false, distanceCm = 0f, alignmentDistanceReady = false) }
+    }
+
     fun startCamera() {
         if (cameraAttached) return
         cameraAttached = true
         cameraFrameCount = 0; lastCameraFrameMs = 0L
-        distanceTracker.clear(); opticalRejectionCounts.clear(); opticalContrasts.clear(); opticalIrisPx.clear()
+        resetDistance()
+        opticalRejectionCounts.clear(); opticalContrasts.clear(); opticalIrisPx.clear()
         opticalIrisReferenceFrames = 0
         val light = platform.startLight { lux -> _state.update { it.copy(lux = lux) } }
         _state.update { it.copy(lightSensorAvailable = light, trackingStatus = "等待相机帧") }
@@ -180,7 +189,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
                         _state.update { it.copy(presbyopiaCoverReady = false, presbyopiaCoverHint = "等待相机重新确认遮盖") }
                     }
                     _state.update { it.copy(stabilityReason = "相机帧短暂中断，继续保持当前动作") }
-                    _state.update { it.copy(faceDetected = false, distanceCm = 0f, leftOpticalX = null, leftOpticalY = null,
+                    _state.update { it.copy(faceDetected = false, distanceCm = 0f, alignmentDistanceReady = false, leftOpticalX = null, leftOpticalY = null,
                         rightOpticalX = null, rightOpticalY = null, opticalStatus = "相机帧中断", trackingStatus = "相机未收到新帧",
                         warning = "未收到相机数据，请检查相机权限并重试。") }
                 }
@@ -252,9 +261,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         if (state.kind == ScreeningKind.PRESBYOPIA && !distanceStable(40f, nearDistanceToleranceCm)) {
             _state.update { it.copy(warning = "请保持 40±${nearDistanceToleranceCm.toInt()} cm 约 1 秒") }; return
         }
-        if (state.kind == ScreeningKind.STRABISMUS && !distanceOk(33f, 5f)) {
-            _state.update { it.copy(warning = "斜视任务需保持 33±5 cm") }; return
-        }
+        if (state.kind == ScreeningKind.STRABISMUS && !alignmentReady()) return
         if (state.kind != ScreeningKind.STRABISMUS && state.lux != null && state.lux < 15f) {
             _state.update { it.copy(warning = "当前环境偏暗（贴防窥膜可忽略），建议稍增照明") }
         }
@@ -381,6 +388,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     fun confirmGuide() {
         val s = _state.value
         if (!s.guidePending || s.glassesCheckPending || s.stabilityInterrupted) return
+        if (s.alignmentDistanceRequired && !alignmentReady()) return
         stepStartMs = platform.nowMs()
         flipperMoveStartMs = stepStartMs
         coverStageStartMs = stepStartMs
@@ -557,6 +565,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         timer?.cancel(); timer = null
         stopCamera()
         questionStartMs = 0L
+        alignmentDistance.clear()
         distanceTracker.clear()
         _state.update {
             it.copy(
@@ -598,6 +607,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         cancelAnalysis()
         samples.clear(); nearSymFrames.clear(); nearSymTicks.clear(); farSymFrames.clear(); farSymTicks.clear()
         renderedTargets.clear(); reflectionCode.clear(); resetGazeWindow()
+        alignmentDistance.clear()
         distanceTracker.clear()
         stability.clear(); stabilityStep = null; stabilityCounts = null
         // 环境检查尚未开始计时，切后台只需释放相机，不提示「测试已中断」。
@@ -612,6 +622,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         timer?.cancel(); coverHoldJob?.cancel(); coverMonitorJob?.cancel(); platform.setExposureLocked(false); stopCamera()
         cancelAnalysis()
         samples.clear(); nearSymFrames.clear(); nearSymTicks.clear(); farSymFrames.clear(); farSymTicks.clear()
+        alignmentDistance.clear()
         distanceTracker.clear(); coverDetector.clear()
         renderedTargets.clear(); reflectionCode.clear(); resetGazeWindow()
         stability.clear(); stabilityStep = null; stabilityCounts = null
@@ -633,8 +644,9 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         if (moveTo != s.distanceMoveToCm) _state.update { it.copy(distanceMoveToCm = moveTo) }
     }
 
-    internal fun distanceOk(target: Float, tolerance: Float) =
-        distanceTracker.estimate(platform.nowMs())?.let { abs(it.distanceCm - target) <= tolerance } == true
+    /** 按下按钮时也检查最新相机帧，避免沿用上一次界面刷新的就位状态。 */
+    internal fun alignmentReady(): Boolean =
+        _state.value.alignmentDistanceReady && alignmentDistance.ready(platform.nowMs())
 
     internal fun distanceSpread(): Float =
         distanceTracker.estimate(platform.nowMs())?.spreadCm ?: 0f

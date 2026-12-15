@@ -498,7 +498,7 @@ data class StrabismusMeasures(
                 it.timeMs >= farStart + StrabismusProtocol.FAR_SETTLE_MS && it.leftNasal != null && it.rightNasal != null &&
                     it.leftVertical != null && it.rightVertical != null
             }
-            val far = farReflections.filter { StrabismusProtocol.farCameraDistanceOk(it.distanceCm) }
+            val far = farReflections.filter { StrabismusProtocol.cameraDistanceOk(it.distanceCm) }
             val farHde = far.map { (it.leftNasal!! - it.rightNasal!!).toDouble() * k }
             val farVde = far.map { (it.leftVertical!! - it.rightVertical!!).toDouble() * k }
 
@@ -557,7 +557,7 @@ data class StrabismusMeasures(
                 val window = mutableListOf<Triple<Long, Double, Double>>()
                 for (frame in cover) {
                     if (frame.timeMs !in mark.timeMs..(mark.timeMs + StrabismusProtocol.REFIX_SEARCH_MS)) continue
-                    if (!StrabismusProtocol.farCameraDistanceOk(frame.distanceCm) ||
+                    if (!StrabismusProtocol.cameraDistanceOk(frame.distanceCm) ||
                         frame.headYawDeg?.let { abs(it) > 18f } == true ||
                         frame.headPitchDeg?.let { abs(it) > 22f } == true ||
                         frame.headRollDeg?.let { abs(it) > 15f } == true) continue

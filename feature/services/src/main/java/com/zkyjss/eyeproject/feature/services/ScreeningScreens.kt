@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -148,12 +149,9 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         ScreeningStep.RESULT -> "测试完成，请查看结果。"
     }
     val guidance = screeningGuidance(s)
-    val distanceTarget = if (s.guidePending || s.resolutionAdvancePending || s.pausedForBackground) null else screeningDistanceTarget(s)
-    val monocularEye = if ((s.step == ScreeningStep.NEAR_VISION && s.visionEye != VisionEye.BOTH) || s.step == ScreeningStep.PUSH_UP) s.visionEye else null
-    // 单眼近视力时另一只眼被遮，双眼关键点可能不全：有测距即视为可见
-    val faceVisible = s.faceDetected || (s.step in setOf(ScreeningStep.NEAR_VISION, ScreeningStep.COVER, ScreeningStep.PUSH_UP) && s.distanceCm > 0f)
-    val distance = distanceTarget?.let { (target, tolerance) ->
-        distanceStatus(s.distanceCm, faceVisible, target, tolerance, moving = s.distanceMoveToCm != null, monocularEye = monocularEye) }
+    val guidanceDistance = s.screeningDistanceStatus()
+    // 演示的距离提示直接放在操作按钮上，避免挤压演示区或重复两次。
+    val distance = guidanceDistance?.takeUnless { s.guidePending }
     var exitConfirmationOpen by rememberSaveable { mutableStateOf(false) }
     val gestureActive = settings.gestureAnswersEnabled && !settingsOpen && !helpOpen && !exitConfirmationOpen && kind == ScreeningKind.PRESBYOPIA &&
         s.step.acceptsGestureDirection() && !s.guidePending && !s.nearAwaitingEyeReady && !s.stabilityInterrupted
@@ -186,7 +184,10 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
     }
     val basePrompt = urgent ?: guidance?.takeUnless { it == "保持稳定" || it.startsWith("太近") || it.startsWith("太远") || it.startsWith("请移动到") || it == "请正对屏幕" }
         ?: voicePrompt
-    SpeakTestPrompts(voice, voiceEnabled && !settingsOpen && !helpOpen, basePrompt, distance?.takeIf { (kind == ScreeningKind.STRABISMUS || urgent == null) && it.clearlyOff() })
+    SpeakTestPrompts(
+        voice, voiceEnabled && !settingsOpen && !helpOpen, basePrompt,
+        guidanceDistance, allowDistanceReminder = kind == ScreeningKind.STRABISMUS || urgent == null,
+    )
     DisposableEffect(viewModel, voice) { onDispose { viewModel.stopCamera(); voice.close() } }
     DisposableEffect(kind, context) {
         val window = (context as? Activity)?.window
@@ -331,17 +332,21 @@ internal fun ProfileContent(kind: ScreeningKind, s: ScreeningState, vm: Screenin
 
 @Composable
 private fun ScreeningActions(s: ScreeningState, vm: ScreeningTestViewModel, retryCamera: () -> Unit) {
+    val waitingForDistance = s.alignmentDistanceRequired && !s.alignmentDistanceReady
     when {
         s.guidePending && s.glassesCheckPending ->
             TestActions(PresbyopiaIntake.glassesCheck(s.fields).button, vm::confirmGlasses)
-        s.guidePending -> TestActions("准备好了", vm::confirmGuide) {
+        s.guidePending -> TestActions(
+            if (waitingForDistance) s.alignmentDistanceCue() else "准备好了",
+            vm::confirmGuide, enabled = !waitingForDistance,
+        ) {
             if (s.step == ScreeningStep.FLIPPER) {
                 EyeButton("跳过，查看结果", EyeButtonRole.SECONDARY, vm::skipFlipper, Modifier.fillMaxWidth())
             }
         }
         s.resolutionAdvancePending -> TestActions("继续下一轮", vm::advanceAfterDisplayLimit)
         s.step == ScreeningStep.ENVIRONMENT ->
-            TestActions("开始测试", vm::begin, s.faceDetected && s.distanceCm > 0f) {
+            TestActions("开始测试", vm::begin, !waitingForDistance && s.faceDetected && s.distanceCm > 0f) {
                 if (s.cameraFrames == 0 || !s.faceDetected || s.distanceCm <= 0f) {
                     EyeButton("重试相机", EyeButtonRole.SECONDARY, retryCamera, Modifier.fillMaxWidth())
                 }
@@ -387,8 +392,14 @@ private fun CoverPreparation(s: ScreeningState, vm: ScreeningTestViewModel) {
 
 @Composable
 private fun EnvironmentContent(kind: ScreeningKind, s: ScreeningState, vm: ScreeningTestViewModel) {
-    TestGuide(if (kind == ScreeningKind.STRABISMUS) GuideMotion.FIXATE else GuideMotion.POSTURE,
-        "请露出双眼", "")
+    if (kind == ScreeningKind.STRABISMUS) {
+        TestGuide(
+            GuideMotion.FIXATE, "手机离眼 ${StrabismusProtocol.DISTANCE_CM.toInt()} cm", "",
+            illustration = Modifier.heightIn(max = alignmentArtworkHeight(
+                reserved = 70.dp, minimum = 76.dp, aspect = EYE_POSITION_PREVIEW_ASPECT,
+            )),
+        )
+    } else TestGuide(GuideMotion.POSTURE, "请露出双眼", "")
     HeadAlignmentGuide(
         faceDetected = s.faceDetected,
         faceCenterX = s.faceCenterX,
@@ -397,6 +408,7 @@ private fun EnvironmentContent(kind: ScreeningKind, s: ScreeningState, vm: Scree
         pitchDeg = s.headPose?.pitchDeg,
         rollDeg = s.headPose?.rollDeg,
         cameraController = vm.cameraController,
+        eyePositionReady = s.alignmentDistanceReady.takeIf { kind == ScreeningKind.STRABISMUS },
     )
 }
 
@@ -503,7 +515,10 @@ internal fun FarFixationContent(s: ScreeningState, onStart: () -> Unit) {
             StageCaption(if (s.farWaiting) "看远处 · 准备" else "剩余 ${s.secondsLeft} 秒")
         }
     }
-    if (s.farWaiting) EyeButton("已在看 ${StrabismusProtocol.FAR_TARGET_M} 米外的目标，开始", EyeButtonRole.PRIMARY, onStart, Modifier.fillMaxWidth())
+    if (s.farWaiting) EyeButton(
+        "已在看 ${StrabismusProtocol.FAR_TARGET_M} 米外的目标，开始", EyeButtonRole.PRIMARY, onStart,
+        Modifier.fillMaxWidth(), enabled = s.alignmentDistanceReady,
+    )
 }
 
 /** 注视类舞台下方的一行说明（计时、进度）：舞台本身紧贴顶部。 */

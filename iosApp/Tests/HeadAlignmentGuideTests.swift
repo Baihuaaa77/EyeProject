@@ -3,6 +3,52 @@ import XCTest
 @testable import EyeProject
 
 final class HeadAlignmentGuideTests: XCTestCase {
+    func testCloserEyePositionProvidesMoreHeadroomWithinPreview() {
+        let close = HeadAndShoulders(targetCm: 33)
+        XCTAssertLessThan(close.aspect, HeadAndShoulders.previewAspect)
+        for width: CGFloat in [280, 353, 420] {
+            let height = width / close.aspect
+            let path = close.path(in: CGRect(x: 0, y: 0, width: width, height: height))
+            XCTAssertGreaterThan(path.boundingRect.minX, 0)
+            XCTAssertLessThan(path.boundingRect.maxX, width)
+            XCTAssertGreaterThan(path.boundingRect.minY, 0)
+            for side: CGFloat in [-1, 1] {
+                XCTAssertTrue(path.contains(CGPoint(x: (0.5 + side * 0.29) * width, y: height * 0.42)))
+                XCTAssertFalse(path.contains(CGPoint(x: (0.5 + side * 0.34) * width, y: height * 0.42)))
+            }
+        }
+    }
+
+    @MainActor
+    func testAlignmentButtonUsesEngineReadinessAndNotJustCurrentDistance() {
+        let runtime = EyeRuntime(kind: "STRABISMUS")
+        runtime.state = ["alignmentDistanceRequired": true, "targetDistanceCm": 33, "distanceCm": 33, "alignmentDistanceCue": "请保持不动"]
+        XCTAssertEqual(runtime.calibrationDistanceCm, 33)
+        XCTAssertTrue(runtime.alignmentBlocked)
+        XCTAssertEqual(runtime.alignmentCue, "请保持不动")
+        runtime.state["alignmentDistanceReady"] = true
+        XCTAssertFalse(runtime.alignmentBlocked)
+        runtime.state = ["phase": "FAR_FIXATION", "guidePending": true, "alignmentDistanceRequired": false]
+        XCTAssertFalse(runtime.alignmentBlocked)
+    }
+
+    @MainActor
+    func testDryEyeReadinessOnlyGatesSetupAndFormalGuide() {
+        let runtime = EyeRuntime(kind: "DRY_EYE")
+        runtime.state = ["phase": "Setup", "targetDistanceCm": 40, "distanceToleranceCm": 5, "gateReady": false]
+        XCTAssertEqual(runtime.calibrationDistanceCm, 40)
+        XCTAssertEqual(runtime.distanceActionCue, "请正对手机")
+        runtime.state["phase"] = "PracticeGuide"
+        XCTAssertNil(runtime.distanceActionCue)
+        runtime.state["phase"] = "FormalGuide"
+        runtime.state["faceDetected"] = true
+        runtime.state["distanceCm"] = 45.3
+        XCTAssertEqual(runtime.distanceActionCue, "手机拿近至40cm")
+        runtime.state["distanceCm"] = 40
+        runtime.state["gateReady"] = true
+        XCTAssertNil(runtime.distanceActionCue)
+    }
+
     /// 40 cm 真机取景中头宽约占 47%，预览最宽处需给两侧留出余量。
     func testGuideFitsHeadAndShouldersAtFortyCm() {
         for width: CGFloat in [280, 353, 420] {

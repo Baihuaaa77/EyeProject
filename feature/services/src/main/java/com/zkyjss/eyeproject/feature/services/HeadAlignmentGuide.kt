@@ -49,13 +49,16 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 internal const val ALIGNMENT_PREVIEW_ASPECT = 7f / 6f
+// 轮廓以 40 cm 的正面取景为基准。眼位准备时放大头部，并等比加高取景框。
+private const val EYE_POSITION_SCALE = 40f / StrabismusProtocol.DISTANCE_CM
+internal const val EYE_POSITION_PREVIEW_ASPECT = ALIGNMENT_PREVIEW_ASPECT / EYE_POSITION_SCALE
 private val previewMaxWidth = 420.dp
 
 /** 短屏先收紧上方插图，保留头肩画面与测距提示。 */
 @Composable
-internal fun alignmentArtworkHeight(reserved: Dp, minimum: Dp): Dp {
+internal fun alignmentArtworkHeight(reserved: Dp, minimum: Dp, aspect: Float = ALIGNMENT_PREVIEW_ASPECT): Dp {
     val area = LocalTestViewport.current ?: return Dp.Infinity
-    val previewHeight = minOf(area.width, previewMaxWidth) / ALIGNMENT_PREVIEW_ASPECT
+    val previewHeight = minOf(area.width, previewMaxWidth) / aspect
     return (area.height - previewHeight - reserved).coerceAtLeast(minimum)
 }
 
@@ -74,6 +77,7 @@ internal fun HeadAlignmentGuide(
     coverReady: Boolean = true,
     yawLimit: Float = 20f,
     pitchLimit: Float = 20f,
+    eyePositionReady: Boolean? = null,
 ) {
     val colors = LocalEyeColors.current
     val typography = LocalEyeTypography.current
@@ -82,7 +86,9 @@ internal fun HeadAlignmentGuide(
         abs(faceCenterX - 0.5f) <= 0.24f && abs(faceCenterY - 0.5f) <= 0.24f
     val poseOk = abs(yawDeg ?: 0f) <= yawLimit && abs(pitchDeg ?: 0f) <= pitchLimit && abs(rollDeg ?: 0f) <= 18f
     val frame by alignmentPreview(cameraController)
-    val aligned = frame != null && centered && poseOk && coverReady
+    val eyePosition = eyePositionReady != null
+    val aspect = if (eyePosition) EYE_POSITION_PREVIEW_ASPECT else ALIGNMENT_PREVIEW_ASPECT
+    val aligned = frame != null && centered && poseOk && coverReady && eyePositionReady != false
     val outlineColor by animateColorAsState(
         targetValue = if (aligned) colors.testReady else colors.white,
         animationSpec = tween(EyeMotion.SHORT),
@@ -94,7 +100,7 @@ internal fun HeadAlignmentGuide(
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.widthIn(max = previewMaxWidth).fillMaxWidth().aspectRatio(ALIGNMENT_PREVIEW_ASPECT)
+            Modifier.widthIn(max = previewMaxWidth).fillMaxWidth().aspectRatio(aspect)
                 .clip(EyeShapes.large).background(colors.cameraSurface),
         ) {
             frame?.let { image ->
@@ -107,7 +113,7 @@ internal fun HeadAlignmentGuide(
             }
 
             Box(Modifier.fillMaxSize().drawWithCache {
-                val outline = headAndShoulders(size)
+                val outline = headAndShoulders(size, eyePosition)
                 val outside = Path().apply {
                     fillType = PathFillType.EvenOdd
                     addRect(Rect(Offset.Zero, size))
@@ -138,14 +144,17 @@ internal fun HeadAlignmentGuide(
 }
 
 /** 前摄按宽度铺满并居中裁切。以 40 cm 取景为参考，头部约占画面宽度的一半，眼睛略高于中线。 */
-internal fun headAndShoulders(size: Size): Path = Path().apply {
+internal fun headAndShoulders(size: Size, eyePosition: Boolean = false): Path = Path().apply {
     val w = size.width
     val h = size.height
     val cx = w / 2f
+    // 肩线在靠近手机时仍保留边距，头部和颈部按取景比例放大。
+    val scale = if (eyePosition) EYE_POSITION_SCALE else 1f
+    fun x(offset: Float) = cx + (offset * scale).coerceIn(-0.47f, 0.47f) * w
     fun curve(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) =
-        cubicTo(cx + x1 * w, y1 * h, cx + x2 * w, y2 * h, cx + x3 * w, y3 * h)
+        cubicTo(x(x1), y1 * h, x(x2), y2 * h, x(x3), y3 * h)
 
-    moveTo(cx - 0.47f * w, 1.03f * h)
+    moveTo(x(-0.47f), 1.03f * h)
     curve(-0.45f, 0.79f, -0.32f, 0.835f, -0.175f, 0.735f)
     curve(-0.16f, 0.725f, -0.16f, 0.70f, -0.16f, 0.68f)
     curve(-0.205f, 0.64f, -0.22f, 0.58f, -0.225f, 0.535f)

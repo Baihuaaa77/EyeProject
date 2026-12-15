@@ -173,7 +173,7 @@ fun DryEyeScreen(
         DryEyePhase.Result -> "测试完成"
         else -> state.qualityWarning ?: state.instruction
     }
-    SpeakTestPrompts(voice, voiceEnabled && !settingsOpen && !helpOpen, basePrompt, distance.takeIf { distanceMatters && it.clearlyOff() })
+    SpeakTestPrompts(voice, voiceEnabled && !settingsOpen && !helpOpen, basePrompt, distance.takeIf { distanceMatters })
     DisposableEffect(viewModel, voice) { onDispose { viewModel.stopMonitoring(); voice.close() } }
     // 测试期间窗口亮度固定为最高并保持常亮防黑屏，保证视标对比度与连续采集
     DisposableEffect(context) {

@@ -101,6 +101,7 @@ data class ScreeningState(
     /** 受试者已在戴镜确认页确认；写入记录。 */
     val glassesConfirmed: Boolean = false,
     val faceDetected: Boolean = false,
+    val alignmentDistanceReady: Boolean = false,
     val distanceCm: Float = 0f,
     val lux: Float? = null,
     val lightSensorAvailable: Boolean? = null,

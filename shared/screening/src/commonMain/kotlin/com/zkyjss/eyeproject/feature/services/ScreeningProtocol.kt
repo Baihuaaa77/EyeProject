@@ -94,14 +94,11 @@ object PresbyopiaProtocol {
 
 object StrabismusProtocol {
     const val DISTANCE_CM = 33f
-    /** 原文：33 cm，超出 ±5 cm 时提醒。 */
-    const val DISTANCE_TOLERANCE_CM = 5f
-    /** 距离平滑后，采样与提示统一遵守33±5厘米；持续超限中断本段。 */
-    const val DISTANCE_GATE_CM = DISTANCE_TOLERANCE_CM
+    /** 与 StrabismusLab V40 归档采集一致，距离在 31 到 35 cm 内稳定后开始。 */
+    const val DISTANCE_TOLERANCE_CM = 2f
+    const val DISTANCE_HOLD_MS = 600L
     /** 对齐 StrabismusLab 64 码元 × 125 ms = 8 秒对称上下双灯编码。 */
     const val FIXATION_SECONDS = 8
-    /** 较近距离在窄屏上也能提供较大的视角。 */
-    const val PURSUIT_DISTANCE_CM = 25f
     const val PURSUIT_SECONDS = 22
 
     /**
@@ -112,7 +109,7 @@ object StrabismusProtocol {
     const val FAR_SETTLE_MS = 1_500L
     const val FAR_TARGET_M = 6
 
-    fun farCameraDistanceOk(distanceCm: Float) =
+    fun cameraDistanceOk(distanceCm: Float) =
         distanceCm in (DISTANCE_CM - DISTANCE_TOLERANCE_CM)..(DISTANCE_CM + DISTANCE_TOLERANCE_CM)
     /** 手机放低到视线下方，相机看到的头部俯仰会比正对时大：看远时放宽到 20°（其余任务 10°）。 */
     const val FAR_PITCH_LIMIT_DEG = 20f
@@ -155,7 +152,7 @@ object StrabismusProtocol {
     const val PURSUIT_AMPLITUDE_DEG = 10f
 
     fun pursuitDisplayDistance(measuredCm: Float) =
-        measuredCm.takeIf { it.isFinite() && it > 0f } ?: PURSUIT_DISTANCE_CM
+        measuredCm.takeIf { it.isFinite() && it > 0f } ?: DISTANCE_CM
 
     /** 有效画布边缘距中心的最大可显示视角。 */
     fun pursuitDisplayLimit(halfSpanMm: Float, distanceCm: Float): Float =

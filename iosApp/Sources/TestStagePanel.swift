@@ -20,15 +20,22 @@ struct TestDistanceBanner: View {
     private var tolerance: Double { runtime.number("distanceToleranceCm") }
     private var monocularEye: String { runtime.string("monocularEye") }
     private var known: Bool {
-        distance.isFinite && distance > 0 && (runtime.bool("faceDetected") || runtime.string("phase") == "NEAR_VISION" || runtime.string("phase") == "PUSH_UP" || runtime.string("phase") == "COVER")
+        let oneEye = !runtime.bool("guidePending") && ["NEAR_VISION", "PUSH_UP", "COVER"].contains(runtime.string("phase"))
+        return distance.isFinite && distance > 0 && (runtime.bool("faceDetected") || oneEye)
     }
     private var close: Bool { known && !moving && distance < target - tolerance }
     private var far: Bool { known && !moving && distance > target + tolerance }
+    private var confirming: Bool { runtime.alignmentBlocked && known && !close && !far }
+    private var moveCm: Int {
+        // 眼位需回到目标中心，避免停在边界后稍一移动就丢帧。
+        let margin = runtime.kind == "STRABISMUS" ? 0 : tolerance
+        return max(1, Int((abs(distance - target) - margin).rounded()))
+    }
     private var background: Color {
-        moving ? EyeStyle.primarySoft : !known ? EyeStyle.surfaceVariant : close ? EyeStyle.dangerSoft : far ? EyeStyle.warningSoft : EyeStyle.testReadySoft
+        moving ? EyeStyle.primarySoft : !known || confirming ? EyeStyle.surfaceVariant : close ? EyeStyle.dangerSoft : far ? EyeStyle.warningSoft : EyeStyle.testReadySoft
     }
     private var foreground: Color {
-        moving ? EyeStyle.primaryDark : !known ? EyeStyle.secondary : close ? EyeStyle.testTooClose : far ? EyeStyle.tooFar : EyeStyle.testReady
+        moving ? EyeStyle.primaryDark : !known || confirming ? EyeStyle.secondary : close ? EyeStyle.testTooClose : far ? EyeStyle.tooFar : EyeStyle.testReady
     }
     private var title: String {
         if moving { return "请移动到 \(Int(moveTo.rounded())) 厘米处" }
@@ -37,6 +44,7 @@ struct TestDistanceBanner: View {
             if monocularEye == "LEFT" { return "让左眼对准屏幕" }
             return "请正对屏幕"
         }
+        if confirming { return "确认距离中" }
         return close ? "太近了" : far ? "太远了" : "距离合适"
     }
     private var unknownDetail: String {
@@ -47,13 +55,14 @@ struct TestDistanceBanner: View {
     private var detail: String {
         if moving { return known ? "当前约 \(Int(distance.rounded())) cm，到位后视标自动出现" : unknownDetail }
         if !known { return unknownDetail }
-        if close { return "把手机往远处移约 \(max(1, Int((target - tolerance - distance).rounded()))) cm" }
-        if far { return "把手机往近处移约 \(max(1, Int((distance - target - tolerance).rounded()))) cm" }
+        if close { return "把手机往远处移约 \(moveCm) cm" }
+        if far { return "把手机往近处移约 \(moveCm) cm" }
+        if confirming { return "当前约 \(Int(distance.rounded())) cm" }
         return "约 \(Int(distance.rounded())) cm，保持住"
     }
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: moving ? "arrow.forward" : !known ? "viewfinder" : close ? "arrow.up.right.and.arrow.down.left" : far ? "arrow.down.right.and.arrow.up.left" : "checkmark")
+            Image(systemName: moving ? "arrow.forward" : !known || confirming ? "viewfinder" : close ? "arrow.up.right.and.arrow.down.left" : far ? "arrow.down.right.and.arrow.up.left" : "checkmark")
                 .font(.system(size: 24, weight: .semibold)).frame(width: 28)
                 .contentTransition(.opacity)
             VStack(alignment: .leading, spacing: 2) {

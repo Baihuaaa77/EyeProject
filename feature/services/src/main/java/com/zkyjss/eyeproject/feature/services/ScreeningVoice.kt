@@ -226,7 +226,25 @@ internal class ScreeningVoice(context: Context) {
     }
 }
 
-private class SpokenMemory { var lastWasDistance = false; var lastWasMove = false; var lastBase = "" }
+/** 语音可以在容差外留出静默带，只有真正回到合格区间才肯定到位。 */
+internal class SpokenMemory {
+    private var awaitingReturn = false
+    private var lastBase = ""
+
+    fun next(base: String, distance: DistanceStatus?, reminder: String?): String {
+        if (distance == null || distance.zone == DistanceZone.MOVE_TO) awaitingReturn = false
+        if (reminder != null) {
+            awaitingReturn = distance != null && distance.zone != DistanceZone.MOVE_TO
+            return reminder
+        }
+        if (distance?.zone == DistanceZone.SETTLING) return ""
+        val returned = awaitingReturn && distance?.zone == DistanceZone.OK
+        if (returned) awaitingReturn = false
+        val instruction = if (base == lastBase) "" else base
+        lastBase = base
+        return if (returned) SpokenPrompts.DISTANCE_OK + instruction else instruction
+    }
+}
 
 /**
  * 播报当前提示。距离偏离时优先提醒，持续偏离每 6 秒换一种说法再提醒；回到合适距离先说一句肯定，
@@ -235,28 +253,24 @@ private class SpokenMemory { var lastWasDistance = false; var lastWasMove = fals
  * 否则会反复听到「好，就保持这个距离」。
  */
 @Composable
-internal fun SpeakTestPrompts(voice: ScreeningVoice, enabled: Boolean, base: String, offDistance: DistanceStatus?) {
+internal fun SpeakTestPrompts(
+    voice: ScreeningVoice, enabled: Boolean, base: String, distance: DistanceStatus?,
+    allowDistanceReminder: Boolean = true,
+) {
     val owner = LocalLifecycleOwner.current
-    val memory = remember { SpokenMemory() }
+    val offDistance = distance?.takeIf { allowDistanceReminder && it.clearlyOff() }
     val prompt = offDistance?.spoken ?: base
-    LaunchedEffect(prompt, enabled) {
+    val memory = remember(enabled, prompt.isBlank()) { SpokenMemory() }
+    LaunchedEffect(prompt, enabled, distance?.zone, offDistance != null) {
         if (!enabled || prompt.isBlank()) { voice.stop(); return@LaunchedEffect }
+        if (distance?.zone == DistanceZone.SETTLING) return@LaunchedEffect
         delay(650)
         // 让正在说的一句说完再开口：提醒频繁变化时逐句打断，听起来断断续续、很不自然。
         // 距离提醒除外，需要及时。
         if (offDistance == null) withTimeoutOrNull(6_000) { while (voice.talking()) delay(100) }
         val foreground = { owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
-        val moving = offDistance?.zone == DistanceZone.MOVE_TO
-        val text = when {
-            offDistance != null -> prompt
-            memory.lastWasDistance -> SpokenPrompts.DISTANCE_OK + if (base != memory.lastBase) base else ""
-            memory.lastWasMove && base == memory.lastBase -> ""
-            else -> base
-        }
+        val text = memory.next(base, distance, offDistance?.spoken)
         if (foreground() && text.isNotEmpty()) voice.speak(text)
-        memory.lastWasDistance = offDistance != null && !moving
-        memory.lastWasMove = moving
-        if (offDistance == null) memory.lastBase = base
         var repeat = 1
         while (offDistance != null) {
             delay(6_000)

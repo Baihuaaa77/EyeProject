@@ -41,7 +41,7 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
     fun startFarCountdown() {
         with(host) {
             val s = _state.value
-            if (s.step != ScreeningStep.FAR_FIXATION || s.guidePending || s.stabilityInterrupted || !s.farWaiting) return
+            if (s.step != ScreeningStep.FAR_FIXATION || s.guidePending || s.stabilityInterrupted || !s.farWaiting || !alignmentReady()) return
             stepStartMs = platform.nowMs()
             farSymStartMs = stepStartMs
             farSymFrames.clear(); farSymTicks.clear()

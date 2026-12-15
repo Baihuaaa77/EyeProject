@@ -29,8 +29,8 @@ internal class StrabismusStability {
             clear(); return StabilityReading(ready = true)
         }
         if (step != phase) { clear(); step = phase }
-        val targetCm = if (phase == ScreeningStep.PURSUIT) StrabismusProtocol.PURSUIT_DISTANCE_CM else StrabismusProtocol.DISTANCE_CM
-        val distanceGood = distance.isFinite() && abs(distance - targetCm) <= StrabismusProtocol.DISTANCE_GATE_CM
+        val targetCm = StrabismusProtocol.DISTANCE_CM
+        val distanceGood = StrabismusProtocol.cameraDistanceOk(distance)
         val validPositions = positions.filter { it.width.isFinite() && it.width>0 && it.x.isFinite() && it.y.isFinite() }
         if (distanceGood && poseGood) validPositions.forEach { if (it.eye !in anchors) anchors[it.eye] = it }
         val differences = validPositions.mapNotNull { current -> anchors[current.eye]?.let { base ->

@@ -117,8 +117,9 @@ class CoverDetectorTest {
     private suspend fun TestScope.readyCoverSession(): Session {
         val session = cameraSession(ScreeningKind.STRABISMUS)
         val engine = session.engine
-        feedFor(session, face(), 600L)
+        feedFor(session, face(), 800L)
         engine.startCover(); engine.confirmGuide()
+        assertFalse(engine.state.value.guidePending)
         assertFalse(engine.state.value.reflectionPreparing)
         feedFor(session, face(), 600L)
         return session
@@ -133,6 +134,59 @@ class CoverDetectorTest {
         leftEye = face.leftEye?.copy(irisDiameterPx = irisPx),
         rightEye = face.rightEye?.copy(irisDiameterPx = irisPx),
     )
+
+    @Test fun recheckDistanceAfterInstructionsAndBeforeFarCountdown() = runTest {
+        val session = cameraSession(ScreeningKind.STRABISMUS)
+        val engine = session.engine
+        engine._state.value = engine.state.value.copy(step = ScreeningStep.ENVIRONMENT)
+        fun at(cm: Float) = atDistance(face(), 400f * 1.17f / cm)
+        feedFor(session, at(37.67f), 1_000)
+        engine.begin()
+        assertEquals(ScreeningStep.ENVIRONMENT, engine.state.value.step)
+        assertEquals("手机拿近至33cm", engine.state.value.alignmentDistanceCue())
+        feedFor(session, at(33f), 900)
+        engine.begin()
+        assertTrue(engine.state.value.guidePending)
+        feedFor(session, at(37.67f), 400)
+        engine.confirmGuide()
+        assertTrue(engine.state.value.guidePending)
+        assertNull(engine.diagnostics.sessionId)
+        feedFor(session, at(33f), 900)
+        engine.confirmGuide()
+        assertFalse(engine.state.value.guidePending)
+        feedFor(session, at(33f), 8_100)
+        assertEquals(ScreeningStep.FAR_FIXATION, engine.state.value.step)
+        feedFor(session, at(38.52f), 400)
+        engine.confirmGuide()
+        engine.startFarCountdown()
+        assertTrue(engine.state.value.farWaiting)
+        assertEquals(0L, engine.farSymStartMs)
+        feedFor(session, at(33f), 900)
+        engine.startFarCountdown()
+        assertFalse(engine.state.value.farWaiting)
+        assertTrue(engine.farSymStartMs > 0L)
+        feedFor(session, at(38.52f), 1_300)
+        assertTrue(engine.state.value.stabilityInterrupted)
+        assertFalse(engine.state.value.stabilityReady)
+        engine.close()
+    }
+
+    @Test fun coverGuideRequiresCurrentFramesEvenAfterSuccessfulFarFixation() = runTest {
+        val session = cameraSession(ScreeningKind.STRABISMUS)
+        val engine = session.engine
+        feedFor(session, face(), 800)
+        engine.startCover()
+        advanceTimeBy(900)
+        engine.confirmGuide()
+        assertTrue(engine.state.value.guidePending)
+        feedFor(session, face(), 400)
+        engine.confirmGuide()
+        assertTrue(engine.state.value.guidePending)
+        feedFor(session, face(), 400)
+        engine.confirmGuide()
+        assertFalse(engine.state.value.guidePending)
+        engine.close()
+    }
 
     @Test fun presbyopiaRequiresTheCorrectCoverAndDiscardsAnExposedOptotype() = runTest {
         val session = cameraSession(ScreeningKind.PRESBYOPIA)
@@ -264,7 +318,7 @@ class CoverDetectorTest {
         assertTrue(session.engine.state.value.coverMarks.isEmpty())
         assertEquals(ScreeningStep.COVER, session.engine.state.value.step)
         assertTrue(session.engine.totalFrames < framesBeforeRetry, "重新识别不能残留本段旧质量计数")
-        assertEquals(6, session.engine.totalFrames, "重新识别应回到进入动态遮盖前的帧计数")
+        assertEquals(8, session.engine.totalFrames, "重新识别应回到进入动态遮盖前的八帧")
         feedFor(session, face(), 1_000L)
         feedFor(session, face(right = 0f, rightClosed = true), 1_200L)
         assertEquals(1, session.engine.state.value.coverMarks.size)
@@ -343,7 +397,7 @@ class CoverDetectorTest {
             val now = platform.nowMs()
             onFrame!!(FaceLandmarkFrame(listOf(sample), 400, 400, now, 0L, 10f, 150f, now))
         }
-        repeat(6) { feed(face()); advanceTimeBy(100); runCurrent() }
+        repeat(8) { feed(face()); advanceTimeBy(100); runCurrent() }
         engine.startCover(); engine.confirmGuide(); engine.markCover()
         assertTrue(engine.state.value.coverMarks.isEmpty(), "点屏幕不再冒充遮盖")
         repeat(6) { feed(face()); advanceTimeBy(100); runCurrent() }

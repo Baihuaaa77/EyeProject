@@ -29,6 +29,44 @@ final class EyeRuntime: ObservableObject {
     private var isForeground = true
     private var settingsPresented = false
     private var exitConfirmationPresented = false
+    private var calibratingDistance = false
+
+    // 眼位校准与准备使用同一个目标距离，其他自测沿用 40 cm 尺量基准。
+    var calibrationDistanceCm: Double { kind == "STRABISMUS" ? number("targetDistanceCm") : 40 }
+
+    // 准备、教程与看远等待共用引擎的就位判定。校准时按尺量距离操作，暂停测试语音。
+    var alignmentBlocked: Bool {
+        bool("alignmentDistanceRequired") && !bool("alignmentDistanceReady")
+    }
+    var alignmentCue: String {
+        let cue = string("alignmentDistanceCue")
+        return cue.isEmpty ? "请正对手机" : cue
+    }
+    /// 只在引擎本就拒绝开始的页面替换按钮标题。干眼热身示范不要求先测到距离。
+    var distanceActionCue: String? {
+        if alignmentBlocked { return alignmentCue }
+        guard kind == "DRY_EYE", ["Setup", "FormalGuide"].contains(string("phase")),
+              !bool("gateReady") else { return nil }
+        let cm = number("distanceCm")
+        guard bool("faceDetected"), cm.isFinite, cm > 0 else { return "请正对手机" }
+        let target = number("targetDistanceCm")
+        let tolerance = number("distanceToleranceCm")
+        guard target > 0, tolerance > 0 else { return "请稍等" }
+        if cm > target + tolerance { return "手机拿近至\(Int(target))cm" }
+        if cm < target - tolerance { return "手机拿远至\(Int(target))cm" }
+        return "请稍等"
+    }
+
+    func setDistanceCalibration(_ active: Bool) {
+        guard calibratingDistance != active else { return }
+        calibratingDistance = active
+        promptWork?.cancel()
+        voice.stop()
+        lastPrompt = ""
+        lastWasDistance = false
+        lastWasMove = false
+    }
+
     private var gestureActive = false
     private var gestureGeneration = 0
     @Published var voiceAnswersForThisTest = false
@@ -159,6 +197,7 @@ final class EyeRuntime: ObservableObject {
     }
     /// 与安卓同一套播报：距离偏离优先，持续偏离每 6 秒换一种说法；回到合适距离先肯定一句，主提示有变化再接着说。
     private func speakPrompts() {
+        guard !calibratingDistance else { return }
         let phase = string("phase")
         let coverCue = string("presbyopiaCoverHint")
         let aligning = !bool("guidePending") && !coverCue.isEmpty &&
@@ -167,7 +206,9 @@ final class EyeRuntime: ObservableObject {
         // 选人页不播报：页面标题已写明（与安卓一致）
         if phase == "Profile" || phase == "PROFILE" { base = "" }
         else if phase == "Setup" || phase == "ENVIRONMENT" {
-            base = kind == "STRABISMUS" ? "请正对屏幕，保持三十三厘米。" : "请正对屏幕，保持四十厘米。"
+            base = kind == "STRABISMUS" ? alignmentCue : "请正对屏幕，保持四十厘米。"
+        } else if kind == "STRABISMUS" && bool("guidePending") {
+            base = phase == "FAR_FIXATION" ? ScreeningInstructions.shared.farTarget : string("guideText")
         } else if bool("stabilityInterrupted") {
             base = string("instruction")
         } else if bool("calibrationPaused") {
@@ -191,12 +232,13 @@ final class EyeRuntime: ObservableObject {
         let zone: Int32 = aligning && detectedZone >= 2 ? 0 : detectedZone
         // 换目标距离途中：67 cm 同步播报可选跳过提示；其余距离播报「请移动到 xx 厘米处」
         let moveTo = (state["distanceMoveToCm"] as? NSNumber)?.intValue
-        let distanceText = moveTo.map { cm in
+        let movePrompt = moveTo.map { cm in
             (phase == "DISTANCE_CURVE" && cm >= 60)
                 ? "请移动到 \(cm) 厘米处。如果手臂够不到，可以点击下方跳过，直接测五十和三十三厘米。"
                 : "请移动到 \(cm) 厘米处。"
         }
-            ?? (zone != 0 ? controller.distancePrompt(zone: zone, count: 0) : nil)
+        let distanceText = alignmentBlocked ? alignmentCue :
+            (movePrompt ?? (zone != 0 ? controller.distancePrompt(zone: zone, count: 0) : nil))
         let prompt = distanceText ?? base
         if !prompt.isEmpty && prompt != lastPrompt {
             lastPrompt = prompt; promptWork?.cancel()
@@ -204,9 +246,9 @@ final class EyeRuntime: ObservableObject {
             let isMove = moveTo != nil
             // 「请移动到 xx 厘米处」到位后不说肯定（提示音代替），主提示没变也不重读：远近切换每题都换距离
             if !isDistance && lastWasMove && base == lastBase { lastWasMove = false; return }
-            let text = isDistance ? prompt
-                : lastWasDistance ? controller.distanceOkPrompt + (base != lastBase ? base : "") : base
-            schedule(text, interrupt: isDistance) { [weak self] in
+            // 语音缓冲区只用来防止反复提醒。没有测距或尚未真正达标时不能肯定距离。
+            let confirm = lastWasDistance && kind != "STRABISMUS" && !bool("guidePending") && bool("distanceInRange")
+            schedule(prompt, interrupt: isDistance, confirmDistance: !isDistance && confirm) { [weak self] in
                 guard let self = self else { return }
                 self.lastWasDistance = isDistance && !isMove
                 self.lastWasMove = isMove
@@ -214,16 +256,20 @@ final class EyeRuntime: ObservableObject {
             }
         } else if let current = distanceText, lastWasDistance || lastWasMove, Date().timeIntervalSince(lastDistanceAt) >= 6 {
             lastDistanceAt = Date()
-            if let again = moveTo != nil ? Optional(current) : controller.distancePrompt(zone: zone, count: Int32(distanceRepeat)) {
+            if let again = (alignmentBlocked || moveTo != nil) ? Optional(current) : controller.distancePrompt(zone: zone, count: Int32(distanceRepeat)) {
                 distanceRepeat += 1; schedule(again, delay: 0) {}
             }
         }
     }
     /// 状态稳定 650 ms 后才开口，避免测距波动不断打断；后台、设置菜单期间不播报。
-    private func schedule(_ text: String, delay: Double = 0.65, interrupt: Bool = true, spoken: @escaping () -> Void) {
+    private func schedule(_ prompt: String, delay: Double = 0.65, interrupt: Bool = true,
+                          confirmDistance: Bool = false, spoken: @escaping () -> Void) {
         promptWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self = self, self.isForeground, !self.closed, !self.settingsPresented else { return }
+            guard let self = self, self.isForeground, !self.closed, !self.settingsPresented, !self.calibratingDistance else { return }
+            // 等待期间可能移出有效范围，开口前再核对一次。
+            let confirm = confirmDistance && self.bool("distanceInRange") && !self.bool("guidePending")
+            let text = confirm ? self.controller.distanceOkPrompt + (prompt != self.lastBase ? prompt : "") : prompt
             self.voice.speak(self.controller.speechText(text: text), interrupt: interrupt); spoken()
         }
         promptWork = work; DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)

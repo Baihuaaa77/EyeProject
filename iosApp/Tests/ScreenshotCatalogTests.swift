@@ -134,6 +134,8 @@ final class ScreenshotCatalogTests: XCTestCase {
             try await testShot("75b-眼位-恢复后重做本段", "STRABISMUS", "FIXATION", dark,
                 values: ["distanceCm": 33,"distanceZone": 0,"stabilityInterrupted": true,"stabilityReason": "距离与位置已稳定，请重新开始本段","stabilityReady": true])
             try await testShot("76-眼位-看远准备", "STRABISMUS", "FAR_FIXATION", dark, values: ["farWaiting": true])
+            try await testShot("76a-眼位-看远距离偏远", "STRABISMUS", "FAR_FIXATION", dark,
+                values: ["farWaiting": true, "distanceCm": 38.52])
             try await testShot("77-眼位-看远计时", "STRABISMUS", "FAR_FIXATION", dark, values: ["farWaiting": false, "secondsLeft": 7])
             for selfCover in [false, true] {
                 try await testShot("78-眼位-交替遮盖演示-\(selfCover ? "自行遮眼" : "协助者")", "STRABISMUS", "COVER", dark,
@@ -211,6 +213,24 @@ final class ScreenshotCatalogTests: XCTestCase {
             runtime.state["targetDistanceCm"] = 0
         }
         runtime.state.merge(values, uniquingKeysWith: { _, new in new })
+        if kind == "STRABISMUS" {
+            runtime.state["distanceToleranceCm"] = 2.0
+            let guide = runtime.bool("guidePending") && ["FIXATION", "COVER", "PURSUIT"].contains(phase)
+            runtime.state["alignmentDistanceRequired"] = phase == "ENVIRONMENT" || guide || runtime.bool("farWaiting")
+            let cm = runtime.number("distanceCm")
+            let seen = runtime.bool("faceDetected") && cm > 0
+            runtime.state["alignmentDistanceReady"] = seen && abs(cm - target) <= 2
+            runtime.state["alignmentDistanceCue"] = !seen ? "请正对手机" : runtime.bool("alignmentDistanceReady") ? "距离合适" :
+                (cm > target ? "手机拿近至\(Int(target))cm" : "手机拿远至\(Int(target))cm")
+        }
+        if kind == "PRESBYOPIA" { runtime.state["distanceToleranceCm"] = 4.0 }
+        let current = runtime.number("distanceCm")
+        let goal = runtime.number("targetDistanceCm")
+        let inRange = current > 0 && goal > 0 && abs(current - goal) <= runtime.number("distanceToleranceCm")
+        runtime.state["distanceInRange"] = runtime.bool("faceDetected") && inRange
+        if kind == "DRY_EYE" && (phase == "Setup" || phase == "FormalGuide") {
+            runtime.state["gateReady"] = runtime.bool("distanceInRange")
+        }
         return runtime
     }
 

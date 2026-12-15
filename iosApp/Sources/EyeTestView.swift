@@ -141,6 +141,7 @@ struct EyeTestView: View {
                 runtime.close(); UIApplication.shared.isIdleTimerDisabled = previousIdleDisabled
                 if let value = brightness { UIScreen.main.brightness = value }
             }
+            .onChange(of: calibratingDistance) { runtime.setDistanceCalibration($0) }
             .onChange(of: phase) { _ in
                 calibratingDistance = false
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to: nil,from: nil,for: nil)
@@ -182,7 +183,7 @@ struct EyeTestView: View {
                         .buttonStyle(EyeButtonStyle()).disabled(!runtime.bool("stabilityReady"))
                     Button("重新开始整个测试") { runtime.act("restart") }.buttonStyle(EyeButtonStyle(role: .secondary))
                 } else if runtime.bool("farWaiting") {
-                    Button("已在看远处，开始（8 秒）") { runtime.act("farStart") }.buttonStyle(EyeButtonStyle())
+                    distanceButton("已在看远处，开始（8 秒）") { runtime.act("farStart") }
                 } else if runtime.bool("coverRetryAvailable") {
                     Button("已做好动作，继续") { runtime.act("cover") }.buttonStyle(EyeButtonStyle())
                     Button("重新识别本段") { runtime.act("retryCover") }.buttonStyle(EyeButtonStyle(role: .secondary))
@@ -316,10 +317,10 @@ struct EyeTestView: View {
     @ViewBuilder private func stepContent(_ step: PreparationStep) -> some View {
         switch step {
         case .setup:
-            let target = runtime.kind == "STRABISMUS" ? 33 : 40
+            let target = Int(runtime.calibrationDistanceCm)
             Text(runtime.kind == "DRY_EYE" ? ScreeningInstructions.shared.countdownCue : "保持\(target)cm")
                 .font(EyeStyle.title).multilineTextAlignment(.center)
-            HeadAlignmentGuideView(runtime: runtime)
+            HeadAlignmentGuideView(runtime: runtime, setup: true)
             currentDistance
         case .colorSetup:
             TestStepCue(symbol: "sun.max", text: "在明亮处测试")
@@ -327,8 +328,8 @@ struct EyeTestView: View {
                 .foregroundStyle(EyeStyle.secondary).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         case .calibration:
-            Text("用尺确认眼睛距手机40cm").font(EyeStyle.title).multilineTextAlignment(.center)
-            HeadAlignmentGuideView(runtime: runtime)
+            Text("用尺确认眼睛距手机\(Int(runtime.calibrationDistanceCm))cm").font(EyeStyle.title).multilineTextAlignment(.center)
+            HeadAlignmentGuideView(runtime: runtime, setup: true)
             currentDistance
         case .practice:
             TestGuideView(motion: .acuity, title: "视标练习 · 约 \(ScreeningInstructions.shared.practiceDuration)",
@@ -372,6 +373,13 @@ struct EyeTestView: View {
         }
     }
 
+    private func distanceButton(_ title: String, action: @escaping () -> Void) -> some View {
+        let cue = runtime.distanceActionCue
+        return Button(cue ?? title, action: action)
+            .buttonStyle(EyeButtonStyle())
+            .disabled(cue != nil)
+    }
+
     @ViewBuilder private func stepActions(_ step: PreparationStep) -> some View {
         switch step {
         case .setup:
@@ -383,28 +391,30 @@ struct EyeTestView: View {
                     Text("测距校准").frame(minHeight: 44).contentShape(Rectangle())
                 }
             }.font(EyeStyle.body)
-            Button("开始测试") { runtime.act("begin") }.buttonStyle(EyeButtonStyle())
+            distanceButton("开始测试") { runtime.act("begin") }
         case .colorSetup:
             Button("先练一张") { EyeHaptics.tap(); runtime.act("colorStart") }.buttonStyle(EyeButtonStyle())
         case .calibration:
             let measured = runtime.number("distanceCm")
-            Button("确认40cm，校准测距") {
-                guard measured > 10 && measured < 100 else { return }
-                runtime.camera.distanceScale *= Float(40 / measured)
+            let target = runtime.calibrationDistanceCm
+            Button("确认\(Int(target))cm，校准测距") {
+                guard target > 0, measured > 10 && measured < 100 else { return }
+                runtime.camera.distanceScale *= Float(target / measured)
+                runtime.act("distanceCalibrated")
                 UserDefaults.standard.set(true, forKey: "eye.distanceCalibrated")
                 calibratingDistance = false
-            }.buttonStyle(EyeButtonStyle()).disabled(!(measured > 10 && measured < 100))
+            }.buttonStyle(EyeButtonStyle()).disabled(!(target > 0 && measured > 10 && measured < 100))
             Button("取消") { calibratingDistance = false }.buttonStyle(EyeButtonStyle(role: .secondary))
         case .practice:
             Button("准备好了") { runtime.act("practice") }.buttonStyle(EyeButtonStyle())
         case .formal:
-            Button("开始正式测试") { runtime.act("formal") }.buttonStyle(EyeButtonStyle())
+            distanceButton("开始正式测试") { runtime.act("formal") }
         case .openCue:
             Button("我明白了") { EyeHaptics.tap(); runtime.act("confirmOpenCue") }.buttonStyle(EyeButtonStyle())
         case .glasses:
             Button(runtime.string("glassesButton")) { runtime.act("glassesConfirmed") }.buttonStyle(EyeButtonStyle())
         case .guide:
-            Button("准备好了") { runtime.act("guide") }.buttonStyle(EyeButtonStyle())
+            distanceButton("准备好了") { runtime.act("guide") }
             if phase == "FLIPPER" {
                 Button("跳过，查看结果") { runtime.act("skipFlipper") }.buttonStyle(EyeButtonStyle(role: .secondary))
             }
@@ -431,7 +441,7 @@ struct EyeTestView: View {
             FarFixationPanel(seconds: Int(runtime.number("secondsLeft")), meters: meters, waiting: waiting)
             StageCaption(text: waiting ? "看远处 · 准备" : "剩余 \(Int(runtime.number("secondsLeft"))) 秒")
             if waiting {
-                Button("已在看 \(meters) 米外的目标，开始") { EyeHaptics.tap(); runtime.act("farStart") }.buttonStyle(EyeButtonStyle())
+                distanceButton("已在看 \(meters) 米外的目标，开始") { EyeHaptics.tap(); runtime.act("farStart") }
             }
         } else if phase == "FIXATION" || phase == "COVER" || phase == "PURSUIT" {
             GazeTargetView(runtime: runtime, pixelsPerMm: pixelsPerMm)
@@ -1003,10 +1013,15 @@ private struct SymmetricFovealReticleView: View {
 struct HeadAndShoulders: Shape {
     static let previewAspect: CGFloat = 7.0 / 6.0
     static let maxWidth: CGFloat = 420
+    var targetCm: CGFloat = 40
+    // 取景按宽度裁切。近距离时同时增高预览与放宽头部，肩线不超出画面。
+    private var scale: CGFloat { targetCm > 0 ? min(1.3, max(1, 40 / targetCm)) : 1 }
+    var aspect: CGFloat { Self.previewAspect / scale }
 
     func path(in rect: CGRect) -> Path {
         func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.midX + x * rect.width, y: rect.minY + y * rect.height)
+            let scaledX = min(0.47, max(-0.47, x * scale))
+            return CGPoint(x: rect.midX + scaledX * rect.width, y: rect.minY + y * rect.height)
         }
         var path = Path()
         path.move(to: point(-0.47, 1.03))
@@ -1026,6 +1041,7 @@ struct HeadAndShoulders: Shape {
 
 struct HeadAlignmentGuideView: View {
     @ObservedObject var runtime: EyeRuntime
+    var setup = false
     var yawLimit: Double = 20
     var pitchLimit: Double = 20
 
@@ -1041,12 +1057,14 @@ struct HeadAlignmentGuideView: View {
         guard let fx = faceCenterX, let fy = faceCenterY else { return false }
         let centered = abs(fx - 0.5) <= 0.24 && abs(fy - 0.5) <= 0.24
         let poseOk = abs(yaw ?? 0) <= yawLimit && abs(pitch ?? 0) <= pitchLimit && abs(roll ?? 0) <= 18
-        return centered && poseOk && coverReady
+        let distanceReady = runtime.bool(runtime.kind == "STRABISMUS" ? "alignmentDistanceReady" : "distanceInRange")
+        return centered && poseOk && coverReady && (!setup || distanceReady)
     }
 
     var body: some View {
+        let outline = HeadAndShoulders(targetCm: setup ? CGFloat(runtime.calibrationDistanceCm) : 40)
         Rectangle().fill(EyeStyle.ink)
-            .aspectRatio(HeadAndShoulders.previewAspect, contentMode: .fit)
+            .aspectRatio(outline.aspect, contentMode: .fit)
             .frame(maxWidth: HeadAndShoulders.maxWidth)
             .overlay { LivePreview(view: runtime.previewView) }
             .overlay(alignment: .bottom) {
@@ -1054,7 +1072,7 @@ struct HeadAlignmentGuideView: View {
                     .frame(height: 88)
             }
             .overlay {
-                HeadAndShoulders()
+                outline
                     .stroke(aligned ? EyeStyle.testReady : EyeStyle.text,
                             style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [8, 6]))
                     .shadow(color: EyeStyle.ink.opacity(0.6), radius: 2)
