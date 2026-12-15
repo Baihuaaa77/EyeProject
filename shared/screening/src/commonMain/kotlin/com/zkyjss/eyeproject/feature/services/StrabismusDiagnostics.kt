@@ -59,15 +59,21 @@ internal class StrabismusDiagnostics(private val platform: ScreeningPlatform) {
         val rejected = buildList {
             if (face == null) add("未检测到单张人脸")
             if (face?.leftEye == null || face.rightEye == null) add("双眼关键点不完整")
-            if (state.distanceCm !in 20f..55f) add("距离不可用或超范围")
+            if (!state.guidePending && !state.farWaiting && !StrabismusProtocol.cameraDistanceOk(state.distanceCm)) {
+                val phase = when (state.step) {
+                    ScreeningStep.FIXATION -> "看近"
+                    ScreeningStep.FAR_FIXATION -> "看远"
+                    ScreeningStep.COVER -> "遮盖"
+                    ScreeningStep.PURSUIT -> "追踪"
+                    else -> ""
+                }
+                add("${phase}手机距离超出 ${StrabismusProtocol.DISTANCE_CM.toInt()}±${StrabismusProtocol.DISTANCE_TOLERANCE_CM.toInt()} 厘米")
+            }
             if (pose == null) add("头姿不可用")
             if (pose != null && (abs(pose.yawDeg) > 25f || abs(pose.pitchDeg) > (if (state.step == ScreeningStep.FAR_FIXATION) 30f else 25f) || abs(pose.rollDeg) > 20f)) add("头姿偏离")
             if ((state.step == ScreeningStep.FIXATION || state.step == ScreeningStep.FAR_FIXATION) &&
                 !state.farWaiting && !state.guidePending) {
                 if (opticalTime == null) add("相机源帧时间不可用，跳过双灯解码")
-                if (!StrabismusProtocol.farCameraDistanceOk(state.distanceCm)) {
-                    add(if (state.step == ScreeningStep.FAR_FIXATION) "看远手机距离超出 33±5 厘米" else "看近手机距离超出 33±5 厘米")
-                }
             }
             if (!valid) add("采样质量门控未通过")
             if (inputLeft == null && inputRight == null) add("无可用的睁眼虹膜位置")

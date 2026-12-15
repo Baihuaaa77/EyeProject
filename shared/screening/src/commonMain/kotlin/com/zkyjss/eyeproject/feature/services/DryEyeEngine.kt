@@ -114,10 +114,18 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
 
     // region 相机
 
+    internal fun resetDistance() {
+        distanceTracker.clear()
+        lastDistanceCm = 0f
+        eyesVisible = false
+        _uiState.update { it.copy(gateReady = false, faceDetected = false, distanceCm = 0f) }
+    }
+
     /** 与首页共享帧流，退出时仅释放本页持有的相机。 */
     fun startMonitoring() {
         if (cameraAttached) return
         cameraAttached = true; lastFrameMs = 0L
+        resetDistance()
         blinkDetector.reset()
         blinkDetector.onBlink = { blinkEvents.add(platform.nowMs()) }
         platform.startLight { lux -> _uiState.update { it.copy(lux = lux) } }
@@ -640,7 +648,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         val pose = face?.headPose
         headTurned = pose != null && (abs(pose.yawDeg) > HEAD_LIMIT_DEG || abs(pose.pitchDeg) > HEAD_LIMIT_DEG)
         eyesVisible = eyesDetected
-        // 与老视/斜视相同的 1 秒稳健平滑，抑制虹膜关键点逐帧跳动造成的距离抖动
+        // 与老视相同的 1 秒稳健平滑，抑制虹膜关键点逐帧跳动造成的距离抖动
         val now0 = platform.nowMs()
         if (distanceCm > 0f) distanceTracker.add(now0, distanceCm)
         distanceCm = if (eyesDetected) distanceTracker.estimate(now0)?.distanceCm ?: distanceCm else 0f

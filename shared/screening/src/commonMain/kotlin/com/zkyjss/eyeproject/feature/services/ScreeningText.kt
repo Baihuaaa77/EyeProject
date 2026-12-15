@@ -75,7 +75,7 @@ fun guideCue(step: ScreeningStep) = when (step) {
     ScreeningStep.FIXATION -> "手机离眼约 ${StrabismusProtocol.DISTANCE_CM.toInt()} cm，盯住中央萤火虫。灯光闪烁时保持不动。"
     ScreeningStep.FAR_FIXATION -> "手机离眼约 ${StrabismusProtocol.DISTANCE_CM.toInt()} cm，略低于视线。${ScreeningInstructions.farTarget}，${ScreeningInstructions.farHold}。"
     ScreeningStep.COVER -> ScreeningInstructions.coverCue
-    ScreeningStep.PURSUIT -> "把手机移到约 25 厘米并固定，只用眼睛跟随圆点"
+    ScreeningStep.PURSUIT -> "手机保持${StrabismusProtocol.DISTANCE_CM.toInt()}cm，只用眼睛跟随圆点"
     else -> "正对屏幕，保持光线均匀"
 }
 

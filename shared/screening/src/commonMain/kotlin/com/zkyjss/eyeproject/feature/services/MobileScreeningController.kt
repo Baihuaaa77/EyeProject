@@ -9,7 +9,7 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
 /**
- * 苹果相机每帧给出的内参焦距随对焦、防抖有千分之几的抖动；只有超过 2% 的变化（换镜头、测距校准）
+ * 苹果相机每帧给出的内参焦距随对焦、防抖有千分之几的抖动；只有超过 2% 的自然变化（如换镜头）
  * 才视为新的相机标定。否则每帧都会清空测距窗口，近视力题永远凑不够稳定样本而拒收作答。
  */
 internal fun focalChanged(current: Float, next: Float): Boolean =
@@ -45,6 +45,7 @@ class MobileScreeningController(
         override fun epochMs() = SharedClock.epochMs()
         override fun cameraGeometry(width: Int,height: Int) = CameraGeometry(width,height,focalPx,cameraVersion)
         override fun startCamera(onFrame: (FaceLandmarkFrame) -> Unit,onError: (Throwable) -> Unit) {
+            focalPx = 0f
             captureStartedMs = nowMs(); lastCameraFaceMs = 0L; observedFps = 0f
             cameraFrame = onFrame; cameraError = onError; systemEvent("camera:start")
         }
@@ -150,10 +151,23 @@ class MobileScreeningController(
             "retryCover" -> screening.retryCoverDetection()
             "restartStableStage" -> screening.restartStableStage()
             "farStart" -> screening.startFarCountdown()
-            "extended" -> dry.startExtended()
-            "rest" -> dry.startRestRetest()
+            "extended" -> if (kind == "DRY_EYE" && dry.uiState.value.canExtend) {
+                dry.startMonitoring()
+                dry.startExtended()
+            }
+            "rest" -> if (kind == "DRY_EYE" && dry.uiState.value.canRestRetest) {
+                dry.startMonitoring()
+                dry.startRestRetest()
+            }
+            "distanceCalibrated" -> {
+                // 尺量确认后即使倍率只变了 1% 也要采用新标定，并排除相机队列里已拍好的旧帧。
+                captureStartedMs = platform.nowMs() + 1L
+                focalPx = 0f
+                cameraVersion++
+                if (kind == "DRY_EYE") dry.resetDistance() else screening.resetDistance()
+            }
             "resume" -> dry.resumeFromPause()
-            "restart" -> when (kind) { "DRY_EYE" -> dry.restartAll(); "COLOR_VISION" -> color.restart(); else -> screening.restart() }
+            "restart" -> when (kind) { "DRY_EYE" -> { dry.restartAll(); dry.startMonitoring() }; "COLOR_VISION" -> color.restart(); else -> screening.restart() }
             "colorStart" -> color.start()
             "skipProfile" -> if (kind == "COLOR_VISION") color.skipProfile() else if (display.xdpi > 0) {
                 if (kind == "DRY_EYE") { dry.skipProfile(); dry.startMonitoring() } else { screening.skipProfile(); screening.startCamera() }
@@ -327,14 +341,13 @@ class MobileScreeningController(
                 put("headYawDeg",s.headYawDeg); put("headPitchDeg",s.headPitchDeg); put("headRollDeg",s.headRollDeg)
                 put("restTip",if (s.phase == DryEyePhase.Rest) DryEyeProtocol.restTipFor(s.remainingSeconds) else null)
                 put("paused",s.paused); put("pauseReason",s.pauseReason)
-                val distanceSpeech = s.phase in setOf(DryEyePhase.Setup, DryEyePhase.FormalGuide, DryEyePhase.Countdown,
-                    DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open)
-                put("distanceZone",spokenDistanceZone(s.distanceCm,s.faceDetected,
-                    if (distanceSpeech) DryEyeProtocol.TARGET_DISTANCE_CM to DryEyeProtocol.DISTANCE_TOLERANCE_CM else null))
                 val distanceVisible = s.phase in setOf(DryEyePhase.Setup, DryEyePhase.FormalGuide, DryEyePhase.Countdown,
                     DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open)
+                put("distanceZone",spokenDistanceZone(s.distanceCm,s.faceDetected,
+                    if (distanceVisible) DryEyeProtocol.TARGET_DISTANCE_CM to DryEyeProtocol.DISTANCE_TOLERANCE_CM else null))
                 put("targetDistanceCm",if (distanceVisible) DryEyeProtocol.TARGET_DISTANCE_CM else null)
                 put("distanceToleranceCm",if (distanceVisible) DryEyeProtocol.DISTANCE_TOLERANCE_CM else null)
+                put("distanceInRange", distanceVisible && s.gateReady)
                 put("secondsLeft",s.remainingSeconds); put("trialVisible",s.trialVisible); put("trialId",s.trialId)
                 put("direction",s.direction); put("optotypePx",s.optotypePx); put("savedFile",s.savedFile); put("saveError",s.saveError)
                 put("risk",s.report?.riskLevel?.name); put("findings",RecordArray(s.report?.indicators.orEmpty() + s.report?.abnormal.orEmpty()))
@@ -381,12 +394,24 @@ class MobileScreeningController(
                 val monocularEye = if ((s.step == ScreeningStep.NEAR_VISION && s.visionEye != VisionEye.BOTH) || s.step == ScreeningStep.PUSH_UP) s.visionEye else null
                 put("monocularEye",monocularEye?.name)
                 put("secondsLeft",s.secondsLeft); put("trialVisible",s.trialVisible); put("trialId",s.trialId)
-                put("targetDistanceCm",screeningDistanceTarget(s)?.first)
+                val target = screeningDistanceTarget(s)
+                put("targetDistanceCm", target?.first)
+                if (s.kind == ScreeningKind.STRABISMUS) {
+                    put("alignmentDistanceRequired", s.alignmentDistanceRequired)
+                    put("alignmentDistanceReady", s.alignmentDistanceReady)
+                    put("alignmentDistanceCue", s.alignmentDistanceCue())
+                }
                 put("distanceMoveToCm",s.distanceMoveToCm)
                 // 移动到新目标距离途中由主提示播报「请移动到 xx 厘米处」，不播报太近 / 太远
-                put("distanceZone",if (s.guidePending || s.pausedForBackground || (s.kind != ScreeningKind.STRABISMUS && (s.gazeWarning != null || s.warning != null)) || s.distanceMoveToCm != null) null else spokenDistanceZone(s.distanceCm,
-                    s.faceDetected || (s.step in setOf(ScreeningStep.NEAR_VISION, ScreeningStep.COVER, ScreeningStep.PUSH_UP) && s.distanceCm > 0f),screeningDistanceTarget(s), monocularEye))
-                put("distanceToleranceCm",screeningDistanceTarget(s)?.second)
+                val muteDistance = (s.guidePending && !s.alignmentDistanceRequired) || s.pausedForBackground ||
+                    (s.kind != ScreeningKind.STRABISMUS && (s.gazeWarning != null || s.warning != null)) || s.distanceMoveToCm != null
+                val visible = s.faceDetected || (!s.guidePending &&
+                    s.step in setOf(ScreeningStep.NEAR_VISION, ScreeningStep.COVER, ScreeningStep.PUSH_UP) && s.distanceCm > 0f)
+                put("distanceZone", if (muteDistance) null else spokenDistanceZone(s.distanceCm, visible, target,
+                    monocularEye, extraToleranceCm = if (s.kind == ScreeningKind.STRABISMUS) 0f else 1f))
+                put("distanceToleranceCm", target?.second)
+                put("distanceInRange", visible && target != null && s.distanceMoveToCm == null &&
+                    kotlin.math.abs(s.distanceCm - target.first) <= target.second)
                 put("direction",s.direction); put("optotypePx",s.trialOptotypePx); put("eye",s.visionEye.name)
                 put("nearAwaitingEyeReady",s.nearAwaitingEyeReady); put("pushStage",s.pushStage.name)
                 put("presbyopiaCoverReady", s.presbyopiaCoverReady)

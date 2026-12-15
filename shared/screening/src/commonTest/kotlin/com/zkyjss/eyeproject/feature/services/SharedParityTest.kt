@@ -103,6 +103,36 @@ class SharedParityTest {
         assertEquals(JsonNull,json["missing"])
         assertEquals(0.5f,json["rightX"]!!.jsonPrimitive.float)
     }
+    @Test fun confirmedRulerCalibrationClearsOldFramesEvenForSmallCorrections() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val controller = MobileScreeningController({}, { _, _ -> })
+        try {
+            controller.configureDisplay(1170, 2532, 18f)
+            val eye = EyeLandmarks("LEFT", listOf(Point2f(0f,0f), Point2f(20f,-10f), Point2f(60f,-10f),
+                Point2f(80f,0f), Point2f(60f,10f), Point2f(20f,10f)), listOf(Point2f(40f,0f)), 11.7f)
+            val face = FaceMetrics(BoundingBox(0f,0f,300f,300f), eye, eye, headPose = HeadPoseEstimate(0f,0f,0f))
+            fun snapshot() = Json.parseToJsonElement(controller.snapshotJson()).jsonObject
+            for (kind in listOf("DRY_EYE", "PRESBYOPIA", "STRABISMUS")) {
+                controller.selectTest(kind)
+                controller.action("skipProfile")
+                val cm = if (kind == "STRABISMUS") 33f else 40f
+                val time = SharedClock.nowMs()
+                controller.cameraFace(face, 400, 400, cm * 10 + 4, time, 150f)
+                runCurrent()
+                assertEquals(cm + 0.4f, snapshot()["distanceCm"]!!.jsonPrimitive.float, 0.01f, kind)
+                controller.action("distanceCalibrated")
+                controller.cameraFace(face, 400, 400, cm * 10 + 4, time, 150f)
+                runCurrent()
+                assertFalse(snapshot()["distanceInRange"]!!.jsonPrimitive.boolean, kind)
+                assertEquals(0f, snapshot()["distanceCm"]!!.jsonPrimitive.float, kind)
+                controller.cameraFace(face, 400, 400, cm * 10, SharedClock.nowMs() + 250, 150f)
+                runCurrent()
+                assertEquals(cm, snapshot()["distanceCm"]!!.jsonPrimitive.float, 0.01f, kind)
+                assertTrue(snapshot()["distanceInRange"]!!.jsonPrimitive.boolean, kind)
+            }
+        } finally { controller.close(); Dispatchers.resetMain() }
+    }
+
     @Test fun mobileBridgeStartsEveryTestAtTheSharedQuestionnaire() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val controller = MobileScreeningController({}, { _, _ -> })

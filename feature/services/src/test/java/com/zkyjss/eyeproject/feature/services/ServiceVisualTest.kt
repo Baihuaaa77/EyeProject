@@ -338,8 +338,14 @@ class ServiceVisualTest {
                 TestSessionLayout(if (task == 0) "老视自测" else if (task == 1) "干眼自测" else "眼位自测", {}, {}, true,
                     modifier = Modifier.testTag("test-session"), statusAtBottom = task == 2,
                     progress = when (task) { 0 -> TestProgress(0.82f, 30); 1 -> TestProgress(0.4f, 57); else -> TestProgress(0.15f, 80) },
-                    status = { DistanceBanner(distanceStatus(if (task == 0) 50f else if (task == 1) 40f else 33f,
-                        true, if (task == 0) 50f else if (task == 1) 40f else 33f, 5f), compact = true) }) {
+                    status = {
+                        val (target, tolerance) = when (task) {
+                            0 -> PresbyopiaProtocol.FLIPPER_FAR_CM to PresbyopiaProtocol.DISTANCE_TOLERANCE_CM
+                            1 -> DryEyeProtocol.TARGET_DISTANCE_CM to DryEyeProtocol.DISTANCE_TOLERANCE_CM
+                            else -> StrabismusProtocol.DISTANCE_CM to StrabismusProtocol.DISTANCE_TOLERANCE_CM
+                        }
+                        DistanceBanner(distanceStatus(target, true, target, tolerance), compact = true)
+                    }) {
                     when (task) {
                         0 -> FlipperContent(ScreeningState(step = ScreeningStep.FLIPPER, secondsLeft = 38,
                             trialVisible = true, trialOptotypePx = 12f, faceDetected = true, distanceCm = 50f), vm)
@@ -737,7 +743,7 @@ class ServiceVisualTest {
                 StrabismusDarkSession(
                     ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.FIXATION, secondsLeft = StrabismusProtocol.FIXATION_SECONDS, distanceCm = 33f, faceDetected = true),
                     vm, onBack = {}, onSettings = {}, onHelp = {},
-                ) { DistanceBanner(distanceStatus(33f, true, 33f, 5f), compact = true, singleLine = true) }
+                ) { DistanceBanner(distanceStatus(33f, true, StrabismusProtocol.DISTANCE_CM, StrabismusProtocol.DISTANCE_TOLERANCE_CM), compact = true, singleLine = true) }
             }
         }
         compose.mainClock.advanceTimeBy(200)
@@ -906,17 +912,22 @@ class ServiceVisualTest {
             com.zkyjss.eyeproject.core.camera.CameraIntrinsicsProvider(context), TestScreeningRecordRepository(context), TestSubjectRepository(), TestExplanationRepository())
         var exits = 0
         var farWaiting by androidx.compose.runtime.mutableStateOf(true)
+        var distanceReady by androidx.compose.runtime.mutableStateOf(false)
         compose.setContent {
             EyeProjectTheme {
                 TestSessionLayout("眼位自测", { exits++ }, {}, true, confirmExit = true, statusAtBottom = true,
-                    status = { DistanceBanner(distanceStatus(33f, true, 33f, 5f), compact = true) }) {
+                    status = { DistanceBanner(distanceStatus(33f, true, 33f, StrabismusProtocol.DISTANCE_TOLERANCE_CM,
+                        alignment = true, settling = !distanceReady), compact = true) }) {
                     FarFixationContent(ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.FAR_FIXATION,
-                        farWaiting = farWaiting, secondsLeft = 7), vm::startFarCountdown)
+                        farWaiting = farWaiting, secondsLeft = 7, faceDetected = true, distanceCm = 33f,
+                        alignmentDistanceReady = distanceReady), vm::startFarCountdown)
                 }
             }
         }
         // 看远：等协助者确认已在看远处，才显示倒计时
-        compose.onNodeWithText("已在看 6 米外的目标，开始").assertExists()
+        compose.onNodeWithText("已在看 6 米外的目标，开始").assertIsNotEnabled()
+        distanceReady = true
+        compose.onNodeWithText("已在看 6 米外的目标，开始").assertIsEnabled()
         capture("strabismus-far-waiting")
         farWaiting = false
         compose.onNodeWithText("已在看 6 米外的目标，开始").assertDoesNotExist()

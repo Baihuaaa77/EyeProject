@@ -21,12 +21,12 @@ import com.zkyjss.eyeproject.core.ui.component.*
 
 /** 准备与转场页共用同一幅面。说明随正文滚动，主操作由页面底栏承载。 */
 @Composable
-internal fun TestGuide(motion: GuideMotion, title: String, cue: String) {
+internal fun TestGuide(motion: GuideMotion, title: String, cue: String, illustration: Modifier = Modifier) {
     val colors = LocalEyeColors.current
     val type = LocalEyeTypography.current
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        GuideIllustration(motion, cue.ifBlank { title })
+        GuideIllustration(motion, cue.ifBlank { title }, illustration)
         EyeText(title, style = type.title, color = colors.textPrimary, textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 8.dp))
         if (cue.isNotBlank()) EyeText(cue, style = type.body, color = colors.textSecondary, textAlign = TextAlign.Center)

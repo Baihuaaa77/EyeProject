@@ -263,7 +263,7 @@ class RuleRevisionTest {
         val sigma = kotlin.math.sqrt(fixed.map { (it - mean) * (it - mean) }.average())
         val farSamples = farSamples(far, farFrames, farPhoneCm)
         val validFar = farSamples.filter { it.timeMs >= 30_000 + StrabismusProtocol.FAR_SETTLE_MS &&
-            StrabismusProtocol.farCameraDistanceOk(it.distanceCm) }
+            StrabismusProtocol.cameraDistanceOk(it.distanceCm) }
         val farResult = if (validFar.isEmpty() || far == null) null else
             verifiedStage(h = far(0) * StrabismusProtocol.PRISM_PER_IRIS_UNIT, frames = validFar.size)
         return ScreeningAssessmentModel.strabismus(ScreeningState(kind = ScreeningKind.STRABISMUS,

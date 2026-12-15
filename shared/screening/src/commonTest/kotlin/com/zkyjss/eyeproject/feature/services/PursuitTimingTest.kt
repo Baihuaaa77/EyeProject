@@ -8,12 +8,13 @@ import kotlin.test.*
 /** 绘制时刻的轨迹独立于状态快照频率，并与采样使用同一单调时钟。 */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PursuitTimingTest {
-    @Test fun closerDistanceAndIndependentAxesUseMoreOfTallScreen() {
-        val distance = StrabismusProtocol.PURSUIT_DISTANCE_CM
-        assertEquals(25f to 5f, screeningDistanceTarget(ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.PURSUIT)))
+    @Test fun pursuitKeepsTheSameDistanceAndUsesIndependentAxes() {
+        val distance = StrabismusProtocol.pursuitDisplayDistance(0f)
+        assertEquals(33f, distance)
+        assertEquals(33f to 2f, screeningDistanceTarget(ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.PURSUIT)))
         val xLimit = StrabismusProtocol.pursuitDisplayLimit(28f, distance)
         val yLimit = StrabismusProtocol.pursuitDisplayLimit(65f, distance)
-        assertTrue(xLimit > StrabismusProtocol.pursuitDisplayLimit(28f, 33f))
+        assertTrue(xLimit in 4f..5f && xLimit < yLimit)
         assertEquals(10f, yLimit)
         val vertical = StrabismusProtocol.pursuitDisplayOffset(GazePoint(0f, 10f), xLimit, yLimit, distance)
         val diagonal = StrabismusProtocol.pursuitDisplayOffset(GazePoint(7f, -7f), xLimit, yLimit, distance)
@@ -34,7 +35,13 @@ class PursuitTimingTest {
             override suspend fun compareHistory(state: ScreeningState, assessment: ScreeningAssessment) = emptyList<String>()
         }
         val engine = ScreeningEngine(platform, backgroundScope)
-        engine.configure(ScreeningKind.STRABISMUS); engine.startPursuit(); engine.confirmGuide(); runCurrent()
+        engine.configure(ScreeningKind.STRABISMUS); engine.startPursuit()
+        engine.confirmGuide()
+        assertTrue(engine.state.value.guidePending)
+        for (t in 400L..1000L step 100L) engine.alignmentDistance.observe(t, 33f, true)
+        engine._state.value = engine.state.value.copy(alignmentDistanceReady = true, faceDetected = true, distanceCm = 33f)
+        engine.confirmGuide(); runCurrent()
+        assertFalse(engine.state.value.guidePending)
         val first = engine.pursuitTargetAt(platform.nowMs())
         val oldStateX = engine.state.value.targetX
         advanceTimeBy(16); runCurrent()

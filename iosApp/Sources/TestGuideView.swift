@@ -229,26 +229,25 @@ private func guideDiagramLabel(_ motion: GuideMotion, _ p: Double) -> String {
 
 // MARK: - 斜视准备卡、戴镜小露插画、看远暖星徽标（与安卓 EyechoGuideStage 一一对应）
 
-/// 斜视自测 33 cm 月夜森林萤火虫准备与校准卡（与干眼/老视的 SproutSetupCardView 双主题呼应）。
+/// 眼位自测准备卡。短暂进入范围时等待共享引擎确认就位。
 struct FireflySetupCardView: View {
+    let compact: Bool
     let title: String
     let subtitle: String
     let distanceCm: Double
     let targetCm: Double
     let toleranceCm: Double
     let faceDetected: Bool
+    let distanceReady: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let inRange = faceDetected && distanceCm > 0 && abs(distanceCm - targetCm) <= toleranceCm
-        let distanceLabel: String = (!faceDetected || distanceCm <= 0)
-            ? "当前距离：检测中…"
-            : inRange
-                ? "当前距离：\(Int(distanceCm)) cm · 已稳定"
-                : distanceCm < targetCm - toleranceCm
-                    ? "当前距离：\(Int(distanceCm)) cm · 请微调远一点至 \(Int(targetCm)) cm"
-                    : "当前距离：\(Int(distanceCm)) cm · 请微调近一点至 \(Int(targetCm)) cm"
-        let ratio = (faceDetected && distanceCm > 0) ? min(max((distanceCm - 15) / 36, 0.05), 0.95) : 0.5
+        let known = faceDetected && distanceCm.isFinite && distanceCm > 0
+        let inRange = known && distanceReady
+        let distanceLabel = known ? "当前 \(Int(distanceCm.rounded())) cm" : "测距中"
+        let arrangement = compact ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
+        let span = max(toleranceCm * 4, 1)
+        let ratio = min(max((distanceCm - targetCm) / (2 * span) + 0.5, 0), 1)
 
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
             let wave: CGFloat = reduceMotion ? 0.35 : CGFloat(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.2) / 3.2)
@@ -257,7 +256,7 @@ struct FireflySetupCardView: View {
                     GameLandscape.forest.draw(ctx, size: size)
                 }
                 VStack(spacing: 10) {
-                    Text("←  请保持 \(Int(targetCm))cm  →")
+                    Text("目标 \(Int(targetCm)) cm")
                         .font(EyeStyle.caption)
                         .foregroundStyle(EyeStyle.Game.Firefly.glowCore)
                         .padding(.horizontal, 14).padding(.vertical, 4)
@@ -265,62 +264,69 @@ struct FireflySetupCardView: View {
                         .overlay { EyeStyle.chipShape.strokeBorder(EyeStyle.Game.Firefly.moonHalo.opacity(0.32), lineWidth: 1) }
 
                     VStack(spacing: 10) {
-                        Text(title).font(EyeStyle.title).foregroundStyle(EyeStyle.Game.Firefly.glowCore).multilineTextAlignment(.center)
-                        Text(subtitle).font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Firefly.moon).multilineTextAlignment(.center)
-
-                        Canvas { ctx, size in
-                            GameLandscape.forest.draw(ctx, size: size)
-                            let w = size.width, h = size.height
-                            let flyX = w * 0.50 + sin(wave * 2 * .pi) * w * 0.08
-                            let flyY = h * 0.34 + cos(wave * 4 * .pi) * h * 0.04
-                            let flyPt = CGPoint(x: flyX, y: flyY)
-                            MoonlitFireflyRenderer.firefly(
-                                ctx, center: flyPt, radius: min(w, h) * 0.13,
-                                wingPhase: (wave * 5).truncatingRemainder(dividingBy: 1),
-                                glowIntensity: 1.0,
-                                tiltDeg: Double(-14 + sin(wave * 2 * .pi) * 10)
-                            )
-                            GuideAnimationRenderer.drawCuteEyesPair(
-                                ctx, center: CGPoint(x: w * 0.50, y: h * 0.74),
-                                eyeRadius: min(w, h) * 0.115, lookTarget: flyPt,
-                                blinking: false, cover: nil, darkTheme: true
-                            )
-                        }
-                        .frame(height: 142)
-                        .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous)
-                                .strokeBorder(EyeStyle.Game.Firefly.moonHalo.opacity(0.40), lineWidth: 1.5)
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("标准测试距离：\(Int(targetCm))cm").font(EyeStyle.chip).foregroundStyle(EyeStyle.Game.Firefly.glowCore)
-                                Spacer()
-                                Text("正对屏幕 · 露出双眼").font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Firefly.moon)
+                        arrangement {
+                            VStack(spacing: EyeSpacing.xs) {
+                                Text(title).font(EyeStyle.title).foregroundStyle(EyeStyle.Game.Firefly.glowCore)
+                                Text(subtitle).font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Firefly.moon)
                             }
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(EyeStyle.Game.Firefly.moon.opacity(0.22))
-                                    Capsule()
-                                        .fill(LinearGradient(colors: [EyeStyle.Game.Firefly.glowOuter, inRange ? EyeStyle.Game.Sprout.badgeStable : EyeStyle.Game.Firefly.glowCore], startPoint: .leading, endPoint: .trailing))
-                                        .frame(width: geo.size.width * CGFloat(ratio))
+                            .multilineTextAlignment(.center)
+                            Canvas { ctx, size in
+                                GameLandscape.forest.draw(ctx, size: size)
+                                let w = size.width, h = size.height
+                                let flyX = w * 0.50 + sin(wave * 2 * .pi) * w * 0.08
+                                let flyY = h * 0.34 + cos(wave * 4 * .pi) * h * 0.04
+                                let flyPt = CGPoint(x: flyX, y: flyY)
+                                MoonlitFireflyRenderer.firefly(
+                                    ctx, center: flyPt, radius: min(w, h) * 0.13,
+                                    wingPhase: (wave * 5).truncatingRemainder(dividingBy: 1),
+                                    glowIntensity: 1.0,
+                                    tiltDeg: Double(-14 + sin(wave * 2 * .pi) * 10)
+                                )
+                                GuideAnimationRenderer.drawCuteEyesPair(
+                                    ctx, center: CGPoint(x: w * 0.50, y: h * 0.74),
+                                    eyeRadius: min(w, h) * 0.115, lookTarget: flyPt,
+                                    blinking: false, cover: nil, darkTheme: true
+                                )
+                            }
+                            .frame(width: compact ? 68 : nil, height: compact ? 68 : 142)
+                            .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: EyeStyle.radiusMedium, style: .continuous)
+                                    .strokeBorder(EyeStyle.Game.Firefly.moonHalo.opacity(0.40), lineWidth: 1.5)
+                            }
+                        }
+
+                        HStack {
+                            Text(distanceLabel).font(EyeStyle.bodySecondary).monospacedDigit()
+                            Spacer()
+                            if inRange {
+                                Label("已就位", systemImage: "checkmark").font(EyeStyle.bodySecondary)
+                            }
+                        }
+                        .foregroundStyle(inRange ? EyeStyle.Game.Sprout.leafBright : EyeStyle.Game.Firefly.moon)
+                        GeometryReader { geo in
+                            ZStack {
+                                Capsule().fill(EyeStyle.Game.Firefly.moon.opacity(0.22))
+                                Capsule().fill(EyeStyle.Game.Sprout.badgeStable)
+                                    .frame(width: geo.size.width * CGFloat(toleranceCm / span))
+                                if known {
+                                    Circle().fill(EyeStyle.Game.Firefly.moon)
+                                        .frame(width: 12, height: 12)
+                                        .offset(x: (geo.size.width - 12) * CGFloat(ratio - 0.5))
                                 }
                             }
-                            .frame(height: 8)
-                            Text(distanceLabel)
-                                .font(EyeStyle.bodySecondary)
-                                .foregroundStyle(inRange ? EyeStyle.Game.Sprout.leafBright : EyeStyle.Game.Firefly.moon)
                         }
+                        .frame(height: 10)
+                        .accessibilityHidden(true)
                     }
-                    .padding(14)
+                    .padding(compact ? 10 : 14)
                     .background(EyeStyle.Game.Firefly.skyTop.opacity(0.76), in: RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous)
                             .strokeBorder(EyeStyle.Game.Firefly.moonHalo.opacity(0.26), lineWidth: 1)
                     }
                 }
-                .padding(14)
+                .padding(compact ? 8 : 14)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusHero, style: .continuous))

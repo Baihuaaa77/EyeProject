@@ -1,0 +1,52 @@
+package com.zkyjss.eyeproject.feature.services
+
+import kotlin.test.*
+
+class StrabismusDistanceTest {
+    @Test fun medianIgnoresOneSpikeButNotRealMovementAndResetsOnMissingData() {
+        val meter = StrabismusDistance()
+        for (t in 0L..500L step 100L) meter.observe(t, 33f, true)
+        assertFalse(meter.ready(500))
+        assertEquals(33f, meter.observe(600, 38f, true))
+        assertTrue(meter.ready(600))
+        assertEquals(38f, meter.observe(700, 38f, true))
+        assertFalse(meter.ready(700))
+        for (t in 800L..1_600L step 100L) meter.observe(t, 33f, true)
+        assertTrue(meter.ready(1_600))
+        assertEquals(0f, meter.observe(1_700, Float.NaN, false))
+        assertFalse(meter.ready(1_700))
+        for (t in 1_800L..2_400L step 100L) meter.observe(t, 33f, true)
+        assertTrue(meter.ready(2_400))
+        meter.observe(2_500, 33f, false)
+        assertFalse(meter.ready(2_500))
+        meter.observe(3_500, 33f, true)
+        assertFalse(meter.ready(3_500))
+    }
+
+    @Test fun allEyePositionGuidesUseTheSamePhoneDistance() {
+        for (phase in listOf(ScreeningStep.FIXATION, ScreeningStep.FAR_FIXATION, ScreeningStep.COVER, ScreeningStep.PURSUIT)) {
+            val state = ScreeningState(kind = ScreeningKind.STRABISMUS, step = phase, guidePending = true)
+            assertTrue("33" in screeningGuideText(state))
+            assertFalse("25" in screeningGuideText(state))
+            assertEquals(phase != ScreeningStep.FAR_FIXATION, state.alignmentDistanceRequired)
+            assertEquals(phase == ScreeningStep.FAR_FIXATION,
+                state.copy(guidePending = false, farWaiting = true).alignmentDistanceRequired)
+        }
+    }
+
+    @Test fun cameraAndPromptsAgreeAcrossStagesAndKeepOtherTestsSeparate() {
+        for (phase in listOf(ScreeningStep.ENVIRONMENT, ScreeningStep.FIXATION, ScreeningStep.FAR_FIXATION, ScreeningStep.COVER, ScreeningStep.PURSUIT)) {
+            for ((cm, zone) in listOf(30.9f to -1, 31f to 0, 33f to 0, 35f to 0,
+                35.1f to 1, 37.67f to 1, 38.52f to 1, 40f to 1)) {
+                val s = ScreeningState(kind = ScreeningKind.STRABISMUS, step = phase, faceDetected = true, distanceCm = cm)
+                val target = screeningDistanceTarget(s)
+                assertEquals(33f to 2f, target)
+                assertEquals(zone, spokenDistanceZone(cm, true, target, extraToleranceCm = 0f))
+                assertEquals(zone, screeningFeedbackFrame(s).distanceZone)
+                assertEquals(zone == 0, StrabismusProtocol.cameraDistanceOk(cm))
+            }
+        }
+        assertEquals(40f to 4f, screeningDistanceTarget(ScreeningState(step = ScreeningStep.ENVIRONMENT)))
+        assertEquals(0, spokenDistanceZone(44.8f, true, 40f to 4f))
+    }
+}

@@ -54,7 +54,7 @@ import kotlin.math.roundToInt
  * 眼—屏距离所处区间。颜色约定：太近 = 红、太远 = 黄、合适 = 品牌主蓝、未知 = 灰；
  * MOVE_TO = 刚换了目标距离、还在移过去的路上（主色），提示「请移动到 xx 厘米处」而不是太近 / 太远。
  */
-internal enum class DistanceZone { UNKNOWN, TOO_CLOSE, OK, TOO_FAR, MOVE_TO }
+internal enum class DistanceZone { UNKNOWN, TOO_CLOSE, OK, TOO_FAR, MOVE_TO, SETTLING }
 
 internal data class DistanceStatus(
     val zone: DistanceZone,
@@ -62,11 +62,12 @@ internal data class DistanceStatus(
     val targetCm: Float,
     val toleranceCm: Float,
     val monocularEye: VisionEye? = null,
+    val alignment: Boolean = false,
 ) {
-    /** 需要移动的距离（回到容差带边缘），取整到厘米。 */
+    /** 眼位要回到工作距离中心，其他测试沿用容差边缘。 */
     val moveCm: Int get() = when (zone) {
-        DistanceZone.TOO_CLOSE -> (targetCm - toleranceCm - distanceCm).roundToInt().coerceAtLeast(1)
-        DistanceZone.TOO_FAR -> (distanceCm - targetCm - toleranceCm).roundToInt().coerceAtLeast(1)
+        DistanceZone.TOO_CLOSE, DistanceZone.TOO_FAR ->
+            (abs(distanceCm - targetCm) - (if (alignment) 0f else toleranceCm)).roundToInt().coerceAtLeast(1)
         else -> 0
     }
 
@@ -74,6 +75,7 @@ internal data class DistanceStatus(
         DistanceZone.TOO_CLOSE -> "太近了"
         DistanceZone.TOO_FAR -> "太远了"
         DistanceZone.MOVE_TO -> moveToPrompt(targetCm)
+        DistanceZone.SETTLING -> "请保持不动"
         DistanceZone.OK -> "距离合适"
         DistanceZone.UNKNOWN -> when (monocularEye) {
             VisionEye.RIGHT -> "让右眼对准屏幕"
@@ -85,6 +87,7 @@ internal data class DistanceStatus(
     val detail: String get() = when (zone) {
         DistanceZone.TOO_CLOSE -> "把手机往远处移约 $moveCm cm"
         DistanceZone.TOO_FAR -> "把手机往近处移约 $moveCm cm"
+        DistanceZone.SETTLING -> "约 ${distanceCm.roundToInt()} cm，请保持不动"
         DistanceZone.OK -> "约 ${distanceCm.roundToInt()} cm，保持住"
         DistanceZone.MOVE_TO -> if (distanceCm.isFinite() && distanceCm > 0f) "当前约 ${distanceCm.roundToInt()} cm，到位后视标自动出现"
             else unknownFaceDetail()
@@ -109,10 +112,23 @@ internal data class DistanceStatus(
             VisionEye.LEFT -> 4
             else -> 2
         }
-        DistanceZone.OK, DistanceZone.MOVE_TO -> 0
+        DistanceZone.OK, DistanceZone.MOVE_TO, DistanceZone.SETTLING -> 0
     }, repeat)
 
     val spoken: String? get() = spoken(0)
+}
+
+internal fun ScreeningState.screeningDistanceStatus(): DistanceStatus? {
+    if ((guidePending && !alignmentDistanceRequired) || resolutionAdvancePending || pausedForBackground) return null
+    val (target, tolerance) = screeningDistanceTarget(this) ?: return null
+    val monocular = visionEye.takeIf { (step == ScreeningStep.NEAR_VISION && it != VisionEye.BOTH) || step == ScreeningStep.PUSH_UP }
+    // 单眼测试允许用未遮眼测距，眼位教程仍需露出双眼。
+    val visible = faceDetected || (!alignmentDistanceRequired && distanceCm > 0f &&
+        (monocular != null || step == ScreeningStep.COVER))
+    return distanceStatus(
+        distanceCm, visible, target, tolerance, moving = distanceMoveToCm != null, monocularEye = monocular,
+        alignment = kind == ScreeningKind.STRABISMUS, settling = alignmentDistanceRequired && !alignmentDistanceReady,
+    )
 }
 
 internal fun distanceStatus(
@@ -122,15 +138,18 @@ internal fun distanceStatus(
     toleranceCm: Float,
     moving: Boolean = false,
     monocularEye: VisionEye? = null,
+    alignment: Boolean = false,
+    settling: Boolean = false,
 ): DistanceStatus {
     val zone = when {
         moving -> DistanceZone.MOVE_TO
         !faceVisible || !distanceCm.isFinite() || distanceCm <= 0f -> DistanceZone.UNKNOWN
         distanceCm < targetCm - toleranceCm -> DistanceZone.TOO_CLOSE
         distanceCm > targetCm + toleranceCm -> DistanceZone.TOO_FAR
+        settling -> DistanceZone.SETTLING
         else -> DistanceZone.OK
     }
-    return DistanceStatus(zone, distanceCm, targetCm, toleranceCm, monocularEye)
+    return DistanceStatus(zone, distanceCm, targetCm, toleranceCm, monocularEye, alignment)
 }
 
 /**
@@ -148,7 +167,7 @@ internal fun DistanceBanner(status: DistanceStatus, modifier: Modifier = Modifie
             DistanceZone.TOO_FAR -> colors.warningSoft
             DistanceZone.OK -> colors.testReadySoft
             DistanceZone.MOVE_TO -> colors.primarySoft
-            DistanceZone.UNKNOWN -> colors.neutralSoft
+            DistanceZone.UNKNOWN, DistanceZone.SETTLING -> colors.neutralSoft
         },
         tween(EyeMotion.MEDIUM), label = "距离状态色"
     )
@@ -157,7 +176,7 @@ internal fun DistanceBanner(status: DistanceStatus, modifier: Modifier = Modifie
         DistanceZone.TOO_FAR -> colors.tooFar
         DistanceZone.MOVE_TO -> colors.primaryDark
         DistanceZone.OK -> colors.testReady
-        DistanceZone.UNKNOWN -> colors.textSecondary
+        DistanceZone.UNKNOWN, DistanceZone.SETTLING -> colors.textSecondary
     }, tween(EyeMotion.MEDIUM), label = "距离文字色")
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // 大字号窄屏优先展示完整移动提示，隐藏装饰标尺，避免把作答区挤出屏幕。
@@ -208,6 +227,7 @@ private fun DirectionGlyph(zone: DistanceZone, color: Color, modifier: Modifier)
             DistanceZone.OK -> drawPath(Path().apply {
                 moveTo(w * 0.2f, h * 0.52f); lineTo(w * 0.42f, h * 0.72f); lineTo(w * 0.8f, h * 0.3f)
             }, color, style = stroke)
+            DistanceZone.SETTLING -> drawCircle(color, w * 0.30f, center, style = Stroke(w * 0.08f))
             DistanceZone.UNKNOWN -> {
                 drawCircle(color, w * 0.36f, center, style = Stroke(w * 0.08f))
                 drawCircle(color, w * 0.06f, Offset(w * 0.38f, h * 0.45f))
@@ -254,4 +274,5 @@ internal fun DistanceEdgeGlow(zone: DistanceZone, modifier: Modifier = Modifier)
 
 /** 距离偏差的「是否值得提醒」判定：避免在容差边缘来回抖动时反复播报。 */
 internal fun DistanceStatus.clearlyOff(): Boolean =
-    zone == DistanceZone.UNKNOWN || zone == DistanceZone.MOVE_TO || abs(distanceCm - targetCm) > toleranceCm + 1f
+    zone == DistanceZone.UNKNOWN || zone == DistanceZone.MOVE_TO ||
+        abs(distanceCm - targetCm) > toleranceCm + (if (alignment) 0f else 1f)

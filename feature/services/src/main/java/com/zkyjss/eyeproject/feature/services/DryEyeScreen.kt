@@ -172,7 +172,7 @@ fun DryEyeScreen(
         DryEyePhase.Result -> "干眼自测完成，快看看你的小芽吧"
         else -> state.qualityWarning ?: state.instruction
     }
-    SpeakTestPrompts(voice, voiceEnabled && !settingsOpen && !helpOpen, basePrompt, distance.takeIf { distanceMatters && it.clearlyOff() })
+    SpeakTestPrompts(voice, voiceEnabled && !settingsOpen && !helpOpen, basePrompt, distance.takeIf { distanceMatters })
     DisposableEffect(viewModel, voice) { onDispose { viewModel.stopMonitoring(); voice.close() } }
     // 测试期间窗口亮度固定为最高并保持常亮防黑屏
     DisposableEffect(context) {
@@ -422,6 +422,7 @@ internal fun TrialContent(state: DryEyeTestUiState, voiceEnabled: Boolean = true
                 size = size,
                 visible = state.trialVisible,
                 stageBadge = if (state.gateReady) "40cm 保持稳定" else "40cm 校准中",
+                distanceInRange = state.gateReady,
                 stageHeadline = headline,
                 correctCount = state.correctCount,
                 wrongCount = state.wrongCount,
