@@ -145,6 +145,7 @@ class MobileScreeningController(
             "pushStart" -> screening.startPushTrial()
             "blur" -> screening.markPushBlur()
             "pushStillClear" -> screening.markPushStillClear()
+            "skipPushUp" -> screening.skipPushUp()
             "retryNearQuestion" -> screening.retryNearQuestion()
             "advanceAfterDisplayLimit" -> screening.advanceAfterDisplayLimit()
             "cover" -> screening.markCover()
@@ -420,7 +421,9 @@ class MobileScreeningController(
                 put("resolutionLimitMessage", s.nearStopReason)
                 put("visionRound", if (s.step == ScreeningStep.DISTANCE_CURVE) s.curveIndex + 1 else s.visionEye.ordinal + 1)
                 put("visionQuestion", s.trialIndex + 1)
-                put("pushStillClearAvailable", s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.APPROACH &&
+                put("pushDistanceReady", s.pushDistanceReady)
+                put("pushDistanceRetry", s.pushDistanceRetry)
+                put("pushStillClearAvailable", s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.APPROACH && s.pushDistanceReady &&
                     s.distanceCm in 1f..PresbyopiaProtocol.PUSH_MIN_CM)
                 put("targetX",s.targetX); put("targetY",s.targetY); put("savedFile",s.savedFile); put("saveError",s.saveError)
                 put("targetDiameterMm",StrabismusProtocol.targetDiameterMm(s.fields["年龄"]?.toIntOrNull()))
@@ -434,7 +437,8 @@ class MobileScreeningController(
                 put("risk",s.riskLevel.name); put("category",s.category); put("findings",RecordArray(s.findings + s.limitations))
                 put("voiceActive", s.kind == ScreeningKind.PRESBYOPIA && !s.guidePending &&
                     !s.pausedForBackground && !s.stabilityInterrupted &&
-                    (s.trialVisible || s.nearAwaitingEyeReady || s.step == ScreeningStep.PUSH_UP))
+                    if (s.step == ScreeningStep.PUSH_UP) s.pushStage == PushStage.READY || s.pushDistanceReady
+                    else s.trialVisible || s.nearAwaitingEyeReady)
                 screeningProgress(s).let { p -> put("overallProgress",p?.fraction); put("remainingText",p?.displayText) }
                 ResultReports.screening(s)?.let { put("report",it.toRecordObject()) }
             }

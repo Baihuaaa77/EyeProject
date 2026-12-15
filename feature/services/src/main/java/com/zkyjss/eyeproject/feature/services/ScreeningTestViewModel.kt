@@ -60,6 +60,7 @@ class ScreeningTestViewModel @Inject constructor(
     fun markTrialPresented(trialId: Int, timestampMs: Long) = engine.markTrialPresented(trialId, timestampMs)
     fun answer(direction: Int, byVoice: Boolean = false) = engine.answer(direction, byVoice)
     fun startPushTrial() = engine.startPushTrial()
+    fun skipPushUp() = engine.skipPushUp()
     fun markPushBlur() = engine.markPushBlur()
     fun markPushStillClear() = engine.markPushStillClear()
     fun retryNearQuestion() = engine.retryNearQuestion()

@@ -107,11 +107,17 @@ final class ScreenshotCatalogTests: XCTestCase {
                 values: ["guidePending": true, "stepTitle": ScreeningInstructions.shared.pushTitle, "guideText": ScreeningInstructions.shared.pushCue])
             try await testShot("56-老视-移近法准备", "PRESBYOPIA", "PUSH_UP", dark,
                 values: ["pushStage": "READY", "pushEye": "左眼", "eye": "LEFT", "monocularEye": "LEFT",
-                         "presbyopiaCoverHint": "请遮住右眼，保持40cm", "distanceCm": 40, "targetDistanceCm": 40])
+                         "presbyopiaCoverHint": "请遮住右眼，保持40cm", "distanceCm": 40])
             try await testShot("56a-老视-移近法距离不足", "PRESBYOPIA", "PUSH_UP", dark,
                 values: ["pushStage": "READY", "monocularEye": "RIGHT", "presbyopiaCoverHint": "请遮住左眼，保持40cm",
-                         "distanceCm": 31, "targetDistanceCm": 40])
-            try await testShot("57-老视-移近法进行中", "PRESBYOPIA", "PUSH_UP", dark, values: ["pushStage": "APPROACH", "pushEye": "右眼", "pushDone": 1, "distanceCm": 29, "targetDistanceCm": 0])
+                         "distanceCm": 31])
+            try await testShot("57-老视-移近法进行中", "PRESBYOPIA", "PUSH_UP", dark,
+                values: ["pushStage": "APPROACH", "pushDone": 1, "pushStartCm": 40, "pushDistanceReady": true, "distanceCm": 29])
+            try await testShot("57a-老视-移近法测不到距离", "PRESBYOPIA", "PUSH_UP", dark,
+                values: ["pushStage": "APPROACH", "pushDone": 1, "pushStartCm": 40, "pushDistanceReady": false,
+                         "distanceCm": 0, "faceDetected": false])
+            try await testShot("57b-老视-移近法测距中断", "PRESBYOPIA", "PUSH_UP", dark,
+                values: ["pushStage": "READY", "pushDone": 1, "pushDistanceRetry": true, "presbyopiaCoverHint": "请遮住左眼，保持40cm"])
             for distance in [67, 50, 33] {
                 try await testShot("58-老视-多距离视力-\(distance)厘米", "PRESBYOPIA", "DISTANCE_CURVE", dark,
                     values: ["targetDistanceCm": distance, "distanceCm": distance])
@@ -224,6 +230,7 @@ final class ScreenshotCatalogTests: XCTestCase {
                 (cm > target ? "手机拿近至\(Int(target))cm" : "手机拿远至\(Int(target))cm")
         }
         if kind == "PRESBYOPIA" { runtime.state["distanceToleranceCm"] = 4.0 }
+        if phase == "PUSH_UP" { runtime.state["targetDistanceCm"] = 0 }
         let current = runtime.number("distanceCm")
         let goal = runtime.number("targetDistanceCm")
         let inRange = current > 0 && goal > 0 && abs(current - goal) <= runtime.number("distanceToleranceCm")

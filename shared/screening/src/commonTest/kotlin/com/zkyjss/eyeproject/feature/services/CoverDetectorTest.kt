@@ -248,6 +248,134 @@ class CoverDetectorTest {
         engine.close()
     }
 
+    private fun rightEyeAt(cm: Float) =
+        atDistance(face(left = 0f, leftClosed = true), 400f * 1.17f / cm)
+
+    private suspend fun TestScope.pushTrialAt(
+        cm: Float,
+        session: Session = cameraSession(ScreeningKind.PRESBYOPIA),
+    ): Session {
+        val engine = session.engine
+        if (engine.state.value.step == ScreeningStep.ENVIRONMENT) {
+            feedFor(session, face(), 800)
+            engine.startPushUp()
+            engine.confirmGuide()
+        }
+        feedFor(session, rightEyeAt(42f), 1_600)
+        engine.startPushTrial()
+        assertEquals(PushStage.APPROACH, engine.state.value.pushStage)
+        // 从 42 cm 缓慢移近，停稳后再测试丢帧或点按。
+        for (i in 1..100) feedFor(session, rightEyeAt(42f + (cm - 42f) * i / 100f), 100)
+        feedFor(session, rightEyeAt(cm), 1_200)
+        assertTrue(engine.state.value.pushDistanceReady)
+        return session
+    }
+
+    @Test fun pushBlurCannotUsePreviousDistanceWhenCurrentFrameIsUnmeasurable() = runTest {
+        val measured = rightEyeAt(23.5f)
+        val outside = measured.rightEye!!.copy(irisPoints = listOf(Point2f(40f, -1f)))
+        for (lost in listOf(null, measured.copy(rightEye = null), rightEyeAt(9f),
+            measured.copy(rightEye = outside), measured.copy(rightOptical = null),
+            measured.copy(rightOptical = measured.rightOptical!!.copy(irisVisibilityContrast = null)))) {
+            val session = pushTrialAt(23.5f)
+            val engine = session.engine
+            feedFor(session, lost, 100)
+            assertEquals(PushStage.APPROACH, engine.state.value.pushStage)
+            assertFalse(engine.state.value.pushDistanceReady)
+            engine.markPushBlur()
+            assertEquals(PushStage.READY, engine.state.value.pushStage)
+            assertTrue(engine.state.value.pushDistanceRetry)
+            assertEquals(1, engine.state.value.invalidTrialCount)
+            assertTrue(engine.state.value.nearPoints.isEmpty())
+            engine.close()
+        }
+    }
+
+    @Test fun pushBlurWaitsForQueuedFramesAndDropsReadingsFromBeforeHelp() = runTest {
+        val session = pushTrialAt(23.5f)
+        val engine = session.engine
+        session.feed(null)
+        engine.markPushBlur()
+        assertTrue(engine.state.value.nearPoints.isEmpty())
+        runCurrent()
+        feedFor(session, rightEyeAt(17.9f), 600)
+        assertTrue(engine.state.value.pushDistanceReady)
+        engine.setHelpPresented(true)
+        advanceTimeBy(3_000)
+        engine.setHelpPresented(false)
+        assertFalse(engine.state.value.pushDistanceReady)
+        engine.markPushBlur()
+        assertTrue(engine.state.value.nearPoints.isEmpty())
+        engine.close()
+    }
+
+    @Test fun pushBlurRechecksAgeEvenWhenTheCameraStopsSendingFrames() = runTest {
+        val engine = pushTrialAt(17.9f).engine
+        advanceTimeBy(800); runCurrent()
+        engine.markPushBlur()
+        assertTrue(engine.state.value.pushDistanceRetry)
+        assertTrue(engine.state.value.nearPoints.isEmpty())
+        engine.close()
+    }
+
+    @Test fun pushRecoveryUsesOnlyNewReadingsAndRetainsPreviousTrialsOnRetry() = runTest {
+        val session = pushTrialAt(23.5f)
+        val engine = session.engine
+        feedFor(session, null, 100)
+        // 只有测试眼入镜也能恢复，旧的一秒窗口此时仍以 23.5 cm 为主。
+        val recovered = rightEyeAt(17.9f).copy(leftEye = null)
+        feedFor(session, recovered, 100)
+        assertFalse(engine.state.value.pushDistanceReady, "单帧恢复不应复用丢失前的距离")
+        feedFor(session, recovered, 300)
+        assertTrue(engine.state.value.pushDistanceReady)
+        engine.markPushBlur()
+        val first = engine.state.value.nearPoints.single()
+        assertEquals(17.9f, first.distanceCm, 0.01f)
+        assertEquals(VisionEye.RIGHT, first.eye)
+        assertFalse(first.censored)
+        engine.skipPushUp()
+        assertEquals(ScreeningStep.PUSH_UP, engine.state.value.step)
+
+        pushTrialAt(23.5f, session)
+        feedFor(session, null, 1_000)
+        assertEquals(PushStage.APPROACH, engine.state.value.pushStage)
+        feedFor(session, null, 300)
+        assertTrue(engine.state.value.pushDistanceRetry)
+        assertEquals(PushStage.READY, engine.state.value.pushStage)
+        engine.markPushBlur()
+        assertEquals(1, engine.state.value.invalidTrialCount)
+        assertEquals(listOf(first), engine.state.value.nearPoints)
+        assertEquals(1, engine.state.value.trialIndex)
+
+        pushTrialAt(17.9f, session)
+        assertFalse(engine.state.value.pushDistanceRetry)
+        engine.markPushBlur()
+        assertEquals(2, engine.state.value.nearPoints.size)
+        assertEquals(first, engine.state.value.nearPoints.first())
+        engine.close()
+    }
+
+    @Test fun stillClearRequiresALiveReadingAndOnlyFailedTrialsOfferSkip() = runTest {
+        val session = pushTrialAt(11.8f)
+        val engine = session.engine
+        engine.skipPushUp()
+        assertEquals(ScreeningStep.PUSH_UP, engine.state.value.step)
+        engine.markPushStillClear()
+        val first = engine.state.value.nearPoints.single()
+        assertTrue(first.censored)
+        assertEquals(PresbyopiaProtocol.PUSH_MIN_CM, first.distanceCm)
+
+        pushTrialAt(11.8f, session)
+        feedFor(session, null, 100)
+        engine.markPushStillClear()
+        assertTrue(engine.state.value.pushDistanceRetry)
+        assertEquals(listOf(first), engine.state.value.nearPoints)
+        engine.skipPushUp()
+        assertEquals(ScreeningStep.FLIPPER, engine.state.value.step)
+        assertFalse(engine.state.value.pushDistanceRetry)
+        engine.close()
+    }
+
     @Test fun coveredIrisDiameterAndCollapsedLandmarksDoNotBreakDistanceGate() = runTest {
         val session = readyCoverSession()
         val hidden = face(right = 0f, rightClosed = true)

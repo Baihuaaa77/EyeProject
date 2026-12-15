@@ -11,7 +11,8 @@ import kotlinx.coroutines.flow.*
 
 /** 老视任务状态机：近视力、多距离、移近法与远近切换。 */
 internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
-    /** 移近法 APPROACH 阶段中明确检测到双眼同时睁开（摘开遮盖）的起始时刻；近距丢脸不重置试次。 */
+    private var lastPushReadingMs = 0L
+    /** 遮盖中断与移近测距丢失分别处理。 */
     private var approachUncoveredSinceMs: Long? = null
     /** 近视力出题期间遮盖失锁的起始时刻：防单帧手部抖动/丢脸误判「遮盖中断」陷入死循环。 */
     private var nearCoverLostSinceMs: Long? = null
@@ -98,7 +99,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
         questionStartMs = 0L
         if (s.step == ScreeningStep.PUSH_UP) pushTrace.clear()
         _state.update {
-            it.copy(trialVisible = false, pushStage = PushStage.READY, pushSpeedCmPerSec = null,
+            it.copy(trialVisible = false, pushStage = PushStage.READY, pushDistanceReady = false, pushSpeedCmPerSec = null,
                 invalidTrialCount = it.invalidTrialCount + 1,
                 nearRetryRequired = it.step == ScreeningStep.NEAR_VISION,
                 direction = if (it.step == ScreeningStep.NEAR_VISION) Random.nextInt(4) else it.direction,
@@ -326,7 +327,8 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             coverDetector.resetCandidate()
             distanceTracker.clear()
             _state.update { it.copy(step = ScreeningStep.PUSH_UP, presbyopiaCoverReady = false, presbyopiaCoverHint = null, guidePending = true, nearPoints = emptyList(), trialIndex = 0,
-                pushStage = PushStage.READY, trialVisible = false, visionEye = VisionEye.RIGHT, visionLevel = pushLevel(VisionEye.RIGHT),
+                pushStage = PushStage.READY, pushDistanceReady = false, pushDistanceRetry = false, pushSkipped = false,
+                trialVisible = false, visionEye = VisionEye.RIGHT, visionLevel = pushLevel(VisionEye.RIGHT),
                 pushSpeedCmPerSec = null, instruction = pushInstruction(VisionEye.RIGHT), warning = null) }
         }
     }
@@ -337,10 +339,10 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
     fun startPushTrial() {
         with(host) {
             val s = _state.value
-            if (s.step != ScreeningStep.PUSH_UP || s.pushStage != PushStage.READY || s.guidePending) return
+            if (s.step != ScreeningStep.PUSH_UP || s.pushStage != PushStage.READY || s.guidePending || s.pausedForBackground || helpSession.paused) return
             val now = platform.nowMs()
-            if (!coverIsCurrent(s, now)) return
-            val distance = distanceTracker.estimate(now)?.distanceCm
+            if (pushFramePending || !coverIsCurrent(s, now)) return
+            val distance = distanceTracker.pushDistance(now)
             if (distance == null || distance < PresbyopiaProtocol.PUSH_START_MIN_CM) {
                 _state.update { it.copy(warning = "${ScreeningInstructions.pushReady} 再开始") }
                 return
@@ -350,7 +352,9 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             nextTrialId++
             questionStartMs = 0L
             approachUncoveredSinceMs = null
-            _state.update { it.copy(pushStage = PushStage.APPROACH, trialVisible = true, trialId = nextTrialId,
+            lastPushReadingMs = now
+            _state.update { it.copy(pushStage = PushStage.APPROACH, pushDistanceReady = true, pushDistanceRetry = false,
+                trialVisible = true, trialId = nextTrialId, distanceCm = distance, instruction = ScreeningInstructions.pushMove,
                 trialOptotypePx = spec.sizePx, trialDistanceCm = distance, pushStartCm = distance, direction = 0, warning = null) }
             pushTrace.clear(); pushTraceStartMs = now
             pushTrace += 0f to distance
@@ -358,42 +362,74 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
         }
     }
 
-    fun markPushBlur() {
-        with(host) {
-            val s = _state.value
-            if (s.step != ScreeningStep.PUSH_UP || s.pushStage != PushStage.APPROACH) return
-            val now = platform.nowMs()
-            if (approachUncoveredSinceMs?.let { now - it >= 1_200L } == true) { invalidateUnsupervisedTrial(); return }
-            if (questionStartMs == 0L || now - questionStartMs < 1_000L) {
-                _state.update { it.copy(warning = "请先看清 E 再慢慢移近") }; return
-            }
-            // 近距离贴近时若末帧短暂丢脸，回退取本次轨迹里最近一次有效测距，避免白白重来
-            val distance = distanceTracker.estimate(now)?.distanceCm ?: pushTrace.lastOrNull()?.second
-            if (distance == null) {
-                _state.update { it.copy(warning = "测距丢失，请保持正对屏幕后重做本次", pushStage = PushStage.READY, trialVisible = false,
-                    invalidTrialCount = it.invalidTrialCount + 1) }
-                return
-            }
-            val speed = recentApproachSpeed(now)
-            if (speed != null && speed > PresbyopiaProtocol.PUSH_MAX_SPEED_CM_S) {
-                _state.update { it.copy(warning = "移动过快（约 ${decimalString(speed.toDouble(), 1)} cm/秒），本次不计，请放慢重做",
-                    pushStage = PushStage.READY, trialVisible = false, invalidTrialCount = it.invalidTrialCount + 1) }
-                return
-            }
-            platform.feedback(ScreeningFeedbackCue.ANSWER)
-            finishPushTrial(NearPoint(distance, speed, s.pushStartCm, eye = s.visionEye))
+    /** 相机有帧但测不到，或完全停帧，都不能用轨迹末点代替点按时的读数。 */
+    fun checkPushDistance(now: Long, fromFrame: Boolean = false) = with(host) {
+        val s = _state.value
+        if (s.step != ScreeningStep.PUSH_UP || s.pushStage != PushStage.APPROACH) return@with
+        if (now - lastPushReadingMs >= PresbyopiaProtocol.PUSH_DISTANCE_LOSS_MS) {
+            retryMissingDistance()
+            return@with
+        }
+        val cm = distanceTracker.pushDistance(now)
+        if (cm != null && fromFrame) lastPushReadingMs = now
+        if (s.pushDistanceReady != (cm != null)) {
+            _state.update { it.copy(pushDistanceReady = cm != null, distanceCm = cm ?: 0f,
+                pushSpeedCmPerSec = null, warning = null) }
         }
     }
 
-    fun markPushStillClear() = with(host) {
+    private fun retryMissingDistance() = with(host) {
+        distanceTracker.clear()
+        coverDetector.resetCandidate()
+        pushTrace.clear()
+        questionStartMs = 0L
+        _state.update { it.copy(pushStage = PushStage.READY, trialVisible = false, pushDistanceReady = false,
+            pushDistanceRetry = true, pushSpeedCmPerSec = null, pushStartCm = null, distanceCm = 0f,
+            presbyopiaCoverReady = false, presbyopiaCoverHint = null, invalidTrialCount = it.invalidTrialCount + 1,
+            instruction = pushInstruction(it.visionEye), warning = null) }
+        platform.feedback(ScreeningFeedbackCue.RETRY)
+    }
+
+    fun skipPushUp() = with(host) {
         val s = _state.value
-        if (s.step != ScreeningStep.PUSH_UP || s.pushStage != PushStage.APPROACH) return@with
+        if (s.step != ScreeningStep.PUSH_UP || s.pushStage != PushStage.READY || !s.pushDistanceRetry ||
+            s.pausedForBackground || helpSession.paused) return@with
+        distanceTracker.clear()
+        _state.update { it.copy(pushDistanceRetry = false, pushSkipped = true) }
+        startFlipper()
+    }
+
+    fun markPushBlur() = confirmPushPoint(stillClear = false)
+
+    fun markPushStillClear() = confirmPushPoint(stillClear = true)
+
+    private fun confirmPushPoint(stillClear: Boolean) = with(host) {
+        val s = _state.value
+        if (s.step != ScreeningStep.PUSH_UP || s.pushStage != PushStage.APPROACH || !s.trialVisible ||
+            s.pausedForBackground || helpSession.paused) return@with
         val now = platform.nowMs()
         if (approachUncoveredSinceMs?.let { now - it >= 1_200L } == true) { invalidateUnsupervisedTrial(); return@with }
-        val distance = distanceTracker.estimate(now)?.distanceCm ?: pushTrace.lastOrNull()?.second ?: return@with
-        if (distance !in 1f..PresbyopiaProtocol.PUSH_MIN_CM) return@with
+        val distance = distanceTracker.pushDistance(now)
+        if (!s.pushDistanceReady || distance == null) {
+            retryMissingDistance()
+            return@with
+        }
+        if (pushFramePending) return@with
+        if (questionStartMs == 0L || now - questionStartMs < 1_000L) {
+            _state.update { it.copy(warning = "请先看清 E 再慢慢移近") }
+            return@with
+        }
+        if (stillClear && distance > PresbyopiaProtocol.PUSH_MIN_CM) return@with
+        val speed = recentApproachSpeed(now)
+        if (!stillClear && speed != null && speed > PresbyopiaProtocol.PUSH_MAX_SPEED_CM_S) {
+            _state.update { it.copy(warning = "移动过快（约 ${decimalString(speed.toDouble(), 1)} cm/秒），本次不计，请放慢重做",
+                pushStage = PushStage.READY, pushDistanceReady = false, trialVisible = false,
+                pushSpeedCmPerSec = null, instruction = pushInstruction(it.visionEye), invalidTrialCount = it.invalidTrialCount + 1) }
+            return@with
+        }
         platform.feedback(ScreeningFeedbackCue.ANSWER)
-        finishPushTrial(NearPoint(PresbyopiaProtocol.PUSH_MIN_CM, recentApproachSpeed(now), s.pushStartCm, censored = true))
+        val endpoint = if (stillClear) PresbyopiaProtocol.PUSH_MIN_CM else distance
+        finishPushTrial(NearPoint(endpoint, speed, s.pushStartCm, censored = stillClear, eye = s.visionEye))
     }
 
     fun recentApproachSpeed(now: Long): Float? = with(host) { distanceTracker.velocityCmPerSec(now)?.let { -it }
@@ -405,7 +441,8 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             val points = _state.value.nearPoints + point.copy(trace = pushTrace.toList(), eye = eye)
             val done = points.count { it.eye == eye }
             _state.update { it.copy(nearPoints = points, trialIndex = done,
-                pushStage = PushStage.READY, trialVisible = false, pushSpeedCmPerSec = null,
+                pushStage = PushStage.READY, pushDistanceReady = false, trialVisible = false,
+                pushSpeedCmPerSec = null, instruction = pushInstruction(eye),
                 warning = if (point.censored) "移近到 ${PresbyopiaProtocol.PUSH_MIN_CM.toInt()} cm 仍未模糊，已记为「近点 < ${PresbyopiaProtocol.PUSH_MIN_CM.toInt()} cm」" else null) }
             if (done < PresbyopiaProtocol.PUSH_REPEATS) return
             val next = PresbyopiaProtocol.PUSH_EYES.getOrNull(PresbyopiaProtocol.PUSH_EYES.indexOf(eye) + 1)

@@ -64,7 +64,7 @@ object ScreeningAssessmentModel {
         val count = points.size
         private val censored = points.count { it.censored }
         val values = points.map { if (it.censored || it.distanceCm <= 0f) PresbyopiaProtocol.MAX_AMPLITUDE_D else 100.0 / it.distanceCm }
-        val mean: Double? = values.takeIf { it.isNotEmpty() }?.average()
+        val mean: Double? = values.takeIf { count >= PresbyopiaProtocol.PUSH_REPEATS }?.average()
         val sd: Double? = mean?.takeIf { values.size >= 2 }?.let { m -> sqrt(values.sumOf { (it - m) * (it - m) } / (values.size - 1)) }
         val range = PresbyopiaProtocol.amplitudeRange(points.filter { !it.censored }.map { it.distanceCm.toDouble() }, censored > 0)
         val speed = median(points.mapNotNull { it.speedCmPerSec?.toDouble() })
@@ -89,7 +89,7 @@ object ScreeningAssessmentModel {
         val avgAmp = age?.let(PresbyopiaProtocol::averageAmplitude)
         val eyes = if (standard) PresbyopiaProtocol.PUSH_EYES.map { eye -> EyeAmplitude(eye, state.nearPoints.filter { it.eye == eye }) } else emptyList()
         // 与同龄比较、阅读储备与 ADD 按调节幅度较低的一只眼
-        val worse = eyes.filter { it.mean != null }.minByOrNull { it.mean!! }
+        val worse = eyes.takeIf { group -> group.all { it.mean != null } }?.minByOrNull { it.mean!! }
         val amplitude = worse?.mean
         val ampAge = amplitude?.let(PresbyopiaProtocol::amplitudeAge)
         val addD = amplitude?.let(PresbyopiaProtocol::tentativeAdd)
@@ -124,7 +124,8 @@ object ScreeningAssessmentModel {
             if (VisionEye.entries.any { eye -> near.count { it.eye == eye } < 4 }) add("单眼或双眼近视力题数不足")
             if (curve.count { it.thresholdDecimal != null } < 2) add("多距离视力有效距离不足 2 个")
             if (standard) {
-                eyes.filter { it.count < PresbyopiaProtocol.PUSH_REPEATS }
+                if (state.pushSkipped) add("测距中断，已跳过移近")
+                else eyes.filter { it.count < PresbyopiaProtocol.PUSH_REPEATS }
                     .forEach { add("${it.eye.label}有效移近测量不足 ${PresbyopiaProtocol.PUSH_REPEATS} 次") }
                 if (age == null) add("缺少年龄，无法与同龄参考对照")
             }

@@ -162,7 +162,7 @@ class ScreenWalkthroughCapture {
         compose.onNodeWithText("请正对手机").assertIsDisplayed()
         compose.onNodeWithText("开始第 1 次").assertIsDisplayed()
         shot("老视-06a-移近法-左眼准备")
-        state.value = base.copy(step = ScreeningStep.PUSH_UP, pushStage = PushStage.APPROACH, distanceCm = 27f, trialVisible = true,
+        state.value = base.copy(step = ScreeningStep.PUSH_UP, pushStage = PushStage.APPROACH, pushDistanceReady = true, distanceCm = 27f, trialVisible = true,
             trialId = 2, trialOptotypePx = 20f, pushSpeedCmPerSec = 4f, visionEye = VisionEye.RIGHT)
         shot("老视-06b-移近法-慢一点")
         state.value = base.copy(step = ScreeningStep.FLIPPER, guidePending = true)

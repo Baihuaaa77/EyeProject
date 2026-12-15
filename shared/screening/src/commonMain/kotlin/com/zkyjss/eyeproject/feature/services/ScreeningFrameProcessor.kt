@@ -42,7 +42,15 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             }
             val iris = if (presbyopia.needsCoverCheck(state) && state.visionEye != VisionEye.BOTH && !state.guidePending) {
                 val eye = if (state.visionEye == VisionEye.LEFT) face?.leftEye else face?.rightEye
-                listOfNotNull(eye?.irisDiameterPx?.takeIf { it > 0f })
+                val optical = if (state.visionEye == VisionEye.LEFT) face?.leftOptical else face?.rightOptical
+                // 贴近时即使测试眼已经移出画面，模型仍可能输出虹膜坐标和直径。
+                // 仅校验未遮眼的像素可见性，不依赖角膜映光点。
+                val targetVisible = state.step != ScreeningStep.PUSH_UP || (eye != null &&
+                    eye.irisPoints.firstOrNull()?.let {
+                        it.x >= 0f && it.x < frame.sourceWidth && it.y >= 0f && it.y < frame.sourceHeight
+                    } == true && (BlinkDetector.ear(eye.earPoints) ?: 0f) >= 0.16f &&
+                    optical?.irisVisibilityContrast?.let { it.isFinite() && it >= 4f } == true)
+                listOfNotNull(eye?.irisDiameterPx?.takeIf { targetVisible && it > 0f })
             } else if (step == ScreeningStep.COVER && !state.guidePending) {
                 // 手掌下的虹膜是关键点预测，直径可能失真；遮盖期间只让仍可见的睁眼参与测距。
                 val knownCovered = _state.value.coverMarks.lastOrNull()?.covered
@@ -65,17 +73,23 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 cachedFocalPx = cachedGeometry?.focalLengthPx ?: 0f
             }
             val focalPx = cachedFocalPx
-            val rawDistance = if (iris.isNotEmpty()) DepthFromIris.distanceCm(iris.average().toFloat(), focalPx) else 0f
-            val distance = rawDistance
-            val pushApproaching = state.step == ScreeningStep.PUSH_UP && state.pushStage == PushStage.APPROACH
+            val distance = if (iris.isNotEmpty()) DepthFromIris.distanceCm(iris.average().toFloat(), focalPx) else 0f
             val eyePosition = state.kind == ScreeningKind.STRABISMUS
-            if (!eyePosition && face != null && (!presbyopia.needsCoverCheck(state) || state.guidePending ||
-                    _state.value.presbyopiaCoverReady || pushApproaching)) {
-                distanceTracker.add(time, distance)
-            }
             val smoothedDistance = when {
                 eyePosition -> alignmentDistance.observe(time, distance, left != null && right != null && iris.size == 2)
-                face != null -> distanceTracker.estimate(time)?.distanceCm ?: 0f
+                state.step == ScreeningStep.PUSH_UP -> {
+                    val current = _state.value
+                    val tracking = current.pushStage == PushStage.APPROACH || current.presbyopiaCoverReady
+                    distanceTracker.addPushFrame(time, if (tracking && !current.guidePending) distance else 0f)
+                    presbyopia.checkPushDistance(time, fromFrame = true)
+                    distanceTracker.pushDistance(time) ?: 0f
+                }
+                face != null -> {
+                    if (!presbyopia.needsCoverCheck(state) || state.guidePending || _state.value.presbyopiaCoverReady) {
+                        distanceTracker.add(time, distance)
+                    }
+                    distanceTracker.estimate(time)?.distanceCm ?: 0f
+                }
                 else -> 0f
             }
             val alignmentReady = eyePosition && alignmentDistance.ready(time)
@@ -354,7 +368,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             }
             if (step == ScreeningStep.PUSH_UP && st.pushStage == PushStage.APPROACH) {
                 if (questionStartMs == 0L && st.trialVisible) questionStartMs = time
-                if (lastUiFrameMs == time) _state.update { it.copy(pushSpeedCmPerSec = recentApproachSpeed(time)) }
+                if (lastUiFrameMs == time && st.pushDistanceReady) _state.update { it.copy(pushSpeedCmPerSec = recentApproachSpeed(time)) }
                 val traceSec = (time - pushTraceStartMs) / 1000f
                 if (smoothedDistance > 0f && (pushTrace.isEmpty() || traceSec - pushTrace.last().first >= 0.1f) && pushTrace.size < 1_200)
                     pushTrace += traceSec to smoothedDistance

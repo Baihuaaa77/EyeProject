@@ -55,6 +55,8 @@ struct EyeTestView: View {
                         stepContent(step)
                         if let issue = runtime.error ?? runtime.cameraNote, !issue.isEmpty {
                             TestNotice(text: issue)
+                        } else if step == .push, let notice = runtime.pushRetryNotice {
+                            TestNotice(text: notice)
                         } else if step != .openCue && step != .calibration && warningText != ScreeningInstructions.shared.pushReady &&
                                     warningText != runtime.string("presbyopiaCoverHint") {
                             TestNotice(text: warningText)
@@ -230,7 +232,7 @@ struct EyeTestView: View {
     }
     private var noticeText: String {
         let notice = runtime.error ?? runtime.cameraNote ?? warningText
-        if notice.isEmpty && runtime.bool("voiceActive") && runtime.voiceAnswersForThisTest &&
+        if notice.isEmpty && (!runtime.pushApproaching || runtime.pushDistanceReady) && runtime.bool("voiceActive") && runtime.voiceAnswersForThisTest &&
             runtime.voice.answersEnabled && runtime.voice.answerUnavailable {
             return "语音不可用，请点按"
         }
@@ -423,9 +425,13 @@ struct EyeTestView: View {
         case .retry:
             Button("重做本题") { runtime.act("retryNearQuestion") }.buttonStyle(EyeButtonStyle())
         case .push:
-            Button("开始第 \(Int(runtime.number("pushDone")) + 1) 次") { runtime.act("pushStart") }
+            let retry = runtime.pushRetryNotice != nil
+            Button(retry ? "重测本次" : "开始第 \(Int(runtime.number("pushDone")) + 1) 次") { runtime.act("pushStart") }
                 .buttonStyle(EyeButtonStyle())
                 .disabled(!runtime.bool("presbyopiaCoverReady") || runtime.number("distanceCm") < 40)
+            if retry {
+                Button("跳过移近") { runtime.act("skipPushUp") }.buttonStyle(EyeButtonStyle(role: .secondary))
+            }
         case .near, .countdown, .rest:
             EmptyView()
         }
@@ -475,10 +481,13 @@ struct EyeTestView: View {
             }
             if phase == "PUSH_UP" {
                 Text("慢慢移近，每秒约 1–3 cm")
+                    .opacity(runtime.pushDistanceReady ? 1 : 0)
+                    .accessibilityHidden(!runtime.pushDistanceReady)
                 TumblingEView(runtime: runtime).stageHeight(max(180, ringDiameter(CGFloat(runtime.number("optotypePx")) / UIScreen.main.scale) + 24))
                     .background(EyeStyle.optotypeSurround, in: RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))
-                Button("持续模糊，点这里") { runtime.act("blur") }.buttonStyle(EyeButtonStyle())
-                if runtime.bool("pushStillClearAvailable") {
+                Button(runtime.pushBlurTitle) { runtime.act("blur") }
+                    .buttonStyle(EyeButtonStyle()).disabled(!runtime.pushDistanceReady)
+                if runtime.pushDistanceReady && runtime.bool("pushStillClearAvailable") {
                     Button("仍看得清") { runtime.act("pushStillClear") }.buttonStyle(EyeButtonStyle(role: .secondary))
                 }
             } else {

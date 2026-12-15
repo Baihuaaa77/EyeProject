@@ -208,6 +208,23 @@ class RuleRevisionTest {
         val result = presbyopia(50, 0f, points = List(3) { NearPoint(30f, eye = VisionEye.RIGHT) } + List(2) { NearPoint(30f, eye = VisionEye.LEFT) })
         assertEquals(ScreeningRiskLevel.UNKNOWN, result.riskLevel)
         assertTrue(result.findings.any { "左眼有效移近测量不足 3 次" in it })
+        assertNotNull(result.features["amplitude_right_d"])
+        assertNull(result.features["amplitude_left_d"])
+        assertNull(result.features["near_point_cm"])
+        assertNull(result.features["add_d"])
+    }
+
+    @Test fun skippingPushAfterDistanceLossDoesNotGradeTheRemainingPoints() {
+        val state = presbyopiaState(PresbyopiaPath.A1).copy(
+            fields = mapOf("年龄" to "30"), pushSkipped = true,
+            nearPoints = listOf(NearPoint(23.5f, eye = VisionEye.RIGHT), NearPoint(17.9f, eye = VisionEye.RIGHT)))
+        val result = ScreeningAssessmentModel.presbyopia(state)
+        assertEquals(ScreeningRiskLevel.UNKNOWN, result.riskLevel)
+        assertEquals(listOf("测距中断，已跳过移近"), result.findings)
+        for (key in listOf("amplitude_right_d", "amplitude_left_d", "amplitude_d", "near_point_cm", "add_d")) {
+            assertNull(result.features[key])
+        }
+        assertTrue(result.evidence.isEmpty())
     }
 
     @Test fun flipperCountsComplete50To25To50Cycles() {

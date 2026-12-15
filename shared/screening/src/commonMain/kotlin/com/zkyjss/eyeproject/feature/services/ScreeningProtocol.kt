@@ -23,6 +23,8 @@ object PresbyopiaProtocol {
 
     /** 移近法：起点包含下限，由远向近缓慢连续移动。 */
     const val PUSH_START_MIN_CM = 40f
+    /** 短暂丢帧允许恢复；持续丢失则仅重测当前一次。 */
+    const val PUSH_DISTANCE_LOSS_MS = 1_200L
     /**
      * 移近速度（按实测体验适度放宽）：推荐 1–3 cm/秒；超过 [PUSH_SLOW_DOWN_CM_S] 提示放慢，
      * 确认模糊前 1 秒内的平均速度仍超过 [PUSH_MAX_SPEED_CM_S] 才作废重测。

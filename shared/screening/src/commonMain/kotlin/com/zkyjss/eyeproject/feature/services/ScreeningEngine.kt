@@ -3,6 +3,7 @@ package com.zkyjss.eyeproject.feature.services
 import com.zkyjss.eyeproject.core.domain.*
 import com.zkyjss.eyeproject.core.model.*
 import com.zkyjss.eyeproject.strabismuslab.*
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.random.Random
@@ -21,7 +22,14 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     internal val helpSession = TestHelpSession(platform)
     internal val diagnostics = StrabismusDiagnostics(platform)
     internal val platform: ScreeningPlatform = helpSession
-    fun setHelpPresented(presented: Boolean) = helpSession.setPresented(presented)
+    fun setHelpPresented(presented: Boolean) {
+        helpSession.setPresented(presented)
+        // 演示会冻结计时，返回时不能把暂停前的距离当作刚刚采集到的。
+        if (presented && _state.value.step == ScreeningStep.PUSH_UP) {
+            distanceTracker.clear()
+            _state.update { it.copy(distanceCm = 0f, pushDistanceReady = false, pushSpeedCmPerSec = null) }
+        }
+    }
 
     internal val _state = MutableStateFlow(ScreeningState())
     val state: StateFlow<ScreeningState> = _state.asStateFlow()
@@ -136,8 +144,14 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     internal val opticalContrasts = mutableListOf<Float>()
     internal val opticalIrisPx = mutableListOf<Float>()
     internal var cachedGeometry: CameraGeometry? = null
+    // Android 在分析线程投递。若点按赶在最新帧处理之前，不能拿上一帧作答。
+    @Volatile private var latestPushFrameMs = 0L
+    internal val pushFramePending get() = latestPushFrameMs > lastCameraFrameMs
     internal val frameObserver: (FaceLandmarkFrame) -> Unit = { frame ->
-        frames.trySend(Triple(frame.analysisElapsedRealtimeMs ?: platform.nowMs(), _state.value.step, frame))
+        val time = frame.analysisElapsedRealtimeMs ?: platform.nowMs()
+        val step = _state.value.step
+        if (step == ScreeningStep.PUSH_UP) latestPushFrameMs = time
+        frames.trySend(Triple(time, step, frame))
     }
     internal val cameraErrorObserver: (Throwable) -> Unit = { error ->
         _state.update { it.copy(warning = "相机错误：${error.message}", trackingStatus = "相机启动失败") }
@@ -169,7 +183,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     fun startCamera() {
         if (cameraAttached) return
         cameraAttached = true
-        cameraFrameCount = 0; lastCameraFrameMs = 0L
+        cameraFrameCount = 0; lastCameraFrameMs = 0L; latestPushFrameMs = 0L
         resetDistance()
         opticalRejectionCounts.clear(); opticalContrasts.clear(); opticalIrisPx.clear()
         opticalIrisReferenceFrames = 0
@@ -179,7 +193,9 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         cameraWatchdog?.cancel()
         cameraWatchdog = scope.launch {
             while (isActive && cameraAttached) {
-                helpSession.delay(1_000)
+                val monitoringPush = _state.value.step == ScreeningStep.PUSH_UP && _state.value.pushStage == PushStage.APPROACH
+                helpSession.delay(if (monitoringPush) 100L else 1_000L)
+                presbyopia.checkPushDistance(platform.nowMs())
                 if ((lastCameraFrameMs == 0L || platform.nowMs() - lastCameraFrameMs > 2_500) && _state.value.step != ScreeningStep.RESULT && !_state.value.pausedForBackground) {
                     val current = _state.value
                     val pushApproaching = current.step == ScreeningStep.PUSH_UP && current.pushStage == PushStage.APPROACH
@@ -337,6 +353,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     /** 受试者确认「开始持续模糊」。 */
     fun markPushBlur() = presbyopia.markPushBlur()
     fun markPushStillClear() = presbyopia.markPushStillClear()
+    fun skipPushUp() = presbyopia.skipPushUp()
     fun retryNearQuestion() = presbyopia.retryNearQuestion()
     fun advanceAfterDisplayLimit() = presbyopia.advanceAfterDisplayLimit()
 
@@ -572,7 +589,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
                 pausedForBackground = true,
                 trialVisible = false,
                 pushStage = if (it.step == ScreeningStep.PUSH_UP) PushStage.READY else it.pushStage,
-                pushSpeedCmPerSec = null,
+                pushSpeedCmPerSec = null, pushDistanceReady = false,
                 warning = "已暂停并保留当前进度，点击「继续测试」即可接续当前环节",
             )
         }

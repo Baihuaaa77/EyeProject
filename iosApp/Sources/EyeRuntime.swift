@@ -57,6 +57,22 @@ final class EyeRuntime: ObservableObject {
         return "请稍等"
     }
 
+    // 移近时只有一只眼可见，使用引擎对测试眼的实时测距判断，不从上一帧的数值推断。
+    var pushApproaching: Bool {
+        kind == "PRESBYOPIA" && string("phase") == "PUSH_UP" && !bool("guidePending") && string("pushStage") == "APPROACH"
+    }
+    var pushDistanceReady: Bool { pushApproaching && bool("pushDistanceReady") }
+    var pushBlurTitle: String { pushDistanceReady ? "持续模糊，点这里" : ScreeningInstructions.shared.pushDistanceLost }
+    var pushRetryNotice: String? {
+        guard kind == "PRESBYOPIA", string("phase") == "PUSH_UP", !bool("guidePending"),
+              string("pushStage") == "READY", bool("pushDistanceRetry") else { return nil }
+        return ScreeningInstructions.shared.pushRetry
+    }
+    var pushVoicePrompt: String? {
+        if pushApproaching { return pushDistanceReady ? ScreeningInstructions.shared.pushMove : pushBlurTitle }
+        return pushRetryNotice
+    }
+
     func setDistanceCalibration(_ active: Bool) {
         guard calibratingDistance != active else { return }
         calibratingDistance = active
@@ -219,6 +235,8 @@ final class EyeRuntime: ObservableObject {
             base = Int(number("secondsLeft")) <= 1 ? "请睁开眼睛" : (tip.isEmpty ? "请闭上眼睛休息" : tip)
         } else if phase == "OpenCue" {
             base = ScreeningInstructions.shared.openTransitionSpeech
+        } else if let pushVoicePrompt {
+            base = pushVoicePrompt
         } else if aligning {
             base = coverCue
         } else if phase == "DISTANCE_CURVE" && !bool("guidePending") && bool("canSkipCurve67") {
@@ -248,7 +266,7 @@ final class EyeRuntime: ObservableObject {
             if !isDistance && lastWasMove && base == lastBase { lastWasMove = false; return }
             // 语音缓冲区只用来防止反复提醒。没有测距或尚未真正达标时不能肯定距离。
             let confirm = lastWasDistance && kind != "STRABISMUS" && !bool("guidePending") && bool("distanceInRange")
-            schedule(prompt, interrupt: isDistance, confirmDistance: !isDistance && confirm) { [weak self] in
+            schedule(prompt, interrupt: isDistance || phase == "PUSH_UP", confirmDistance: !isDistance && confirm) { [weak self] in
                 guard let self = self else { return }
                 self.lastWasDistance = isDistance && !isMove
                 self.lastWasMove = isMove

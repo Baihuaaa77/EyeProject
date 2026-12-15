@@ -21,8 +21,8 @@ class ScreeningGuidanceTest {
         assertEquals("保持稳定", screeningGuidance(ready.copy(step = ScreeningStep.PUSH_UP, distanceCm = PresbyopiaProtocol.PUSH_START_MIN_CM)))
         assertEquals("保持稳定", screeningGuidance(ready.copy(step = ScreeningStep.PUSH_UP, distanceCm = 50f)))
         assertTrue(guideCue(ScreeningStep.PUSH_UP).contains(ScreeningInstructions.pushReady))
-        assertEquals("慢一点", screeningGuidance(ready.copy(step = ScreeningStep.PUSH_UP, pushStage = PushStage.APPROACH, pushSpeedCmPerSec = 7f)))
-        assertEquals("慢慢移近", screeningGuidance(ready.copy(step = ScreeningStep.PUSH_UP, pushStage = PushStage.APPROACH, pushSpeedCmPerSec = 3f)))
+        assertEquals("慢一点", screeningGuidance(ready.copy(step = ScreeningStep.PUSH_UP, pushStage = PushStage.APPROACH, pushDistanceReady = true, pushSpeedCmPerSec = 7f)))
+        assertEquals("慢慢移近", screeningGuidance(ready.copy(step = ScreeningStep.PUSH_UP, pushStage = PushStage.APPROACH, pushDistanceReady = true, pushSpeedCmPerSec = 3f)))
     }
 
     @Test fun missingDataNeverMeansReadyAndCoverDoesNotDemandBothEyes() {

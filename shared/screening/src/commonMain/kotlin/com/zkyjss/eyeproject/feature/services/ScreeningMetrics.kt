@@ -16,6 +16,10 @@ object PresbyopiaMetrics {
             add("距离—视觉表现：40 cm ${near.filter { it.eye == VisionEye.BOTH }.groupBy { it.level }.filterValues { g -> g.size == 4 && g.count { it.correct } >= 3 }.keys.maxOrNull() ?: "—"} · " +
                 curve.joinToString(" · ") { "${it.distanceCm.toInt()} cm ${it.thresholdDecimal ?: "—"}${if (it.resolutionLimited) "（像素受限）" else ""}" })
             points.groupBy { it.eye }.forEach { (eye, eyePoints) ->
+                if (eyePoints.size < PresbyopiaProtocol.PUSH_REPEATS) {
+                    add("${eye.label}移近测量未完成")
+                    return@forEach
+                }
                 val values = eyePoints.map { if (it.censored) PresbyopiaProtocol.MAX_AMPLITUDE_D else 100.0 / it.distanceCm }
                 add("${eye.label}移近法近点：${eyePoints.joinToString("、") { p -> if (p.censored) "< ${PresbyopiaProtocol.PUSH_MIN_CM.toInt()} cm" else "%.1f cm".reportFormat(p.distanceCm) + (p.speedCmPerSec?.let { "（%.1f cm/秒）".reportFormat(it) } ?: "") }}" +
                     "；调节幅度平均 ${"%.2f D".reportFormat(values.average())}")
