@@ -25,6 +25,8 @@ object ScreeningInstructions {
         return "$action，保持${distanceCm.toInt()}cm"
     }
 
+    val pushDistanceLost = "测不到距离，请稍微拿远"
+    val pushRetry = "测距中断，本次未记录"
     val pushTitle = "单眼移近 · 每眼 ${PresbyopiaProtocol.PUSH_REPEATS} 次"
     val pushReady = "手机离眼至少 ${PresbyopiaProtocol.PUSH_START_MIN_CM.toInt()} cm"
     val pushMove = "看 E 慢慢移近。模糊时停，仍看不清再点按"

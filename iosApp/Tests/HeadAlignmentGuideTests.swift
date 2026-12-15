@@ -33,6 +33,36 @@ final class HeadAlignmentGuideTests: XCTestCase {
     }
 
     @MainActor
+    func testPushUpRequiresCurrentMeasurementAndOffersRetryOnlyAfterInterruption() {
+        let runtime = EyeRuntime(kind: "PRESBYOPIA")
+        runtime.state = ["phase": "PUSH_UP", "pushStage": "APPROACH", "distanceCm": 23.5,
+                         "pushDistanceReady": false, "faceDetected": true]
+        XCTAssertFalse(runtime.pushDistanceReady)
+        XCTAssertEqual(runtime.pushBlurTitle, "测不到距离，请稍微拿远")
+        XCTAssertEqual(runtime.pushVoicePrompt, runtime.pushBlurTitle)
+        XCTAssertNil(runtime.pushRetryNotice)
+
+        // 遮盖时允许单眼有效测距，不能要求双眼都在画面中。
+        runtime.state["faceDetected"] = false
+        runtime.state["pushDistanceReady"] = true
+        XCTAssertTrue(runtime.pushDistanceReady)
+        XCTAssertEqual(runtime.pushBlurTitle, "持续模糊，点这里")
+        XCTAssertTrue(runtime.pushVoicePrompt?.contains("移近") == true)
+
+        runtime.state["pushStage"] = "READY"
+        XCTAssertFalse(runtime.pushDistanceReady)
+        XCTAssertNil(runtime.pushVoicePrompt)
+        runtime.state["pushDistanceRetry"] = true
+        XCTAssertEqual(runtime.pushRetryNotice, "测距中断，本次未记录")
+        XCTAssertEqual(runtime.pushVoicePrompt, runtime.pushRetryNotice)
+        runtime.state["guidePending"] = true
+        XCTAssertNil(runtime.pushRetryNotice)
+        runtime.state["pushStage"] = "APPROACH"
+        XCTAssertNil(runtime.pushVoicePrompt)
+        XCTAssertFalse(runtime.pushDistanceReady)
+    }
+
+    @MainActor
     func testDryEyeReadinessOnlyGatesSetupAndFormalGuide() {
         let runtime = EyeRuntime(kind: "DRY_EYE")
         runtime.state = ["phase": "Setup", "targetDistanceCm": 40, "distanceToleranceCm": 5, "gateReady": false]

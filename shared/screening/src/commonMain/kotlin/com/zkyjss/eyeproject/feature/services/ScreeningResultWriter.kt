@@ -118,6 +118,7 @@ internal class ScreeningResultWriter(private val host: ScreeningEngine) {
                             put("distanceSpreadCm", a.distanceSpreadCm.toDouble())
                             put("answerDistanceCm", a.answerDistanceCm.toDouble()); put("byVoice", a.byVoice); put("byGesture", a.byGesture)
                         }) } })
+                        if (s.pushSkipped) put("pushSkipped", true)
                         put("nearPoints", RecordArray().apply { s.nearPoints.forEach { p -> put(RecordObject().apply {
                             put("distanceCm", p.distanceCm.toDouble())
                             put("speedCmPerSec", p.speedCmPerSec?.toDouble() ?: RecordObject.NULL)

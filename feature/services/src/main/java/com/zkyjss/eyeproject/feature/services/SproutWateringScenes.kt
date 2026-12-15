@@ -883,18 +883,17 @@ private fun SolidDirectionArrowButton(
  * 第二关「慢慢靠近」移近法互动舞台（高度还原设计图 4 并强化趣味互动）：
  * - 顶部深蓝玻璃态距离航迹条（`起始 67cm ──💧── 当前 54cm`）+ 发光水滴游标；
  * - 实时距离驱动：随着手机从实测起点靠近，水滴精灵「小露」捧着发光水滴一步步走向青苔小芽送水，并飘出柔和水露粒子；速度偏快时泛起琥珀提示涟漪；
- * - 点击「持续模糊，点这里」：立刻回调 [onBlur] 记录近点，同时触发**小芽缺水轻垂萎蔫 + 蒸气浮起 + 模糊点打卡气泡**（严格呼应「持续模糊 = 小芽缺水萎蔫」）。
+ * - 点击「持续模糊，点这里」：由 [onBlur] 返回已记录的近点后，才触发**小芽缺水轻垂萎蔫 + 蒸气浮起 + 模糊点打卡气泡**（严格呼应「持续模糊 = 小芽缺水萎蔫」）。
  */
 @Composable
 internal fun SproutPushUpStage(
     size: Dp,
     visible: Boolean,
     startCm: Float,
-    currentCm: Float,
+    currentCm: Float?,
     speedCmPerSec: Float?,
     roundLabel: String,
-    canStillClear: Boolean,
-    onBlur: () -> Unit,
+    onBlur: () -> Float?,
     onStillClear: () -> Unit,
     previewWiltPhase: Float? = null,
     modifier: Modifier = Modifier,
@@ -920,23 +919,25 @@ internal fun SproutPushUpStage(
         )
     }
     val startVal = startCm.takeIf { it > 25f } ?: 67f
-    val rawProgress = if (currentCm > 0f) {
+    val distanceReady = currentCm != null && currentCm > 0f
+    val rawProgress = if (currentCm != null && currentCm > 0f) {
         ((startVal - currentCm) / (startVal - 10f).coerceAtLeast(10f)).coerceIn(0.05f, 1f)
     } else 0.08f
-    val progress by animateFloatAsState(
+    val animatedProgress by animateFloatAsState(
         targetValue = rawProgress,
         animationSpec = if (reducedMotion) tween(0) else tween(220, easing = FastOutSlowInEasing),
         label = "移近进度",
     )
-    val fastSpeed = (speedCmPerSec ?: 0f) > 3.2f
-    val steadySpeed = (speedCmPerSec ?: 0f) in 0.25f..3.2f
+    val progress = if (distanceReady) animatedProgress else 0f
+    val fastSpeed = distanceReady && (speedCmPerSec ?: 0f) > 3.2f
+    val steadySpeed = distanceReady && (speedCmPerSec ?: 0f) in 0.25f..3.2f
     val speedText = when {
         speedCmPerSec == null || speedCmPerSec <= 0.15f -> "缓慢匀速移动"
         fastSpeed -> "速度偏快：约 ${"%.1f".format(speedCmPerSec)} cm/s，请慢一点"
         else -> "速度正常：约 ${"%.1f".format(speedCmPerSec)} cm/s"
     }
     val wiltPhase = previewWiltPhase ?: wiltAnim.value
-    val isWilting = wiltPhase > 0.02f
+    val isWilting = distanceReady && wiltPhase > 0.02f
     val wiltStrength = if (isWilting) sin(wiltPhase.coerceIn(0f, 1f) * PI.toFloat()).coerceAtLeast(if (previewWiltPhase != null) 0.78f else 0f) else 0f
     val isClean = style == SproutBackdropStyle.CLEAN
     val textColor = EyeGamePalette.Sprout.arrowDark
@@ -1004,7 +1005,7 @@ internal fun SproutPushUpStage(
                         origin = Offset(sproutC.x, sproutC.y - 34.dp.toPx()),
                         phase = wiltPhase.coerceIn(0.05f, 0.92f),
                     )
-                } else {
+                } else if (distanceReady) {
                     // 随靠近缓缓飘向小芽的晶莹送水微珠流（速度平稳时额外闪耀星光）
                     for (i in 0..3) {
                         val t = (wave + i * 0.25f) % 1f
@@ -1072,9 +1073,9 @@ internal fun SproutPushUpStage(
                     ) {
                         EyeText("起始 ${startVal.toInt()}cm", style = typography.caption, color = EyeGamePalette.Sprout.cloudWhite)
                         EyeText(
-                            if (currentCm > 0f) "当前 ${currentCm.toInt()}cm" else "测距中…",
+                            if (currentCm != null && currentCm > 0f) "当前 ${currentCm.toInt()}cm" else "当前 —",
                             style = typography.chip,
-                            color = EyeGamePalette.Sprout.leafHighlight,
+                            color = if (distanceReady) EyeGamePalette.Sprout.leafHighlight else EyeGamePalette.Sprout.cloudWhite,
                         )
                         Box(
                             Modifier
@@ -1099,6 +1100,7 @@ internal fun SproutPushUpStage(
                             size = Size(tw, h),
                             cornerRadius = CornerRadius(h / 2f),
                         )
+                        if (!distanceReady) return@Canvas
                         val fillW = (tw * progress).coerceAtLeast(h)
                         drawRoundRect(
                             Brush.horizontalGradient(listOf(EyeGamePalette.Sprout.dropBlue, EyeGamePalette.Sprout.leafHighlight)),
@@ -1151,8 +1153,10 @@ internal fun SproutPushUpStage(
                     }
                 }
 
+                // 暂时失距只隐藏提示，保留行高以固定视标位置。
                 Box(
                     Modifier
+                        .graphicsLayer { alpha = if (distanceReady) 1f else 0f }
                         .clip(EyeShapes.chip)
                         .background(
                             if (isClean) Color.Transparent
@@ -1161,7 +1165,7 @@ internal fun SproutPushUpStage(
                         .padding(horizontal = 10.dp, vertical = 2.dp),
                 ) {
                     EyeText(
-                        "看着 E 慢慢移近，模糊时停一下",
+                        if (distanceReady) "看着 E 慢慢移近，模糊时停一下" else " ",
                         style = typography.caption,
                         color = textColor.copy(alpha = 0.96f),
                         textAlign = TextAlign.Center,
@@ -1183,12 +1187,13 @@ internal fun SproutPushUpStage(
                         )
                         .border(1.5.dp, EyeGamePalette.Sprout.skySunWarm, EyeShapes.chip)
                         .clickable(
+                            enabled = distanceReady,
                             role = Role.Button,
                             interactionSource = blurInteraction,
                             indication = null,
                         ) {
-                            lastBlurCm = currentCm.takeIf { it > 0f }?.toInt()
-                            onBlur()
+                            // 点下时引擎还会复核本帧测距，仅为已记录的近点播放反馈。
+                            lastBlurCm = onBlur()?.toInt() ?: return@clickable
                             if (!reducedMotion) {
                                 scope.launch {
                                     wiltAnim.snapTo(0.05f)
@@ -1200,10 +1205,14 @@ internal fun SproutPushUpStage(
                         .padding(horizontal = 20.dp, vertical = 12.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    EyeText("持续模糊，点这里", style = typography.subtitle, color = EyeGamePalette.Sprout.cardSoilBase)
+                    EyeText(
+                        if (distanceReady) "持续模糊，点这里" else ScreeningInstructions.pushDistanceLost,
+                        style = typography.subtitle, color = EyeGamePalette.Sprout.cardSoilBase, textAlign = TextAlign.Center,
+                    )
                 }
                 Row(
                     Modifier
+                        .graphicsLayer { alpha = if (distanceReady) 1f else 0f }
                         .clip(EyeShapes.chip)
                         .background(EyeGamePalette.Sprout.cardSoilBase.copy(alpha = 0.84f))
                         .border(0.8.dp, EyeGamePalette.Sprout.cloudWhite.copy(alpha = 0.16f), EyeShapes.chip)
@@ -1218,14 +1227,14 @@ internal fun SproutPushUpStage(
                             .background(if (fastSpeed) EyeGamePalette.Sprout.daisyCenter else EyeGamePalette.Sprout.leafBright),
                     )
                     EyeText(
-                        speedText,
+                        if (distanceReady) speedText else " ",
                         style = typography.caption,
                         color = if (fastSpeed) EyeGamePalette.Sprout.daisyCenter else EyeGamePalette.Sprout.leafBright,
                     )
                 }
             }
         }
-        if (canStillClear) {
+        if (currentCm != null && currentCm in 1f..PresbyopiaProtocol.PUSH_MIN_CM) {
             EyeButton("仍看得清", EyeButtonRole.SECONDARY, onStillClear, Modifier.fillMaxWidth())
         }
     }

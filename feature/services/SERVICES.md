@@ -23,6 +23,7 @@
 
 - 视标尺寸按物理几何计算，移近法保持固定尺寸。界面变化应核对实际呈现回报、方向和时间。眼别按受测者左右，采样坐标使用转正且未镜像的图像。演示与帮助期间保持正式计时、采样暂停。
 - 眼位全程手机距眼 33 cm，看远只换注视目标。测距见 `StrabismusDistance` 和 `StrabismusProtocol`，最近三帧中位数在 31–35 cm 内连续保持 600 ms 才能开始。
+- 老视移近只用测试眼连续三帧的实时距离。失距禁用作答，持续 1.2 秒则重测本次或跳过移近。轨迹不用于补写近点，任一眼不足三次不评估风险。
 - 老视与眼位共用 `ScreeningEngine`。相机帧查 `ScreeningFrameProcessor`，遮盖查 `CoverDetector`。眼位的 `USER_CONFIRMED` 和 `TIMEOUT` 只推进流程，计算去遮盖再注视时必须排除。
 - 报告查 `ResultReport.kt`，分项读数与排序查 `ResultReadings.kt`。沿用 `Evidence.components` 的分眼、分方向判断，眼位统一用棱镜度（Δ）。展示查 `ReportComponents.kt` 和 `ResultReportView.swift`。查漏存、重测覆盖时看 `ScreeningPersistence` 和各引擎保存回调。历史记录由 `LocalRecordCatalog` 读取，保留原结论。
 

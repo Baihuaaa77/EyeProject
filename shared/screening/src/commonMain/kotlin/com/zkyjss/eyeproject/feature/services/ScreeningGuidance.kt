@@ -32,6 +32,7 @@ fun screeningGuidance(s: ScreeningState): String? {
             else -> null
         }
     }
+    if (s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.APPROACH && !s.pushDistanceReady) return null
     val monocular = (s.step == ScreeningStep.NEAR_VISION && s.visionEye != VisionEye.BOTH) || s.step == ScreeningStep.PUSH_UP
     if ((!s.faceDetected && !monocular) || !s.distanceCm.isFinite() || s.distanceCm <= 0f) {
         return when {

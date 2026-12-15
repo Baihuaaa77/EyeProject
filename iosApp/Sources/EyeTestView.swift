@@ -55,6 +55,8 @@ struct EyeTestView: View {
                         stepContent(step, viewport: viewport.size)
                         if let issue = runtime.error ?? runtime.cameraNote, !issue.isEmpty {
                             TestNotice(text: issue)
+                        } else if step == .push, let notice = runtime.pushRetryNotice {
+                            TestNotice(text: notice)
                         } else if step != .openCue && step != .calibration && warningText != ScreeningInstructions.shared.pushReady &&
                                     warningText != runtime.string("presbyopiaCoverHint") {
                             TestNotice(text: warningText)
@@ -431,9 +433,13 @@ struct EyeTestView: View {
         case .retry:
             Button("重做本题") { runtime.act("retryNearQuestion") }.buttonStyle(EyeButtonStyle())
         case .push:
-            Button("开始第 \(Int(runtime.number("pushDone")) + 1) 次") { runtime.act("pushStart") }
+            let retry = runtime.pushRetryNotice != nil
+            Button(retry ? "重测本次" : "开始第 \(Int(runtime.number("pushDone")) + 1) 次") { runtime.act("pushStart") }
                 .buttonStyle(EyeButtonStyle())
                 .disabled(!runtime.bool("presbyopiaCoverReady") || runtime.number("distanceCm") < 40)
+            if retry {
+                Button("跳过移近") { runtime.act("skipPushUp") }.buttonStyle(EyeButtonStyle(role: .secondary))
+            }
         case .near, .countdown, .rest:
             EmptyView()
         }
@@ -1506,11 +1512,12 @@ private struct SproutPushUpStageView: View {
     var body: some View {
         let visible = runtime.bool("trialVisible")
         let edge = max(0, CGFloat(runtime.number("optotypePx")) / UIScreen.main.scale)
-        let currentCm = runtime.number("distanceCm")
+        let distanceReady = runtime.pushDistanceReady
+        let currentCm = distanceReady ? runtime.number("distanceCm") : 0
         let rawStart = runtime.number("pushStartCm")
         let startCm = rawStart > 25 ? rawStart : 67
         let progress = currentCm > 0 ? min(max((startCm - currentCm) / max(startCm - 10, 10), 0.05), 1) : 0.08
-        let speed = (runtime.state["pushSpeedCmPerSec"] as? NSNumber)?.doubleValue
+        let speed = distanceReady ? (runtime.state["pushSpeedCmPerSec"] as? NSNumber)?.doubleValue : nil
         let fastSpeed = (speed ?? 0) > 3.2
         let steadySpeed = (speed ?? 0) >= 0.25 && !fastSpeed
         let speedText: String = {
@@ -1559,7 +1566,7 @@ private struct SproutPushUpStageView: View {
                         )
                         if isWilting {
                             SproutSceneRenderer.drawEvaporationVapor(ctx, origin: CGPoint(x: sproutC.x, y: sproutC.y - 34), phase: min(max(wiltPhase, 0.05), 0.92))
-                        } else {
+                        } else if distanceReady {
                             for i in 0..<4 {
                                 let t = (wave + CGFloat(i) * 0.25).truncatingRemainder(dividingBy: 1)
                                 let sx = mascotX - 12, sy = mascotY - 14
@@ -1615,6 +1622,7 @@ private struct SproutPushUpStageView: View {
                                 let cy = sz.height * 0.5, h: CGFloat = 6
                                 ctx.fill(Capsule().path(in: CGRect(x: 0, y: cy - h * 0.5, width: sz.width, height: h)),
                                          with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(0.24)))
+                                guard distanceReady else { return }
                                 let fillW = max(h, sz.width * CGFloat(progress))
                                 ctx.fill(Capsule().path(in: CGRect(x: 0, y: cy - h * 0.5, width: fillW, height: h)),
                                          with: .linearGradient(Gradient(colors: [EyeStyle.Game.Sprout.dropBlue, EyeStyle.Game.Sprout.leafHighlight]),
@@ -1655,16 +1663,22 @@ private struct SproutPushUpStageView: View {
                         Text("看着 E，慢慢移近手机")
                             .font(EyeStyle.caption).foregroundStyle(textColor.opacity(0.96))
                             .padding(.horizontal, 10).padding(.vertical, 2)
+                            .opacity(distanceReady ? 1 : 0).accessibilityHidden(!distanceReady)
 
                         Spacer(minLength: 62)
 
                         Text("模糊时停，仍看不清再点按").font(EyeStyle.caption).foregroundStyle(EyeStyle.Game.Sprout.cloudWhite)
+                            .opacity(distanceReady ? 1 : 0).accessibilityHidden(!distanceReady)
                         Button {
-                            lastBlurCm = currentCm > 0 ? Int(currentCm) : nil
-                            wiltStart = Date()
+                            // 点按时引擎会再核实距离。只有本次已记录才播放动画。
+                            let done = runtime.number("pushDone")
+                            let eye = runtime.string("pushEye")
                             runtime.act("blur")
+                            guard runtime.number("pushDone") > done || runtime.string("pushEye") != eye else { return }
+                            lastBlurCm = Int(currentCm)
+                            wiltStart = Date()
                         } label: {
-                            Text("持续模糊，点这里")
+                            Text(runtime.pushBlurTitle)
                                 .font(EyeStyle.subtitle)
                                 .foregroundStyle(EyeStyle.Game.Sprout.cardSoilBase)
                                 .frame(maxWidth: .infinity, minHeight: 52)
@@ -1675,6 +1689,7 @@ private struct SproutPushUpStageView: View {
                                 .overlay { EyeStyle.chipShape.strokeBorder(EyeStyle.Game.Sprout.skySunWarm, lineWidth: 1.5) }
                         }
                         .buttonStyle(PressScale(scale: 0.96))
+                        .disabled(!distanceReady)
 
                         HStack(spacing: 6) {
                             Circle()
@@ -1687,6 +1702,7 @@ private struct SproutPushUpStageView: View {
                         .padding(.horizontal, 12).padding(.vertical, 4)
                         .background(EyeStyle.Game.Sprout.cardSoilBase.opacity(0.84), in: EyeStyle.chipShape)
                         .overlay { EyeStyle.chipShape.strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.16), lineWidth: 0.8) }
+                        .opacity(distanceReady ? 1 : 0).accessibilityHidden(!distanceReady)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 12)
                 }
@@ -1700,7 +1716,7 @@ private struct SproutPushUpStageView: View {
             .onChange(of: runtime.number("trialId")) { id in runtime.schedulePresented(Int32(id)) }
             .onAppear { runtime.schedulePresented(Int32(runtime.number("trialId"))) }
 
-            if runtime.bool("pushStillClearAvailable") {
+            if runtime.pushDistanceReady && runtime.bool("pushStillClearAvailable") {
                 Button("仍看得清") { runtime.act("pushStillClear") }.buttonStyle(EyeButtonStyle(role: .secondary))
             }
         }

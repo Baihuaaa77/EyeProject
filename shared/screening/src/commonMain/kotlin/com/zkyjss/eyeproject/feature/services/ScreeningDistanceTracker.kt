@@ -19,10 +19,27 @@ class ScreeningDistanceTracker {
     fun clear() = samples.clear()
 
     fun add(timeMs: Long, distanceCm: Float) {
-        if (!distanceCm.isFinite() || distanceCm !in 10f..100f) return
+        if (distanceCm !in MEASURABLE_CM) return
         if (samples.isNotEmpty() && timeMs < samples.last().timeMs) samples.clear()
         samples.addLast(Sample(timeMs, distanceCm))
         while (samples.isNotEmpty() && timeMs - samples.first().timeMs > HISTORY_MS) samples.removeFirst()
+    }
+
+    /** 移近途中不能跟固定距离的视力题一样容忍缺帧，重新入镜后单独积累新样本。 */
+    internal fun addPushFrame(timeMs: Long, distanceCm: Float) {
+        val last = samples.lastOrNull()
+        if (distanceCm !in MEASURABLE_CM || (last != null && timeMs - last.timeMs !in 1L..CoverDetector.MAX_FRAME_GAP_MS)) {
+            clear()
+        }
+        add(timeMs, distanceCm)
+    }
+
+    /** 终点跟随最近三帧，当前帧不可靠时不接受先前的中位数。 */
+    internal fun pushDistance(nowMs: Long): Float? {
+        if (samples.size < 3 || nowMs - samples.last().timeMs !in 0L..CoverDetector.MAX_FRAME_GAP_MS) return null
+        val current = samples.last().distanceCm
+        val value = median(samples.takeLast(3).map { it.distanceCm })
+        return value.takeIf { abs(current - it) <= 3f }
     }
 
     fun estimate(nowMs: Long): Estimate? {
@@ -91,6 +108,7 @@ class ScreeningDistanceTracker {
     }
 
     private companion object {
+        val MEASURABLE_CM = 10f..100f
         const val HISTORY_MS = 2_000L
         const val WINDOW_MS = 1_000L
         const val MAX_AGE_MS = 700L

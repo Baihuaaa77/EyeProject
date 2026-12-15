@@ -160,7 +160,13 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         if (gestureActive) viewModel.startGestureAnswers()
         onDispose { if (gestureActive) viewModel.stopGestureAnswers() }
     }
-    val voiceActive = voiceAnswersForThisTest && !s.guidePending && s.step in setOf(
+    val lostPushDistance = s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.APPROACH && !s.pushDistanceReady
+    val retryPush = s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.READY && s.pushDistanceRetry
+    // 失距与恢复时立即打断上一条指令，避免一边提示拿远一边还在播“慢慢移近”。
+    LaunchedEffect(lostPushDistance, retryPush) {
+        if (s.step == ScreeningStep.PUSH_UP && !s.guidePending) voice.stop()
+    }
+    val voiceActive = voiceAnswersForThisTest && !s.guidePending && !lostPushDistance && s.step in setOf(
         ScreeningStep.NEAR_VISION, ScreeningStep.FLIPPER, ScreeningStep.DISTANCE_CURVE, ScreeningStep.PUSH_UP)
     val voiceAnswer = rememberVoiceAnswer(voiceActive && !settingsOpen && !helpOpen, voice, settings.answersEnabled) { command ->
         val st = viewModel.state.value
@@ -181,6 +187,8 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         s.stabilityInterrupted -> s.stabilityReason
         s.guidePending -> screeningGuideText(s)
         s.resolutionAdvancePending -> s.nearStopReason
+        lostPushDistance -> ScreeningInstructions.pushDistanceLost
+        retryPush -> ScreeningInstructions.pushRetry
         else -> s.gazeWarning ?: s.warning ?: s.presbyopiaCoverHint
     }
     val basePrompt = urgent ?: guidance?.takeUnless { it == "保持稳定" || it.startsWith("太近") || it.startsWith("太远") || it.startsWith("请移动到") || it == "请正对屏幕" }
@@ -223,7 +231,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
     val coverWaitingUi = (s.step == ScreeningStep.NEAR_VISION && !s.resolutionAdvancePending &&
         (s.nearAwaitingEyeReady || !s.presbyopiaCoverReady || s.nearRetryRequired)) ||
         (s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.READY)
-    val notice = if (coverWaitingUi) null else s.gazeWarning ?: s.warning ?: guidance?.takeUnless {
+    val notice = if (coverWaitingUi || lostPushDistance) null else s.gazeWarning ?: s.warning ?: guidance?.takeUnless {
         it == "保持稳定" || it == "慢慢移近" || it.startsWith("太近") || it.startsWith("太远") || it.startsWith("请移动到") ||
             it.startsWith("保持遮住") || (distance != null && it == "请正对屏幕")
     }
@@ -304,7 +312,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         EyeDisclosure("测量详情") {
             EyeText(s.trackingStatus, typography.bodySecondary, colors.textSecondary)
             EyeText("图像 ${s.cameraSourceWidth}×${s.cameraSourceHeight} · 分析 %.1f 帧/秒".format(s.analysisFps),typography.bodySecondary,colors.textSecondary)
-            EyeText("距离 ${if (s.distanceCm > 0f) "%.1f cm".format(s.distanceCm) else "—"} · 光照 ${lightingLabel(s)}", typography.bodySecondary, colors.textSecondary)
+            EyeText("距离 ${if (!lostPushDistance && s.distanceCm > 0f) "%.1f cm".format(s.distanceCm) else "—"} · 光照 ${lightingLabel(s)}", typography.bodySecondary, colors.textSecondary)
             s.headPose?.let { EyeText("头姿 偏航 %.0f° · 俯仰 %.0f° · 翻滚 %.0f°".format(it.yawDeg, it.pitchDeg, it.rollDeg), typography.bodySecondary, colors.textSecondary) }
             if (kind == ScreeningKind.STRABISMUS) EyeText(s.opticalStatus, typography.bodySecondary, colors.textSecondary)
             if (s.step == ScreeningStep.PUSH_UP) EyeText("已记录：${s.nearPoints.joinToString("、") { "%.1f cm".format(it.distanceCm) }.ifEmpty { "—" }}", typography.bodySecondary, colors.textSecondary)
@@ -354,10 +362,22 @@ private fun ScreeningActions(s: ScreeningState, vm: ScreeningTestViewModel, retr
                 }
             }
         s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.READY ->
-            TestActions("开始第 ${s.pushRound()} 次", vm::startPushTrial,
-                enabled = s.presbyopiaCoverReady && s.distanceCm >= PresbyopiaProtocol.PUSH_START_MIN_CM)
+            PushReadyActions(s, vm::startPushTrial, vm::skipPushUp)
         s.step == ScreeningStep.NEAR_VISION && !s.resolutionAdvancePending && s.nearRetryRequired &&
             s.presbyopiaCoverReady && !s.nearAwaitingEyeReady -> TestActions("重做本题", vm::retryNearQuestion)
+    }
+}
+
+@Composable
+internal fun PushReadyActions(s: ScreeningState, onStart: () -> Unit, onSkip: () -> Unit) {
+    TestActions(
+        if (s.pushDistanceRetry) "重测本次" else "开始第 ${s.pushRound()} 次",
+        onStart, enabled = s.presbyopiaCoverReady && s.distanceCm >= PresbyopiaProtocol.PUSH_START_MIN_CM,
+    ) {
+        if (s.pushDistanceRetry) {
+            TestNotice(ScreeningInstructions.pushRetry)
+            EyeButton("跳过移近", EyeButtonRole.SECONDARY, onSkip, Modifier.fillMaxWidth())
+        }
     }
 }
 
@@ -469,17 +489,21 @@ internal fun VisionContent(s: ScreeningState, vm: ScreeningTestViewModel) {
 @Composable
 internal fun PushUpContent(s: ScreeningState, vm: ScreeningTestViewModel) {
     val size = with(LocalDensity.current) { s.trialOptotypePx.toDp() }
-    TestStageCard(title = "第二关 | 慢慢靠近 · ${s.visionEye.label} (${s.visionEye.ordinal + 1}/2)") {
+    val stageName = if (s.pushDistanceReady) "慢慢靠近" else "暂停移近"
+    TestStageCard(title = "第二关 | $stageName · ${s.visionEye.label} (${s.visionEye.ordinal + 1}/2)") {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             SproutPushUpStage(
                 size = size,
                 visible = s.trialVisible,
                 startCm = s.pushStartCm ?: 67f,
-                currentCm = s.distanceCm,
-                speedCmPerSec = s.pushSpeedCmPerSec,
+                currentCm = s.distanceCm.takeIf { s.pushDistanceReady },
+                speedCmPerSec = s.pushSpeedCmPerSec.takeIf { s.pushDistanceReady },
                 roundLabel = "${s.visionEye.label} 第 ${s.pushRound()}/${PresbyopiaProtocol.PUSH_REPEATS} 次",
-                canStillClear = s.distanceCm in 1f..PresbyopiaProtocol.PUSH_MIN_CM,
-                onBlur = vm::markPushBlur,
+                onBlur = {
+                    val before = vm.state.value.nearPoints.size
+                    vm.markPushBlur()
+                    vm.state.value.nearPoints.getOrNull(before)?.distanceCm
+                },
                 onStillClear = vm::markPushStillClear,
             )
         }

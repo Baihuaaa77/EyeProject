@@ -39,6 +39,48 @@ import java.io.File
 class ServiceVisualTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun pushWithoutFreshDistanceHidesOldReadingAndOffersRetryOrSkip() {
+        val context = compose.activity
+        val vm = ScreeningTestViewModel(context,
+            com.zkyjss.eyeproject.core.camera.CameraController(context),
+            com.zkyjss.eyeproject.core.camera.CameraIntrinsicsProvider(context),
+            TestScreeningRecordRepository(context), TestSubjectRepository(), TestExplanationRepository())
+        // 故意保留上一帧的 12 cm 和速度，失距时不允许沿用。
+        var state by mutableStateOf(ScreeningState(step = ScreeningStep.PUSH_UP, pushStage = PushStage.APPROACH,
+            trialVisible = true, trialOptotypePx = 32f, pushStartCm = 42f, distanceCm = 12f, pushSpeedCmPerSec = 1.9f))
+        var skipped = false
+        compose.setContent {
+            EyeProjectTheme {
+                if (state.pushStage == PushStage.APPROACH) PushUpContent(state, vm)
+                else PushReadyActions(state, onStart = {}, onSkip = { skipped = true })
+            }
+        }
+        compose.onNodeWithText("测不到距离，请稍微拿远").assertIsNotEnabled()
+        compose.onNodeWithText("持续模糊，点这里").assertDoesNotExist()
+        compose.onNodeWithText("仍看得清").assertDoesNotExist()
+        compose.onNodeWithText("当前 12cm").assertDoesNotExist()
+        compose.onNodeWithText("速度正常", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("看着 E 慢慢移近", substring = true).assertDoesNotExist()
+        compose.runOnIdle { state = state.copy(pushDistanceReady = true) }
+        // 画面已就绪，但测试引擎尚未开测，拒收的点击不能触发打卡。
+        compose.onNodeWithText("持续模糊，点这里").assertIsEnabled().performClick()
+        compose.onNodeWithText("小芽缺水萎蔫", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("仍看得清").assertIsEnabled()
+
+        compose.runOnIdle { state = state.copy(pushStage = PushStage.READY, pushDistanceReady = false, pushDistanceRetry = true) }
+        compose.onNodeWithText("测距中断，本次未记录").assertExists()
+        compose.onNodeWithText("重测本次").assertIsNotEnabled()
+        compose.onNodeWithText("跳过移近").assertIsEnabled().performClick()
+        assertTrue(skipped)
+
+        compose.runOnIdle { state = state.copy(presbyopiaCoverReady = true, distanceCm = 42f) }
+        compose.onNodeWithText("重测本次").assertIsEnabled()
+        compose.runOnIdle { state = state.copy(pushDistanceRetry = false) }
+        compose.onNodeWithText("跳过移近").assertDoesNotExist()
+        compose.onNodeWithText("开始第 1 次").assertIsEnabled()
+        compose.runOnIdle { vm.engine.close() }
+    }
+
     @Test fun feedbackEventsReachTheDeviceOnlyWhileTheTestIsActive() {
         val context = compose.activity
         val preferences = context.getSharedPreferences("screening_feedback_effect_test", android.content.Context.MODE_PRIVATE)
@@ -589,8 +631,7 @@ class ServiceVisualTest {
                             currentCm = 54f,
                             speedCmPerSec = 1.9f,
                             roundLabel = "右眼 第 1/3 次",
-                            canStillClear = false,
-                            onBlur = {},
+                            onBlur = { 54f },
                             onStillClear = {},
                         )
                         else -> {
@@ -705,8 +746,7 @@ class ServiceVisualTest {
                                 currentCm = 31f,
                                 speedCmPerSec = 1.6f,
                                 roundLabel = "右眼 第 1/3 次",
-                                canStillClear = false,
-                                onBlur = {},
+                                onBlur = { 31f },
                                 onStillClear = {},
                                 previewWiltPhase = 0.55f,
                             )

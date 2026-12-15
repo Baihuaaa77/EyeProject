@@ -160,6 +160,11 @@ data class ScreeningState(
     val trialMovementMs: Long? = null,
     val trialDistanceSpreadCm: Float = 0f,
     val pushStage: PushStage = PushStage.READY,
+    /** 移近中仅在测试眼连续测到距离时允许确认终点。 */
+    val pushDistanceReady: Boolean = false,
+    /** 本次因丢失测距未计入，回到同眼、同次的准备页。 */
+    val pushDistanceRetry: Boolean = false,
+    val pushSkipped: Boolean = false,
     val pushSpeedCmPerSec: Float? = null,
     val pushStartCm: Float? = null,
     val nearPoints: List<NearPoint> = emptyList(),
