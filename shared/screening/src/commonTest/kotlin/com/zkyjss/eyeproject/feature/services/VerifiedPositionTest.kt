@@ -44,6 +44,21 @@ class VerifiedPositionTest {
         kind = ScreeningKind.STRABISMUS, step = ScreeningStep.RESULT, riskLevel = riskLevel, features = features,
         findings = findings, evidence = evidence, result = displayLines()))!!
 
+    @Test fun normalReadingsRemainHealthyAfterRetryWithModerateConfidence() {
+        val near = verifiedStage(h=2.5899, v=4.0711, sigma=2.357, frames=34).copy(sigmaGeomVdePrism=3.00568)
+        val far = verifiedStage(h=2.4446, v=-4.6490, sigma=2.449, frames=20).copy(sigmaGeomVdePrism=3.01337)
+        val frames = releaseFrames().map {
+            val delta = if (it.timeMs % 1000 >= 300) 7.68f / StrabismusProtocol.PRISM_PER_IRIS_UNIT.toFloat() else 0f
+            it.copy(leftNasal=delta, rightNasal=delta)
+        }
+        val result = ScreeningAssessmentModel.strabismus(ScreeningState(kind=ScreeningKind.STRABISMUS,
+            coverMarks=releaseMarks(), stabilityInterruptions=1), frames, frames.size, frames.size, near, far)
+        assertEquals(1.0, result.features["risk_evidence_confidence"])
+        assertEquals(ScreeningRiskLevel.LOW, result.riskLevel)
+        assertEquals("健康", result.report().badge)
+        assertTrue(result.report().readings.all { it.status == EvidenceStatus.NORMAL })
+    }
+
     @Test fun rejectedDualResultsDoNotLeakPrismOrTriggerRiskEvenWithGoodFrameCounts() {
         val correct = verifiedStage(195.5, -4.2)
         val near = correct.copy(left = correct.left.copy(codeVerified = false))

@@ -39,6 +39,10 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             val pose = face?.headPose
             val coverQuality = face != null && (pose == null || abs(pose.yawDeg) < 40f && abs(pose.pitchDeg) < 40f)
             val state = _state.value
+            if (state.kind == ScreeningKind.STRABISMUS &&
+                (state.alignmentChecking || state.step != step ||
+                    (!state.guidePending && !state.farWaiting && time < stepStartMs))) return
+            // 等待恢复期间手可能尚未移开，继续用可见眼测距，双眼重新可见才允许开测。
             val coverActive = state.kind == ScreeningKind.STRABISMUS && step == ScreeningStep.COVER &&
                 state.step == step && !state.guidePending
             if (!coverActive) coverIris.clear()
@@ -136,6 +140,8 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             val rawLeft = if (applyCode) reflectionCode.measure(step, time, face?.leftEye, face?.leftOptical, true) else face?.leftOptical
             val rawRight = if (applyCode) reflectionCode.measure(step, time, face?.rightEye, face?.rightOptical, false) else face?.rightOptical
             val near = if (step == ScreeningStep.COVER && applyCode) readyNearReference() else null
+            val coverSlot = if (near != null && opticalTime != null)
+                codedCover.position(opticalTime, near.lagMs, exposureSec) else null
             fun track(eye: EyeLandmarks?, raw: OpticalEyeMeasurement?, isLeft: Boolean): OpticalEyeMeasurement? {
                 if (near == null || raw == null) return raw
                 val tracker = if (isLeft) leftCoverTrack else rightCoverTrack
@@ -147,11 +153,14 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                         rejectionReason = "眼区不可见")
                 }
                 val lamp = if (isLeft) near.left else near.right
-                val spot = tracker.select(time, center, raw.irisDiameterPx, lamp.glint1RelX, lamp.glint1RelY,
-                    raw.reflexCandidates)
+                val spot = coverSlot?.let { slot ->
+                    val reference = tracker.reference(center, raw.irisDiameterPx, lamp, slot)
+                    tracker.select(time, reference, raw.irisDiameterPx, lamp.glint1RelX, lamp.glint1RelY,
+                        raw.reflexCandidates)
+                }
                 return raw.copy(cornealReflex = spot?.point, reflexConfidence = spot?.quality,
                     reflexContrast = spot?.contrast ?: 0f, reflexCodeMatched = false,
-                    rejectionReason = if (spot == null) "上灯反光不连续" else null)
+                    rejectionReason = if (spot == null) "反光不连续" else null)
             }
             val leftOptical = track(face?.leftEye, rawLeft, true)
             val rightOptical = track(face?.rightEye, rawRight, false)
@@ -211,29 +220,65 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             if (before.kind == ScreeningKind.STRABISMUS && before.step == step && !before.guidePending && !before.farWaiting &&
                 step in setOf(ScreeningStep.FIXATION,ScreeningStep.FAR_FIXATION,ScreeningStep.COVER,ScreeningStep.PURSUIT)) {
                 if (stabilityStep != step) {
-                    stabilityStep = step; stability.clear()
+                    stabilityStep = step; stability.clear(); glintWatch.clear()
                     stabilityCounts = ScreeningEngine.StabilityCounts(totalFrames,validFrames,qualityEligibleFrames,qualityEligibleValidFrames,opticalValidFrames)
                 }
-                val knownCovered = if (step == ScreeningStep.COVER) before.coverMarks.lastOrNull()?.covered else null
+                val knownCovered = if (step == ScreeningStep.COVER && !before.stabilityInterrupted) before.coverMarks.lastOrNull()?.covered else null
                 val positions = listOf(Triple(face?.leftEye,face?.leftOptical,VisionEye.LEFT),Triple(face?.rightEye,face?.rightOptical,VisionEye.RIGHT))
                     .mapNotNull { (eye,optical,which) ->
                         val visibleEye = eye ?: return@mapNotNull null
                         if ((which == knownCovered && optical?.irisVisibilityContrast == null) || (BlinkDetector.ear(visibleEye.earPoints) ?: 0f)<0.16f ||
-                            optical?.irisVisibilityContrast?.let { it<8f } == true) null
+                            ((!before.stabilityInterrupted || step == ScreeningStep.COVER) &&
+                                optical?.irisVisibilityContrast?.let { it < 8f } == true)) null
                         else eyeFramePosition(visibleEye,frame.sourceWidth,frame.sourceHeight)
                     }
-                val stabilityReading = stability.observe(time,step,positions,smoothedDistance,poseStable && headStable,before.stabilityInterrupted)
-                // 偶发移出距离范围只丢弃该帧。持续越界时在本段重试，不让用户走完全程后才知道缺测。
-                if (before.stabilityInterrupted) _state.update {
-                    val message = if (stabilityReading.ready) "距离与位置已稳定，请重新开始本段" else stabilityReading.reason ?: "正在确认稳定，请保持手机和注视稳定"
-                    it.copy(stabilityReady = stabilityReading.ready,stabilityReason = message,instruction = message,gazeWarning = message)
+                val stabilityReading = stability.observe(time, step, positions, smoothedDistance,
+                    poseStable && (if (before.stabilityInterrupted) positions.size == 2 else headStable),
+                    before.stabilityInterrupted)
+                if (before.stabilityInterrupted) {
+                    val ready = stabilityReading.ready && alignmentReady && positions.size == 2
+                    val automatic = before.alignmentRetryLabel == null
+                    val message = when {
+                        !automatic -> before.instruction
+                        !distanceInRange -> AlignmentGuidance.distance(smoothedDistance)
+                        positions.size != 2 -> AlignmentGuidance.CAMERA
+                        !poseStable -> "请正对手机"
+                        else -> AlignmentGuidance.distance(smoothedDistance)
+                    }
+                    if (step == ScreeningStep.COVER && positions.size == 2 && distanceInRange)
+                        coverDetector.observe(time, face, coverQuality, true)
+                    _state.update { it.copy(stabilityReady = ready, stabilityReason = message,
+                        instruction = message, distanceCm = smoothedDistance, alignmentDistanceReady = alignmentReady,
+                        faceDetected = left != null && right != null, headPose = pose) }
+                    if (automatic && ready) restartStableStage()
+                    return
                 }
-                else if (!distanceInRange && smoothedDistance > 0f && stabilityReading.reason != null) {
+                // 短暂越界只丢弃对应帧。持续偏离时保留已完成的其他环节。
+                if (!distanceInRange && stabilityReading.reason != null) {
                     interruptStability(stabilityReading.reason,time,smoothedDistance)
-                    faceCenterBaseline = null
-                    stability.clear()
+                    return
                 } else if (stabilityReading.reason != before.stabilityReason) {
                     _state.update { it.copy(stabilityReason = stabilityReading.reason) }
+                }
+            }
+            // 只数开灯、姿态和测距合格、眼睛睁开的观测。灭灯、眨眼、遮挡不能作为反光失败证据。
+            if (eyePosition && !before.guidePending && !before.farWaiting && poseStable && distanceInRange &&
+                opticalTime != null && step in setOf(ScreeningStep.FIXATION, ScreeningStep.FAR_FIXATION, ScreeningStep.COVER)) {
+                val cover = step == ScreeningStep.COVER
+                val ticks = if (step == ScreeningStep.FIXATION) nearSymTicks else farSymTicks
+                val chip = if (cover) codedCover.chipAt(opticalTime, near?.lagMs, exposureSec) else {
+                    val instant = opticalTime - 40L
+                    ticks.lastOrNull { it.timeMs <= instant }?.takeIf {
+                        it.slot != 0 && instant-it.timeMs in 22L..102L
+                    }?.chip
+                }
+                val leftOpen = face?.leftEye?.let { (BlinkDetector.ear(it.earPoints) ?: 0f) >= .16f } == true
+                val rightOpen = face?.rightEye?.let { (BlinkDetector.ear(it.earPoints) ?: 0f) >= .16f } == true
+                val observing = if (cover) leftOpen || rightOpen else leftOpen && rightOpen
+                if (chip != null && observing &&
+                    glintWatch.missing(time, chip, cover, glintWatch.visible(rawLeft), glintWatch.visible(rawRight))) {
+                    interruptStability(AlignmentGuidance.LOWER, time, smoothedDistance, manual = true)
+                    return
                 }
             }
             val valid = smoothedDistance in 10f..100f &&
@@ -290,8 +335,14 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                     val rightCenter = face?.rightEye?.irisPoints?.firstOrNull()?.x
                     if (leftCenter != null && rightCenter != null) nasalSign = if (rightCenter > leftCenter) 1f else -1f
                     // 鼻侧轴左右相反。解除遮盖要多帧确认，按当前眼区像素和眼睑开度判断可见性。
-                    val leftOffset = reflectionOffset(face?.leftEye, leftOptical, step, leftBlinking)
-                    val rightOffset = reflectionOffset(face?.rightEye, rightOptical, step, rightBlinking)
+                    fun aligned(offset: GazePoint?, isLeft: Boolean): GazePoint? {
+                        if (offset == null || near == null || coverSlot != 2) return offset
+                        val lamp = if (isLeft) near.left else near.right
+                        return GazePoint(offset.x - ((lamp.glint2RelX-lamp.glint1RelX)*.5).toFloat(),
+                            offset.y - ((lamp.glint2RelY-lamp.glint1RelY)*.5).toFloat())
+                    }
+                    val leftOffset = aligned(reflectionOffset(face?.leftEye, leftOptical, step, leftBlinking), true)
+                    val rightOffset = aligned(reflectionOffset(face?.rightEye, rightOptical, step, rightBlinking), false)
                     if (step == ScreeningStep.COVER && opticalTime != null && face != null && distanceInRange) {
                         val intr = LabCameraIntrinsics(focalPx.toDouble(),focalPx.toDouble(),
                             frame.sourceWidth * .5,frame.sourceHeight * .5)

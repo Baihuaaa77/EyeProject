@@ -134,7 +134,11 @@ data class ScreeningState(
     val acceptedFrames: Int = 0,
     val secondsLeft: Int = 0,
     val instruction: String = "",
-    /** 中断期间不计时、不接收本段测量；恢复原位置与合适距离后手动重做本段。 */
+    /** 距离恢复后自动重做本段。需要用户改变姿态或环境时才显示确认按钮。 */
+    val alignmentChecking: Boolean = false,
+    val recheckingAlignment: Boolean = false,
+    val alignmentRetryLabel: String? = null,
+    val reflectionRetryStep: ScreeningStep? = null,
     val stabilityInterrupted: Boolean = false,
     val stabilityReason: String? = null,
     val stabilityReady: Boolean = false,

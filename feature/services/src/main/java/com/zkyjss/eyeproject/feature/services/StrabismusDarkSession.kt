@@ -36,7 +36,7 @@ import kotlin.math.sin
  * - 严格保持纯黑光学底与上下对称 Ø32 mm 纯白双灯（L1/L2，Δy = 40 mm，64 码元平衡 m-序列互斥闪烁），保证角膜 3D 反演零干扰；
  * - 看近（8 s）：在 L1/L2 几何正中绘制 36 dp 纯黑底圆内嵌趣味「星光魔法小萤火虫」固视靶（向心收拢星环 + 500 ms 扇动小翅膀 + 四向轻探头，发光面积 < 主白点 0.6%，零映光残留）；
  * - 看远（8 s）：仅上下对称双灯提供角膜照明，隐藏中央近距萤火虫，引导越过手机看 6 米外目标；
- * - 动态遮盖（4 步）：顶部 L1 明暗编码 + 中心迷你微光小萤火虫核，避免暗码元吞掉再注视扫视。
+ * - 动态遮盖（4 步）：上下灯分时发光，注视目标始终位于中间。
  */
 @Composable
 internal fun StrabismusDarkSession(
@@ -56,13 +56,18 @@ internal fun StrabismusDarkSession(
     var footerHeight by remember { mutableStateOf(230.dp) }
     val ppm = LocalContext.current.resources.displayMetrics.xdpi / 25.4f
     var lightChip by remember { mutableIntStateOf(-1) }
-    var lightSlot by remember { mutableIntStateOf(1) }
+    var lightSlot by remember { mutableIntStateOf(0) }
     var reticleDir by remember { mutableIntStateOf(0) }
     var reticleWarm by remember { mutableStateOf(true) }
     var reticleProgress by remember { mutableFloatStateOf(0f) }
     var wingPhase by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(s.step, s.guidePending, s.farWaiting) {
+    LaunchedEffect(s.step, s.guidePending, s.farWaiting, s.stabilityInterrupted, s.alignmentChecking) {
+        if (s.stabilityInterrupted || s.alignmentChecking) {
+            lightChip = -1
+            lightSlot = 0
+            return@LaunchedEffect
+        }
         while (isActive) {
             withInfiniteAnimationFrameNanos { nanos ->
                 val chip = vm.engine.symmetricChip()
@@ -79,7 +84,7 @@ internal fun StrabismusDarkSession(
     }
 
     Box(Modifier.fillMaxSize().background(colors.black).navigationBarsPadding()) {
-        Canvas(
+        if (!s.stabilityInterrupted && !s.alignmentChecking) Canvas(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
@@ -94,11 +99,11 @@ internal fun StrabismusDarkSession(
             val l2Center = Offset(center.x, l1Center.y + vShiftPx)
             val isDualStage = s.step == ScreeningStep.FIXATION || s.step == ScreeningStep.FAR_FIXATION || s.step == ScreeningStep.COVER
             val haloTint = EyeGamePalette.Firefly.glowOuter
-            val l1On = lightSlot == 1 || lightSlot == 3
+            val l1On = lightSlot == 1
             val l2On = isDualStage && lightSlot == 2
 
-            // 上灯 L1（看近、看远时双灯编码，遮盖时上灯明暗编码）
-            if (l1On) drawCircle(colors.white, radius, l1Center, alpha = if (lightSlot == 3) 0.62f else 1f)
+            // 上灯和下灯按共享引擎的真实槽位互斥绘制。
+            if (l1On) drawCircle(colors.white, radius, l1Center)
             if (s.step != ScreeningStep.FAR_FIXATION) {
                 drawCircle(
                     color = haloTint.copy(alpha = if (l1On) 0.42f else 0.14f),
@@ -150,8 +155,8 @@ internal fun StrabismusDarkSession(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             BaseEyeText(
-                if (s.stabilityInterrupted) "本段已中断" else when (s.step) {
-                    ScreeningStep.COVER -> if (s.coverHolding) "保持：${s.coverMarks.lastOrNull()?.label.orEmpty()}，看着上方小星光"
+                if (s.stabilityInterrupted || s.alignmentChecking) s.instruction else when (s.step) {
+                    ScreeningStep.COVER -> if (s.coverHolding) "保持：${s.coverMarks.lastOrNull()?.label.orEmpty()}，看中央萤火虫"
                     else "动态遮盖 (${s.coverMarks.size}/${StrabismusProtocol.COVER_SEQUENCE.size}) · 下一步：${StrabismusProtocol.COVER_SEQUENCE.getOrNull(s.coverMarks.size)?.label.orEmpty()}"
                     ScreeningStep.FAR_FIXATION -> if (s.farWaiting) "越过手机看 6 米外目标，准备好后开始" else "越过手机看 6 米外 · ${s.secondsLeft} 秒"
                     else -> "盯住中央星光小萤火虫 · ${s.secondsLeft} 秒"
@@ -164,28 +169,22 @@ internal fun StrabismusDarkSession(
                 HoldTimer(s.coverMarks.size, action.holdMs, "保持当前动作", vm.engine.coverRemainingMs(), dark = true)
             }
             if (s.stabilityInterrupted) {
-                BaseEyeText(s.stabilityReason.orEmpty(), style = typography.body, color = colors.tooClose)
-                EyeButton(
-                    if (s.stabilityReady) "已稳定，重新开始本段" else "请回到原位并保持稳定",
-                    EyeButtonRole.PRIMARY,
-                    vm::restartStableStage,
-                    Modifier.fillMaxWidth(),
-                    enabled = s.stabilityReady,
-                )
-                EyeButton("重新开始整个测试", EyeButtonRole.SECONDARY, vm::restart, Modifier.fillMaxWidth())
+                s.alignmentRetryLabel?.let { label ->
+                    EyeButton(label, EyeButtonRole.PRIMARY, vm::restartStableStage,
+                        Modifier.fillMaxWidth(), enabled = s.stabilityReady)
+                }
             } else if (s.farWaiting) {
                 EyeButton(
                     "已在看远处，开始（8 秒）", EyeButtonRole.PRIMARY, vm::startFarCountdown,
                     Modifier.fillMaxWidth(), enabled = s.alignmentDistanceReady,
                 )
             } else if (s.coverRetryAvailable) {
-                EyeButton("已做好动作，继续", EyeButtonRole.PRIMARY, vm::markCover, Modifier.fillMaxWidth())
                 EyeButton("重新识别本段", EyeButtonRole.SECONDARY, vm::retryCoverDetection, Modifier.fillMaxWidth())
             }
             if (s.step == ScreeningStep.COVER && !s.coverHolding && !s.warning.isNullOrBlank()) {
                 BaseEyeText(s.warning.orEmpty(), style = typography.bodySecondary, color = colors.white)
             }
-            distance()
+            if (!s.stabilityInterrupted || s.alignmentRetryLabel != null) distance()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 EyeButton("退出", EyeButtonRole.SECONDARY, { asking = true })
                 EyeButton("说明", EyeButtonRole.SECONDARY, onHelp)

@@ -46,7 +46,7 @@ data class ScreeningAssessment(
 
 object ScreeningAssessmentModel {
     /** 双眼时空验真、恒亮遮盖跟踪和分段拒判。 */
-    const val VERSION = "strabismuslab-sym-v42-cover-tracking"
+    const val VERSION = "strabismuslab-sym-v43-dual-cover"
 
     /**
      * 老视 rules-3（专家 2026-11-02）：按测前戴镜问卷分 A1 / A2 / B / C 检查路径；只有 A1 / A2 做单眼移近法
@@ -273,7 +273,12 @@ object ScreeningAssessmentModel {
             refixMedian >= coverThresh -> EvidenceStatus.ABNORMAL
             else -> EvidenceStatus.NORMAL
         }
+        val nearEvidence = alignmentEvidence("alignment", "看近", near)
+        val farEvidence = alignmentEvidence("far", "看远", far)
         val qualityReasons = buildList {
+            // 误差过大而不能确认超限时，需要重测该段，不按低风险分级。
+            if (EvidenceStatus.UNCERTAIN in nearEvidence.components.values) add("看近眼位需要复测")
+            if (EvidenceStatus.UNCERTAIN in farEvidence.components.values) add("看远眼位需要复测")
             val missingZero = listOfNotNull(nearSym,farSym).any { it.originalAsymmetry != null && !it.calibrated }
             if (missingZero) add("遮盖时未取得稳定的单眼参考，请重测")
             if (near == null && (!missingZero || nearSym == null)) add(if (nearSym?.bothCodeVerified == true) "看近眼位不稳定" else "看近时没能看清双眼反光")
@@ -284,8 +289,6 @@ object ScreeningAssessmentModel {
                 else -> "移开遮盖时没能连续看清双眼"
             })
         }
-        val nearEvidence = alignmentEvidence("alignment", "看近", near)
-        val farEvidence = alignmentEvidence("far", "看远", far)
         val highTriggered = nearEvidence.components["horizontal"] == EvidenceStatus.ABNORMAL ||
             (nearEvidence.components["vertical"] == EvidenceStatus.ABNORMAL && coverStatus == EvidenceStatus.ABNORMAL)
         // 采集不足时只能重测。保留通过验证的单项，不能把缺测当作低风险。
@@ -294,12 +297,12 @@ object ScreeningAssessmentModel {
             highTriggered -> ScreeningRiskLevel.HIGH
             nearEvidence.status == EvidenceStatus.ABNORMAL || coverStatus == EvidenceStatus.ABNORMAL -> ScreeningRiskLevel.MEDIUM
             nearEvidence.status == EvidenceStatus.NORMAL && farEvidence.status == EvidenceStatus.NORMAL &&
-                coverStatus == EvidenceStatus.NORMAL && near?.stable() == true && far?.stable() == true -> ScreeningRiskLevel.LOW
+                coverStatus == EvidenceStatus.NORMAL -> ScreeningRiskLevel.LOW
             else -> ScreeningRiskLevel.UNCERTAIN
         }
         val confidence = when {
             near == null && far == null -> 0
-            qualityReasons.isEmpty() && near?.stable() == true && far?.stable() == true && riskLevel != ScreeningRiskLevel.UNCERTAIN -> 2
+            qualityReasons.isEmpty() && near?.stable() == true && far?.stable() == true -> 2
             else -> 1
         }
         val features = linkedMapOf<String, Double?>(
@@ -536,7 +539,7 @@ data class StrabismusMeasures(
         }
 
         /**
-         * 只比较相机确认移开遮盖后的同一上灯反光。双灯解算横坐标向图像右侧为正、以半径计；
+         * 只比较相机确认移开遮盖后已换算到同一灯位的反光。双灯解算横坐标向图像右侧为正、以半径计；
          * 帧记录向鼻侧为正、以直径计。左右顺序取自同一视频里可见的双眼，不能假定前摄已镜像。
          */
         private fun refixations(

@@ -118,6 +118,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     internal var coverMonitorJob: Job? = null
     internal var headStep: ScreeningStep? = null
     internal var faceCenterBaseline: Pair<Float, Float>? = null
+    internal val glintWatch = GlintWatch()
     internal val stability = StrabismusStability()
     internal var stabilityStep: ScreeningStep? = null
     internal data class StabilityCounts(val total: Int, val valid: Int, val eligible: Int, val eligibleValid: Int, val optical: Int)
@@ -450,7 +451,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         return GazePoint(target.first, target.second)
     }
 
-    internal fun runTimedStep(seconds: Int, after: () -> Unit) = strabismus.runTimedStep(seconds, after)
+    internal fun runTimedStep(seconds: Int, after: suspend () -> Unit) = strabismus.runTimedStep(seconds, after)
 
     internal fun finish(near: SymmetricStageAnalysis? = null, far: SymmetricStageAnalysis? = null) =
         resultWriter.finish(near, far)
@@ -469,11 +470,11 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     /**
      * StrabismusLab 上下对称双灯实时槽位：
      * - `FIXATION` / `FAR_FIXATION`：按 64 码元 × 125 ms 平衡 m-序列返回 0=OFF / 1=上灯 L1 / 2=下灯 L2；
-     * - `COVER`：遮盖阶段上灯高低亮度编码，槽 1 为亮、3 为暗，保持反光位置连续。
+     * - `COVER`：遮盖阶段连续分时，槽 1 为上灯、2 为下灯，不插入全灭码元。
      */
     fun symmetricChip(): Int {
         val s = _state.value
-        if (helpSession.paused || s.guidePending || s.farWaiting || s.stabilityInterrupted) return -1
+        if (helpSession.paused || s.guidePending || s.farWaiting || s.stabilityInterrupted || s.alignmentChecking) return -1
         if (s.step != ScreeningStep.FIXATION && s.step != ScreeningStep.FAR_FIXATION && s.step != ScreeningStep.COVER) return -1
         val elapsed = platform.nowMs() - stepStartMs
         if (elapsed < 0L) return -1
@@ -486,7 +487,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
 
     fun symmetricSlot(chip: Int = symmetricChip()): Int {
         if (_state.value.step == ScreeningStep.COVER && chip >= 0)
-            return if (CodedCover.high(chip)) 1 else 3
+            return CodedCover.slot(chip)
         return SymmetricDualCodeProtocol.PER_ON_CHIP_SLOTS.getOrNull(chip) ?: 0
     }
 
@@ -510,7 +511,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     fun reportSymmetricLight(chip: Int, slot: Int) {
         if (helpSession.paused) return
         val s = _state.value
-        if (s.guidePending || s.farWaiting || s.stabilityInterrupted) return
+        if (s.guidePending || s.farWaiting || s.stabilityInterrupted || s.alignmentChecking) return
         val now = platform.nowMs()
         diagnostics.reportLight(s.step, now, chip, slot != 0, slot)
         if (chip < 0) return
@@ -544,35 +545,72 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         if (reflectionCoding(step, now)) reflectionCode.present(step, now, chip)
     }
 
-    internal fun interruptStability(reason: String, timeMs: Long = platform.nowMs(), distanceCm: Float = _state.value.distanceCm) {
+    internal fun interruptStability(
+        reason: String, timeMs: Long = platform.nowMs(), distanceCm: Float = _state.value.distanceCm,
+        manual: Boolean = false,
+    ) {
         val current = _state.value
         if (current.kind != ScreeningKind.STRABISMUS || current.stabilityInterrupted || current.guidePending ||
             current.step !in setOf(ScreeningStep.FIXATION,ScreeningStep.FAR_FIXATION,ScreeningStep.COVER,ScreeningStep.PURSUIT)) return
         timer?.cancel(); coverHoldJob?.cancel(); coverMonitorJob?.cancel()
+        platform.setExposureLocked(false)
         samples.removeAll { it.step == current.step }
-        stabilityCounts?.let { count ->
+        renderedTargets.clear()
+        when (current.step) {
+            ScreeningStep.FIXATION -> {
+                nearAnalysis?.cancel(); nearAnalysis = null
+                nearSymFrames.clear(); nearSymTicks.clear()
+            }
+            ScreeningStep.FAR_FIXATION -> {
+                farAnalysis?.cancel(); farAnalysis = null
+                farSymFrames.clear(); farSymTicks.clear()
+            }
+            ScreeningStep.COVER -> {
+                coverDetector.clear(); codedCover.clear()
+                leftCoverTrack.clear(); rightCoverTrack.clear()
+            }
+            else -> Unit
+        }
+        if (stabilityStep == current.step || stabilityStep == null) stabilityCounts?.let { count ->
             totalFrames = count.total; validFrames = count.valid; qualityEligibleFrames = count.eligible
             qualityEligibleValidFrames = count.eligibleValid; opticalValidFrames = count.optical
         }
+        stability.clear(); stabilityStep = null; stabilityCounts = null
+        faceCenterBaseline = null
+        alignmentDistance.clear()
+        glintWatch.clear()
+        val reflection = reason == AlignmentGuidance.LOWER
+        val message = when {
+            !manual -> AlignmentGuidance.distance(distanceCm)
+            reflection && current.reflectionRetryStep == current.step -> AlignmentGuidance.LIGHT
+            else -> reason
+        }
         platform.feedback(ScreeningFeedbackCue.RETRY)
-        _state.update { it.copy(stabilityInterrupted = true,stabilityReason = reason,stabilityReady = false,
-            stabilityInterruptions = it.stabilityInterruptions+1,warning = reason,
+        _state.update { it.copy(stabilityInterrupted = true, stabilityReason = message, stabilityReady = false,
+            alignmentChecking = false, alignmentDistanceReady = false, coverHolding = false,
+            coverRetryAvailable = false, gazeWarning = null,
+            reflectionRetryStep = if (reflection) current.step else it.reflectionRetryStep,
+            alignmentRetryLabel = if (manual) "重测本环节" else null,
+            stabilityInterruptions = it.stabilityInterruptions+1, warning = null,
             stabilityEvents = it.stabilityEvents+AcquisitionInterruption(current.step,timeMs,reason,distanceCm),
-            instruction = reason+"。请回到原来的位置，稳定后重新开始本段。") }
+            instruction = message) }
     }
 
-    /** 恢复只重做当前段，不能把中断前后的样本或剩余计时直接拼接。 */
+    /** 恢复只重做当前段，不把中断前后的样本或剩余计时拼接。 */
     fun restartStableStage() {
         val current = _state.value
-        if (!current.stabilityInterrupted || !current.stabilityReady) return
+        if (!current.stabilityInterrupted || !current.stabilityReady || helpSession.paused) return
+        if (current.alignmentRetryLabel != null && !alignmentReady()) return
         stability.clear(); stabilityStep = null; faceCenterBaseline = null
-        _state.update { it.copy(stabilityInterrupted = false,stabilityReason = null,stabilityReady = false,gazeWarning = null,warning = null) }
+        _state.update { it.copy(stabilityInterrupted = false, stabilityReason = null, stabilityReady = false,
+            alignmentRetryLabel = null, gazeWarning = null, warning = null) }
         when (current.step) {
-            ScreeningStep.FIXATION -> {
-                strabismus.beginFixation()
+            ScreeningStep.FIXATION -> strabismus.beginFixation()
+            ScreeningStep.FAR_FIXATION -> strabismus.beginFarFixation()
+            ScreeningStep.COVER -> {
+                coverIndex = 0
+                strabismus.monitorCover()
             }
-            ScreeningStep.FAR_FIXATION -> startFarFixation()
-            ScreeningStep.COVER -> { _state.update { it.copy(coverRetryAvailable = true) }; retryCoverDetection() }
             ScreeningStep.PURSUIT -> startPursuit()
             else -> Unit
         }

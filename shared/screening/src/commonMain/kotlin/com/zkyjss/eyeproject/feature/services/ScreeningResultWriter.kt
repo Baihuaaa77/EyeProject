@@ -29,6 +29,33 @@ internal class ScreeningResultWriter(private val host: ScreeningEngine) {
             val farSym = rawFar?.calibrate(cover?.zero)
             val assessment = if (s.kind == ScreeningKind.PRESBYOPIA) ScreeningAssessmentModel.presbyopia(s)
             else ScreeningAssessmentModel.strabismus(s, samples, qualityEligibleFrames, qualityEligibleValidFrames, nearSym, farSym)
+            // 动态遮盖未通过时保留看近、看远，不写入一个假装已完成的结果。
+            if (s.kind == ScreeningKind.STRABISMUS && (s.step == ScreeningStep.COVER || s.recheckingAlignment) &&
+                assessment.riskLevel == ScreeningRiskLevel.UNKNOWN) {
+                // 只有遮盖零位齐全后，才能判断看近、看远在标定后的精度。保留其余已验真的环节。
+                if (cover?.zero != null) {
+                    val retry = assessment.evidence.firstOrNull { evidence ->
+                        evidence.key in setOf("alignment", "far") && (evidence.status == EvidenceStatus.UNAVAILABLE ||
+                            EvidenceStatus.UNCERTAIN in evidence.components.values)
+                    }
+                    if (retry != null) {
+                        val phase = if (retry.key == "alignment") ScreeningStep.FIXATION else ScreeningStep.FAR_FIXATION
+                        _state.update { it.copy(step = phase, recheckingAlignment = true) }
+                        interruptStability("${if (phase == ScreeningStep.FIXATION) "看近" else "看远"}时请稳住手机", manual = true)
+                        return
+                    }
+                }
+                if (s.recheckingAlignment) _state.update { it.copy(step = ScreeningStep.COVER, recheckingAlignment = false) }
+                val reason = when {
+                    s.coverMarks.size != coverSequence.size || s.coverMarks.any { it.source != "CAMERA" } ->
+                        AlignmentGuidance.COVER
+                    cover?.verified != true || cover.zero == null -> AlignmentGuidance.LOWER
+                    nearSym?.reportable() != true || farSym?.reportable() != true -> AlignmentGuidance.STEADY
+                    else -> AlignmentGuidance.LOWER
+                }
+                interruptStability(reason, manual = true)
+                return
+            }
             val metrics = if (s.kind == ScreeningKind.PRESBYOPIA) PresbyopiaMetrics.summarize(s.answers, s.nearPoints, s.curvePoints, s.nearResolutionLimitedEyes, s.flipperIncomplete)
             else emptyList()
             val result = assessment.displayLines() + metrics
@@ -58,9 +85,9 @@ internal class ScreeningResultWriter(private val host: ScreeningEngine) {
                         if (s.kind == ScreeningKind.STRABISMUS) {
                             put("stimulusSource", "symmetric-vertical-dual-pos-v40")
                             put("acquisitionVersion", "strabismuslab-v40-source-time-2")
-                            put("opticsAlgorithm", "v42-cover-tracking")
+                            put("opticsAlgorithm", "v43-dual-cover")
                             put("coverCode", RecordObject().apply {
-                                put("scheme","upper-m15-125ms")
+                                put("scheme",CodedCover.SCHEME)
                                 put("verified",cover?.verified == true)
                                 put("calibrated",cover?.zero != null)
                                 cover?.zero?.let { put("leftZero",it.left); put("rightZero",it.right); put("noise",it.noise) }
@@ -236,6 +263,8 @@ private fun SymmetricStageAnalysis.diagnosticRecord() = RecordObject().apply {
             put("maxWrongR",eye.maxWrongR)
             put("shiftResidualPx",eye.shiftResidualPx)
             put("glint1RelX",eye.glint1RelX); put("glint1RelY",eye.glint1RelY)
+            put("glint2RelX",eye.glint2RelX); put("glint2RelY",eye.glint2RelY)
+            put("irisRefineShiftRelX",eye.irisRefineShiftRelX); put("irisRefineShiftRelY",eye.irisRefineShiftRelY)
             put("codeVerified",eye.codeVerified)
             put("spatialVerified",eye.spatialVerified)
         })

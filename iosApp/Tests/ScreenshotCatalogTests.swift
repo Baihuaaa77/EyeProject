@@ -135,10 +135,15 @@ final class ScreenshotCatalogTests: XCTestCase {
             for (tag, cm) in [("太近了", 20.0), ("太远了", 52.0)] {
                 try await testShot("75-眼位-注视-" + tag, "STRABISMUS", "FIXATION", dark, values: ["distanceCm": cm])
             }
-            try await testShot("75a-眼位-距离超限中断", "STRABISMUS", "FIXATION", dark,
-                values: ["distanceCm": 45,"distanceZone": 1,"stabilityInterrupted": true,"stabilityReason": "距离太远，请将手机移到约33厘米","stabilityReady": false])
-            try await testShot("75b-眼位-恢复后重做本段", "STRABISMUS", "FIXATION", dark,
-                values: ["distanceCm": 33,"distanceZone": 0,"stabilityInterrupted": true,"stabilityReason": "距离与位置已稳定，请重新开始本段","stabilityReady": true])
+            try await testShot("75a-眼位-等待距离恢复", "STRABISMUS", "FIXATION", dark,
+                values: ["distanceCm": 45, "distanceZone": 1, "stabilityInterrupted": true, "instruction": "距离过远，请拿近一点"])
+            try await testShot("75b-眼位-自动重测", "STRABISMUS", "FIXATION", dark,
+                values: ["distanceCm": 33, "distanceZone": 0, "stabilityInterrupted": true, "instruction": "请保持稳定，即将自动重测"])
+            for (key, hint) in [("75c", "请尝试把手机拿低一些，并微微低头"), ("75d", "请尝试到光线均匀处重新测试")] {
+                try await testShot(key + "-眼位-反光引导", "STRABISMUS", "COVER", dark,
+                    values: ["distanceCm": 33, "distanceZone": 0, "stabilityInterrupted": true, "instruction": hint,
+                             "alignmentRetryLabel": "重测本环节", "stabilityReady": true])
+            }
             try await testShot("76-眼位-看远准备", "STRABISMUS", "FAR_FIXATION", dark, values: ["farWaiting": true])
             try await testShot("76a-眼位-看远距离偏远", "STRABISMUS", "FAR_FIXATION", dark,
                 values: ["farWaiting": true, "distanceCm": 38.52])
