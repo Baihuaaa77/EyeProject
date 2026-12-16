@@ -133,8 +133,28 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             val opticalState = _state.value
             val applyCode = !coding && opticalState.step == step && !opticalState.guidePending &&
                 !opticalState.farWaiting && !opticalState.stabilityInterrupted && time >= stepStartMs
-            val leftOptical = if (applyCode) reflectionCode.measure(step, time, face?.leftEye, face?.leftOptical, true) else face?.leftOptical
-            val rightOptical = if (applyCode) reflectionCode.measure(step, time, face?.rightEye, face?.rightOptical, false) else face?.rightOptical
+            val rawLeft = if (applyCode) reflectionCode.measure(step, time, face?.leftEye, face?.leftOptical, true) else face?.leftOptical
+            val rawRight = if (applyCode) reflectionCode.measure(step, time, face?.rightEye, face?.rightOptical, false) else face?.rightOptical
+            val near = if (step == ScreeningStep.COVER && applyCode) readyNearReference() else null
+            fun track(eye: EyeLandmarks?, raw: OpticalEyeMeasurement?, isLeft: Boolean): OpticalEyeMeasurement? {
+                if (near == null || raw == null) return raw
+                val tracker = if (isLeft) leftCoverTrack else rightCoverTrack
+                val center = eye?.irisPoints?.firstOrNull()
+                if (center == null || (raw.irisVisibilityContrast ?: 0f) < 8f ||
+                    (BlinkDetector.ear(eye.earPoints) ?: 0f) < .16f) {
+                    tracker.clear()
+                    return raw.copy(cornealReflex = null, reflexConfidence = null, reflexContrast = 0f,
+                        rejectionReason = "眼区不可见")
+                }
+                val lamp = if (isLeft) near.left else near.right
+                val spot = tracker.select(time, center, raw.irisDiameterPx, lamp.glint1RelX, lamp.glint1RelY,
+                    raw.reflexCandidates)
+                return raw.copy(cornealReflex = spot?.point, reflexConfidence = spot?.quality,
+                    reflexContrast = spot?.contrast ?: 0f, reflexCodeMatched = false,
+                    rejectionReason = if (spot == null) "上灯反光不连续" else null)
+            }
+            val leftOptical = track(face?.leftEye, rawLeft, true)
+            val rightOptical = track(face?.rightEye, rawRight, false)
             fun opticalQuality(eye: com.zkyjss.eyeproject.core.model.OpticalEyeMeasurement?): String =
                 eye?.let {
                     "虹膜 ${decimalString(it.irisDiameterPx.toDouble(), 1)} px；瞳孔对比 ${decimalString(it.pupilContrast.toDouble(), 0)}；反光对比 ${decimalString(it.reflexContrast.toDouble(), 0)}"
@@ -275,10 +295,11 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                     if (step == ScreeningStep.COVER && opticalTime != null && face != null && distanceInRange) {
                         val intr = LabCameraIntrinsics(focalPx.toDouble(),focalPx.toDouble(),
                             frame.sourceWidth * .5,frame.sourceHeight * .5)
-                        if (leftOffset != null) codedCover.observe(time,opticalTime,true,face.leftEye,
-                            leftOptical,intr,nasalSign.toDouble(),pose?.rollDeg)
-                        if (rightOffset != null) codedCover.observe(time,opticalTime,false,face.rightEye,
-                            rightOptical,intr,nasalSign.toDouble(),pose?.rollDeg)
+                        // 用未按锚点筛选的原始独立观测验码和标定，防止选点反过来提高验码相关。
+                        if (reflectionOffset(face.leftEye, rawLeft, step, leftBlinking) != null)
+                            codedCover.observe(time,opticalTime,true,face.leftEye,rawLeft,intr,nasalSign.toDouble(),pose?.rollDeg)
+                        if (reflectionOffset(face.rightEye, rawRight, step, rightBlinking) != null)
+                            codedCover.observe(time,opticalTime,false,face.rightEye,rawRight,intr,nasalSign.toDouble(),pose?.rollDeg)
                     }
                     val leftNasal = leftOffset?.x?.times(nasalSign)
                     val rightNasal = rightOffset?.x?.times(-nasalSign)

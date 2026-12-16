@@ -46,6 +46,21 @@ class IrisBoundaryTest {
         }
     }
 
+    @Test fun screenPointPathRecoversCalibrationEvenWhenGenericOpticsAreDisabled() {
+        val image = frame(90f)
+        val points = FloatArray(478 * 3)
+        for ((index, dx) in listOf(0f, -49.5f, 0f, 49.5f, 0f).withIndex()) {
+            points[(468 + index) * 3] = (center.x + 17f + dx) / image.width
+            points[(468 + index) * 3 + 1] = center.y / image.height
+        }
+        val eye = assertNotNull(ScreenPointOptics.face(points, floatArrayOf(), image)?.rightEye)
+        assertEquals(center.x, assertNotNull(eye.refinedIrisCenterX), .8f)
+        assertEquals(90f, eye.calibrationIrisDiameterPx, .9f)
+        assertEquals(0f, eye.refinedIrisDiameterPx)
+        assertEquals(99f, eye.distanceIrisDiameterPx, .01f)
+        assertNull(LandmarkGeometry.face(points, floatArrayOf(), image, optics = false)?.rightEye?.refinedIrisCenterX)
+    }
+
     @Test fun invalidOrWeakImageIsNotAnEdge() {
         val image = frame(36f, flat = true)
         assertEquals(0f, IrisBoundary.diameter(image, center, 36f))

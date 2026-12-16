@@ -28,7 +28,7 @@ object ScreenPointOptics {
         searchRadiusFraction: Float,
         captureNormalizedPatch: Boolean,
     ): FaceMetrics? {
-        val face = LandmarkGeometry.face(points, matrix, image, optics = false) ?: return null
+        val face = LandmarkGeometry.extract(points, matrix, image, optics = false, recoverCalibration = true) ?: return null
         return face.copy(
             leftOptical = EyeOpticalAlgorithm.measureScreenPoint(
                 bitmap = image,
