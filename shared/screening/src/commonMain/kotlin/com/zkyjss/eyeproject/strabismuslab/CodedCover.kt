@@ -56,7 +56,7 @@ internal class CodedCover {
         val center = eye.refinedIrisCenterX
         val angle = if (center != null && rollDeg != null && abs(rollDeg) <= 15f) {
             CornealOptics3D.monocularZero(center.toDouble(), iris.y.toDouble(),
-                eye.refinedIrisDiameterPx.toDouble(), glint.x.toDouble(), glint.y.toDouble(),
+                eye.calibrationIrisDiameterPx.toDouble(), glint.x.toDouble(), glint.y.toDouble(),
                 camera, if (isLeft) nasalSign else -nasalSign, rollDeg * PI / 180)
         } else null
         add(time,capture,isLeft,optical.reflexContrast.toDouble(),angle)

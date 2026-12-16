@@ -20,6 +20,23 @@ internal object IrisBoundary {
 
     data class Bounds(val width: Float, val centerX: Float)
 
+    /**
+     * 遮住另一眼时，可见眼的模型中心也可能偏移。向左右各试一次，只接受唯一的双边界解。
+     * 不用映光位置引导搜索，避免把待测偏移拉向零。此处的宽度不回填测距。
+     */
+    fun recoverForCalibration(image: GrayImage, center: Point2f, predicted: Float): Bounds? {
+        if (predicted !in 12f..384f) return null
+        fun recover(offset: Float): Bounds? {
+            val shifted = center.copy(x = center.x + offset * predicted)
+            val b = measure(image, shifted, predicted) ?: return null
+            if (abs(b.centerX - center.x) > .24f * predicted || b.width / predicted !in .84f..1.07f) return null
+            return b
+        }
+        val left = recover(-.16f)
+        val right = recover(.16f)
+        return if (left != null && right != null) null else left ?: right
+    }
+
     fun measure(image: GrayImage, center: Point2f, predicted: Float): Bounds? {
         if (predicted !in 12f..384f || !center.x.isFinite() || !center.y.isFinite()) return null
         val halfWidth = ceil(.72f * predicted).toInt() + 3

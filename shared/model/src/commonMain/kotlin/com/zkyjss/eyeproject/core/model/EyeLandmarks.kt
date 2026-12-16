@@ -16,7 +16,9 @@ data class EyeLandmarks(
     val irisDiameterPx: Float,
     val refinedIrisDiameterPx: Float = 0f,
     /** 与精修直径配对的左右边缘中点，遮盖标定时避免拿被遮眼补全的中心作参考。 */
-    val refinedIrisCenterX: Float? = null
+    val refinedIrisCenterX: Float? = null,
+    /** 与单眼标定中心配套，复查结果不得改变测距直径。 */
+    val calibrationIrisDiameterPx: Float = refinedIrisDiameterPx,
 ) {
     /** 缺少边缘时回退到本帧模型值，不沿用上一次读数。可见性仍由对应测试独立检查。 */
     val distanceIrisDiameterPx: Float
