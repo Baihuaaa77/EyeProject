@@ -613,12 +613,10 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         if (collecting && formalFrameTimes.size < MAX_TRACE_FRAMES) formalFrameTimes += frameMs
         if (eyesDetected) {
             blinkDetector.update(BlinkDetector.averageEar(face.leftEye, face.rightEye), frameMs)
-            val diameters = listOfNotNull(face.leftEye?.irisDiameterPx, face.rightEye?.irisDiameterPx)
-            if (diameters.isNotEmpty()) {
-                distanceCm = DepthFromIris.distanceCm(
-                    irisDiameterPx = diameters.average().toFloat(),
-                    focalLengthPx = platform.cameraGeometry(frame.sourceWidth, frame.sourceHeight).focalLengthPx
-                )
+            val diameters = DepthFromIris.diametersPx(face.leftEye, face.rightEye)
+            if (diameters.size == 2) {
+                distanceCm = platform.cameraGeometry(frame.sourceWidth, frame.sourceHeight)
+                    .distanceCm(diameters.average().toFloat())
             }
         } else {
             blinkDetector.interrupt()

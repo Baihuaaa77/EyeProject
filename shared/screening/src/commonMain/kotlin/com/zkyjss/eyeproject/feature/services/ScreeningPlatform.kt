@@ -1,11 +1,21 @@
 package com.zkyjss.eyeproject.feature.services
 
+import com.zkyjss.eyeproject.core.domain.DepthFromIris
 import com.zkyjss.eyeproject.core.model.FaceLandmarkFrame
 import com.zkyjss.eyeproject.strabismuslab.EyeNetworks
 import kotlinx.coroutines.flow.Flow
 
 data class DisplayGeometry(val widthPixels: Int, val heightPixels: Int, val xdpi: Float, val ydpi: Float)
-data class CameraGeometry(val imageWidth: Int, val imageHeight: Int, val focalLengthPx: Float, val version: Long = 0)
+/** 尺量校准只作用于观看距离。双灯反演始终读取真实像素焦距。 */
+data class CameraGeometry(
+    val imageWidth: Int,
+    val imageHeight: Int,
+    val focalLengthPx: Float,
+    val version: Long = 0,
+    val distanceScale: Float = 1f,
+) {
+    fun distanceCm(diameterPx: Float): Float = DepthFromIris.distanceCm(diameterPx, focalLengthPx) * distanceScale
+}
 
 /** 系统能力端口。流程、计时、质量判断和记录格式都留在共用引擎。 */
 interface ScreeningPlatform {

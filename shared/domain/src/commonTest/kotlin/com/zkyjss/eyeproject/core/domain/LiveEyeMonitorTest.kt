@@ -31,6 +31,18 @@ class LiveEyeMonitorTest {
         assertEquals(1, stale.blinkCount, "累计眨眼数保留，滚动指标按当前时间过期")
     }
 
+    @Test fun liveDistanceUsesCurrentRefinementAndAppliesRulerScaleOnlyOnce() {
+        val monitor = LiveEyeMonitor()
+        val source = face(0.3f)
+        val refined = source.copy(
+            leftEye = source.leftEye!!.copy(refinedIrisDiameterPx = 18f),
+            rightEye = source.rightEye!!.copy(refinedIrisDiameterPx = 18f),
+        )
+        monitor.update(refined, 720, 1280, 1_000, 600f, distanceScale = 1.05f)
+        assertEquals(39f * 1.05f, monitor.snapshot(1_000).distanceCm!!, 0.01f)
+        assertEquals(20f, refined.leftEye!!.irisDiameterPx)
+    }
+
     @Test fun missingIrisMeasurementsDoNotReuseTheOldDistance() {
         val monitor = LiveEyeMonitor()
         val good = face(0.3f)

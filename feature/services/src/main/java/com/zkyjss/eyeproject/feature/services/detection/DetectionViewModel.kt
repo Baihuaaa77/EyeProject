@@ -89,10 +89,8 @@ class DetectionViewModel @Inject constructor(
         }
         val ear = BlinkDetector.averageEar(face.leftEye, face.rightEye)
         blinkDetector.update(ear)
-        val irisDiameterPx = listOfNotNull(
-            face.leftEye?.irisDiameterPx,
-            face.rightEye?.irisDiameterPx
-        ).average().toFloat()
+        val diameters = DepthFromIris.diametersPx(face.leftEye, face.rightEye)
+        val irisDiameterPx = if (diameters.isNotEmpty()) diameters.average().toFloat() else 0f
         val distanceCm = DepthFromIris.distanceCm(
             irisDiameterPx = irisDiameterPx,
             focalLengthPx = intrinsics.focalLengthPx(frame.sourceWidth, frame.sourceHeight)

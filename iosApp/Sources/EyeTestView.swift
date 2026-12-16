@@ -403,7 +403,6 @@ struct EyeTestView: View {
                 guard target > 0, measured > 10 && measured < 100 else { return }
                 runtime.camera.distanceScale *= Float(target / measured)
                 runtime.act("distanceCalibrated")
-                UserDefaults.standard.set(true, forKey: "eye.distanceCalibrated")
                 calibratingDistance = false
             }.buttonStyle(EyeButtonStyle()).disabled(!(target > 0 && measured > 10 && measured < 100))
             Button("取消") { calibratingDistance = false }.buttonStyle(EyeButtonStyle(role: .secondary))

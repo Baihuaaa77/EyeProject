@@ -108,9 +108,9 @@ final class EyeRuntime: ObservableObject {
             let directory = Self.recordsDirectory
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             var record = Self.object(text)
-            let savedScale = UserDefaults.standard.float(forKey: "eye.distanceScale")
-            record["deviceCalibration"] = ["distanceScale": savedScale > 0 ? savedScale : 1,
-                "distanceCalibrated": UserDefaults.standard.bool(forKey: "eye.distanceCalibrated"),
+            let savedScale = EyeCamera.rulerScale()
+            record["deviceCalibration"] = ["distanceScale": savedScale ?? 1,
+                "distanceCalibrated": savedScale != nil,
                 "pixelsPerMm": UserDefaults.standard.float(forKey: "eye.pixelsPerMm"), "systemVersion": UIDevice.current.systemVersion]
             let data = try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
             try data.write(to: directory.appendingPathComponent(name), options: .atomic)
@@ -143,7 +143,8 @@ final class EyeRuntime: ObservableObject {
             for f in batch {
                 self.controller.cameraFace(face: f.face, imageWidth: f.width, imageHeight: f.height,
                     focalLengthPx: f.focal, timeMs: f.time, brightness: f.brightness,
-                    sourceTimestampMs: f.sourceTimestampMs ?? -1, exposureSec: f.exposureSec ?? 0)
+                    sourceTimestampMs: f.sourceTimestampMs ?? -1, exposureSec: f.exposureSec ?? 0,
+                    distanceScale: f.distanceScale)
             }
         }
         camera.onFrame = { [weak self] frame in self?.frames.post(frame) }

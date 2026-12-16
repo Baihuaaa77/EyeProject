@@ -25,11 +25,12 @@ class DistanceFeedbackTest {
         assertEquals(DistanceZone.TOO_FAR, far.zone)
         assertEquals(5, far.moveCm)
         assertTrue(far.clearlyOff())
-        val near = checkNotNull(state.copy(distanceCm = 30.7f).screeningDistanceStatus())
+        val near = checkNotNull(state.copy(distanceCm = 30.4f).screeningDistanceStatus())
         assertEquals(DistanceZone.TOO_CLOSE, near.zone)
-        assertEquals(2, near.moveCm)
+        assertEquals(3, near.moveCm)
         assertTrue(near.clearlyOff())
-        assertTrue(checkNotNull(state.copy(distanceCm = 35.1f).screeningDistanceStatus()).clearlyOff())
+        assertFalse(checkNotNull(state.copy(distanceCm = 35.1f).screeningDistanceStatus()).clearlyOff())
+        assertTrue(checkNotNull(state.copy(distanceCm = 35.6f).screeningDistanceStatus()).clearlyOff())
         val centered = state.copy(distanceCm = 33f)
         val settling = checkNotNull(centered.screeningDistanceStatus())
         assertEquals(DistanceZone.SETTLING, settling.zone)
@@ -65,9 +66,9 @@ class DistanceFeedbackTest {
         prompt(far)
         prompt(distanceStatus(40f, true, 40f, 5f, moving = true))
         assertEquals("", prompt(ok))
-        prompt(distanceStatus(38f, true, 33f, 2f, alignment = true))
-        assertEquals("", prompt(distanceStatus(33f, true, 33f, 2f, alignment = true, settling = true)))
-        assertEquals(SpokenPrompts.DISTANCE_OK, prompt(distanceStatus(33f, true, 33f, 2f, alignment = true)))
+        prompt(distanceStatus(38f, true, 33f, 2.5f, alignment = true))
+        assertEquals("", prompt(distanceStatus(33f, true, 33f, 2.5f, alignment = true, settling = true)))
+        assertEquals(SpokenPrompts.DISTANCE_OK, prompt(distanceStatus(33f, true, 33f, 2.5f, alignment = true)))
     }
 
     @Test fun presbyopiaRequiresValidMeasurementAndCompletedMove() {

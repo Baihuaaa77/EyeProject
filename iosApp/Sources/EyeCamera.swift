@@ -88,6 +88,7 @@ struct CameraSample {
     let face: FaceMetrics?
     let width: Int32, height: Int32
     let focal: Float
+    let distanceScale: Float
     let time: Int64
     let brightness: Float
     let sourceTimestampMs: Int64?
@@ -209,9 +210,20 @@ final class EyeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             : level == .serious ? "手机较热，相机已降为每秒 15 帧，测试可继续。"
             : "手机过热，相机可能暂停。请停止充电、取下手机壳，稍候再测。")
     }
+    // 旧标定同时吸收了关键点直径的偏差，不能叠加到精修测距上。旧记录和偏好保留。
+    static let distanceScaleKey = "eye.distanceScale.refinedIris.v1"
+
+    static func rulerScale(in defaults: UserDefaults = .standard) -> Float? {
+        let value = defaults.float(forKey: distanceScaleKey)
+        return value.isFinite && value > 0 ? value : nil
+    }
+
     var distanceScale: Float {
-        get { let value = UserDefaults.standard.float(forKey: "eye.distanceScale"); return value > 0 ? value : 1 }
-        set { UserDefaults.standard.set(newValue, forKey: "eye.distanceScale") }
+        get { Self.rulerScale() ?? 1 }
+        set {
+            guard newValue.isFinite, newValue > 0 else { return }
+            UserDefaults.standard.set(newValue, forKey: Self.distanceScaleKey)
+        }
     }
     /// 独立注视实验按当前界面方向分析，默认仍为主 App 使用的竖屏。
     func setVideoOrientation(_ orientation: AVCaptureVideoOrientation) {
@@ -423,14 +435,14 @@ final class EyeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                 let fov = device.activeFormat.videoFieldOfView * Float.pi / 180
                 focal = Float(max(frame.width, frame.height)) / (2 * tan(fov / 2))
             }
-            focal *= distanceScale
             // 关键点几何与光学测量在相机队列完成，主线程只接收结果。
             let face = points.isEmpty ? nil : opticalPrecision
                 ? ScreenPointOptics.shared.face(points: array, matrix: transform, image: frame, searchRadiusFraction: ScreenPointOptics.shared.RESEARCH_SEARCH_RADIUS)
                 : LandmarkGeometry.shared.face(points: array, matrix: transform, image: frame, optics: measureOptics)
             onAnalyzedFrame?(buffer, face, time)
             onFrame?(CameraSample(face: face, width: frame.width, height: frame.height, focal: focal,
-                time: time, brightness: frame.brightness(), sourceTimestampMs: sourceTimestampMs, exposureSec: exposureSec))
+                distanceScale: distanceScale, time: time, brightness: frame.brightness(),
+                sourceTimestampMs: sourceTimestampMs, exposureSec: exposureSec))
             let finished = DispatchTime.now().uptimeNanoseconds
             recordStats(analyzed: true, detectMs: Double(detected - started) / 1_000_000, frameMs: Double(finished - started) / 1_000_000, now: time)
         } catch { onError?("眼部检测失败：\(error.localizedDescription)") }

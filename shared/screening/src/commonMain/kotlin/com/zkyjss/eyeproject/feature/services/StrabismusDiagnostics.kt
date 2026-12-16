@@ -48,7 +48,8 @@ internal class StrabismusDiagnostics(private val platform: ScreeningPlatform) {
               rightMeasurement: OpticalEyeMeasurement? = frame.faces.singleOrNull()?.rightOptical,
               leftBlinking: Boolean = false, rightBlinking: Boolean = false,
               effectiveExposureSec: Double = frame.exposureSec ?: platform.latestExposureSec(),
-              stageStartMs: Long? = null, focalLengthPx: Float? = null, dualBuffered: Boolean = false) {
+              stageStartMs: Long? = null, focalLengthPx: Float? = null, dualBuffered: Boolean = false,
+              distanceIrisDiameterPx: Float? = null, distanceScale: Float = 1f) {
         if (!active || state.kind != ScreeningKind.STRABISMUS) return
         val opticalTime = frame.opticalTimeMs(sessionTime)
         val displayedAt = opticalTime ?: sessionTime
@@ -67,7 +68,7 @@ internal class StrabismusDiagnostics(private val platform: ScreeningPlatform) {
                     ScreeningStep.PURSUIT -> "追踪"
                     else -> ""
                 }
-                add("${phase}手机距离超出 ${StrabismusProtocol.DISTANCE_CM.toInt()}±${StrabismusProtocol.DISTANCE_TOLERANCE_CM.toInt()} 厘米")
+                add("${phase}手机距离超出 ${StrabismusProtocol.DISTANCE_CM.toInt()}±${StrabismusProtocol.DISTANCE_TOLERANCE_CM} 厘米")
             }
             if (pose == null) add("头姿不可用")
             if (pose != null && (abs(pose.yawDeg) > 25f || abs(pose.pitchDeg) > (if (state.step == ScreeningStep.FAR_FIXATION) 30f else 25f) || abs(pose.rollDeg) > 20f)) add("头姿偏离")
@@ -94,7 +95,7 @@ internal class StrabismusDiagnostics(private val platform: ScreeningPlatform) {
             put("exposureSec", frame.exposureSec); put("effectiveExposureSec", effectiveExposureSec)
             if (state.step == ScreeningStep.FIXATION || state.step == ScreeningStep.FAR_FIXATION) {
                 // 同一段可能重试。记录真实分段与接收情况，避免回放时用首个亮灯时刻猜起点。
-                put("stageStartMs", stageStartMs); put("focalLengthPx", focalLengthPx)
+                put("stageStartMs", stageStartMs)
                 put("dualBuffered", dualBuffered)
             }
             put("inputLeft", point(inputLeft)); put("inputRight", point(inputRight))
@@ -113,6 +114,8 @@ internal class StrabismusDiagnostics(private val platform: ScreeningPlatform) {
             put("guidePending", state.guidePending)
             put("leftBlinking", leftBlinking); put("rightBlinking", rightBlinking)
             put("valid", valid); put("opticalReady", opticalReady); put("coding", coding)
+            put("focalLengthPx", focalLengthPx); put("distanceScale", distanceScale)
+            put("distanceIrisDiameterPx", distanceIrisDiameterPx?.takeIf { it > 0f })
             put("distanceCm", state.distanceCm); put("fps", frame.fps)
             put("warning", state.gazeWarning ?: state.warning ?: state.stabilityReason)
             put("reasons", RecordArray(rejected)); put("left", eye(face?.leftEye, leftMeasurement))
@@ -140,6 +143,7 @@ internal class StrabismusDiagnostics(private val platform: ScreeningPlatform) {
     private fun eye(eye: EyeLandmarks?, optical: OpticalEyeMeasurement?) = RecordObject().apply {
         put("lid", RecordArray(eye?.earPoints.orEmpty().map { RecordArray(listOf(it.x, it.y)) }))
         put("iris", RecordArray(eye?.irisPoints.orEmpty().map { RecordArray(listOf(it.x, it.y)) }))
+        put("refinedIrisDiameterPx", eye?.refinedIrisDiameterPx?.takeIf { it > 0f })
         put("irisDiameter", eye?.irisDiameterPx); put("pupil", optical?.pupilCenter?.let { RecordArray(listOf(it.x, it.y)) })
         put("glint", optical?.cornealReflex?.let { RecordArray(listOf(it.x, it.y)) })
         put("glintConfidence", optical?.reflexConfidence); put("glintCodeMatched", optical?.reflexCodeMatched)

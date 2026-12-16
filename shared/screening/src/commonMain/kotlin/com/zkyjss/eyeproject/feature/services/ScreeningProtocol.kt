@@ -96,8 +96,8 @@ object PresbyopiaProtocol {
 
 object StrabismusProtocol {
     const val DISTANCE_CM = 33f
-    /** 与 StrabismusLab V40 归档采集一致，距离在 31 到 35 cm 内稳定后开始。 */
-    const val DISTANCE_TOLERANCE_CM = 2f
+    /** 自测比实验的 ±2 cm 两侧各多留 0.5 cm，开始前仍须就位，采集中只保留范围内的帧。 */
+    const val DISTANCE_TOLERANCE_CM = 2.5f
     const val DISTANCE_HOLD_MS = 600L
     /** 对齐 StrabismusLab 64 码元 × 125 ms = 8 秒对称上下双灯编码。 */
     const val FIXATION_SECONDS = 8
