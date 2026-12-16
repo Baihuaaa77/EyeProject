@@ -184,7 +184,7 @@ object StrabismusProtocol {
         }
     }
 
-    /** 精简动态遮盖 4 步（对齐 StrabismusLab 临床核心流程：遮右 1.5s → 移开 1.4s → 遮左 1.5s → 移开 1.4s，常亮白点）。 */
+    /** 精简动态遮盖 4 步（对齐 StrabismusLab 临床核心流程：遮右 1.5s → 移开 1.4s → 遮左 1.5s → 移开 1.4s，上灯明暗编码）。 */
     val COVER_SEQUENCE = listOf(
         CoverAction("遮住右眼", covered = VisionEye.RIGHT, holdMs = 1_500L, uncovered = null),
         CoverAction("移开遮盖，双眼注视", covered = null, holdMs = 1_400L, uncovered = VisionEye.RIGHT),

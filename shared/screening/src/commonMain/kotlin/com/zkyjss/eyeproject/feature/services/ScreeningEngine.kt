@@ -156,6 +156,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     internal val cameraErrorObserver: (Throwable) -> Unit = { error ->
         _state.update { it.copy(warning = "相机错误：${error.message}", trackingStatus = "相机启动失败") }
     }
+    internal val codedCover = CodedCover()
     internal val coverSequence = StrabismusProtocol.COVER_SEQUENCE
 
     internal val presbyopia = PresbyopiaStateMachine(this)
@@ -461,7 +462,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     /**
      * StrabismusLab 上下对称双灯实时槽位：
      * - `FIXATION` / `FAR_FIXATION`：按 64 码元 × 125 ms 平衡 m-序列返回 0=OFF / 1=上灯 L1 / 2=下灯 L2；
-     * - `COVER`：遮盖阶段固定点亮上灯，持续跟踪同一光源。
+     * - `COVER`：遮盖阶段上灯高低亮度编码，槽 1 为亮、3 为暗，保持反光位置连续。
      */
     fun symmetricChip(): Int {
         val s = _state.value
@@ -470,13 +471,15 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         val elapsed = platform.nowMs() - stepStartMs
         if (elapsed < 0L) return -1
         return if (s.step == ScreeningStep.COVER) {
-            0 // 第 0 码为上灯
+            (elapsed / CodedCover.CHIP_MS).toInt()
         } else if (elapsed < SymmetricDualCodeProtocol.DURATION_MS) {
             SymmetricDualCodeProtocol.chipAt(elapsed)
         } else -1
     }
 
     fun symmetricSlot(chip: Int = symmetricChip()): Int {
+        if (_state.value.step == ScreeningStep.COVER && chip >= 0)
+            return if (CodedCover.high(chip)) 1 else 3
         return SymmetricDualCodeProtocol.PER_ON_CHIP_SLOTS.getOrNull(chip) ?: 0
     }
 
@@ -504,6 +507,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         val now = platform.nowMs()
         diagnostics.reportLight(s.step, now, chip, slot != 0, slot)
         if (chip < 0) return
+        if (s.step == ScreeningStep.COVER && slot == symmetricSlot(chip)) codedCover.display(now,chip)
         val targetList = when (s.step) {
             ScreeningStep.FIXATION -> nearSymTicks
             ScreeningStep.FAR_FIXATION -> farSymTicks

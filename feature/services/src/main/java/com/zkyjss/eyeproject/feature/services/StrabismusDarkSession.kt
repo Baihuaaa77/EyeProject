@@ -29,7 +29,7 @@ import kotlinx.coroutines.isActive
  * StrabismusLab 上下对称双灯高频编码采集舞台：
  * - 看近（8 s）：顶部 L1 + 下移 40 mm 的 L2 按 64 码元平衡 m-序列互斥闪烁（单侧 ≤ 125 ms），正中绘制红绿向心缩圈动态准星靶；
  * - 看远（8 s）：L1 / L2 对称编码提供角膜照明，隐藏中央近距准星，引导越过手机看 6 米外目标；
- * - 动态遮盖（4 步）：顶部 L1 强制常亮 + 微固视点，避免暗码元吞掉 150–400 ms 去遮盖再注视扫视。
+ * - 动态遮盖（4 步）：顶部 L1 明暗编码 + 微固视点，避免暗码元吞掉 150–400 ms 去遮盖再注视扫视。
  */
 @Composable
 internal fun StrabismusDarkSession(
@@ -85,11 +85,11 @@ internal fun StrabismusDarkSession(
             val l2Center = Offset(center.x, l1Center.y + vShiftPx)
             val isDualStage = s.step == ScreeningStep.FIXATION || s.step == ScreeningStep.FAR_FIXATION || s.step == ScreeningStep.COVER
             val ringColor = colors.primary
-            val l1On = lightSlot == 1
+            val l1On = lightSlot == 1 || lightSlot == 3
             val l2On = isDualStage && lightSlot == 2
 
-            // 上灯 L1（看近、看远时双灯编码，遮盖时仅上灯常亮）
-            if (l1On) drawCircle(colors.white, radius, l1Center)
+            // 上灯 L1（看近、看远时双灯编码，遮盖时上灯明暗编码）
+            if (l1On) drawCircle(colors.white, radius, l1Center, alpha = if (lightSlot == 3) 0.62f else 1f)
             if (s.step != ScreeningStep.FAR_FIXATION) {
                 drawCircle(
                     color = ringColor.copy(alpha = if (l1On) 0.45f else 0.14f),

@@ -82,6 +82,7 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
     /** 动态遮盖固定上灯，避免换灯引起的反光位移被计入眼动。 */
     fun monitorCover() = with(host) {
         coverMonitorJob?.cancel()
+        codedCover.clear()
         platform.setExposureLocked(true)
         val now = platform.nowMs()
         stepStartMs = now

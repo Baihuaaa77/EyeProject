@@ -15,18 +15,23 @@ internal object IrisBoundary {
     private const val ROWS = 9
     private const val MIN_CONTRAST = 12f
 
-    fun diameter(image: GrayImage, center: Point2f, predicted: Float): Float {
-        if (predicted !in 12f..384f || !center.x.isFinite() || !center.y.isFinite()) return 0f
+    fun diameter(image: GrayImage, center: Point2f, predicted: Float): Float =
+        measure(image, center, predicted)?.width ?: 0f
+
+    data class Bounds(val width: Float, val centerX: Float)
+
+    fun measure(image: GrayImage, center: Point2f, predicted: Float): Bounds? {
+        if (predicted !in 12f..384f || !center.x.isFinite() || !center.y.isFinite()) return null
         val halfWidth = ceil(.72f * predicted).toInt() + 3
         val halfHeight = ceil(.28f * predicted).toInt() + 2
         if (center.x < halfWidth || center.y < halfHeight ||
-            center.x >= image.width - halfWidth || center.y >= image.height - halfHeight) return 0f
+            center.x >= image.width - halfWidth || center.y >= image.height - halfHeight) return null
         val x0 = center.x.toInt() - halfWidth
         val y0 = center.y.toInt() - halfHeight
         val w = 2 * halfWidth + 1
         val h = 2 * halfHeight + 1
         val pixels = image.grayRegion(x0, y0, w, h)
-        if (pixels.size != w * h) return 0f
+        if (pixels.size != w * h) return null
         val x = center.x - x0
         val y = center.y - y0
         val radius = .47f * predicted
@@ -36,7 +41,7 @@ internal object IrisBoundary {
         val rows = IntArray(ROWS)
         val shift = FloatArray(ROWS)
         var best = 0f
-        var width = 0f
+        var bounds: Bounds? = null
 
         // 先沿圆弧汇总亮度变化，再定位峰值。单行的高光不应代替整段边界。
         fun pixel(row: Int, xx: Float): Float {
@@ -98,9 +103,9 @@ internal object IrisBoundary {
             val score = strength + scores[right] - .4f * abs(strength - scores[right])
             if (score > best) {
                 best = score
-                width = d
+                bounds = Bounds(d, center.x + (r - l) * .5f)
             }
         }
-        return width
+        return bounds
     }
 }

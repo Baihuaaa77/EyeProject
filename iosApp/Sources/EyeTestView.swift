@@ -761,16 +761,16 @@ private struct GazeTargetView: View {
                 let vShiftPt = min(CGFloat(40.0) * pointsPerMm, max(radius * 2.1, size.height - l1Center.y - radius - 8))
                 let l2Center = CGPoint(x: size.width / 2, y: l1Center.y + vShiftPt)
                 let fixationPoint = (phase == "FIXATION" || phase == "COVER") ? CGPoint(x: size.width / 2, y: (l1Center.y + l2Center.y) * 0.5) : l1Center
-                let l1On = symSlot == 1
+                let l1On = symSlot == 1 || symSlot == 3
                 let l2On = isDualStage && symSlot == 2
 
                 ZStack(alignment: .topLeading) {
                     EyeStyle.reflectionBackground
-                    // 上灯 L1（看近、看远时双灯编码，遮盖时仅上灯常亮）
+                    // 上灯 L1（看近、看远时双灯编码，遮盖时上灯明暗编码）
                     Circle()
                         .fill(EyeStyle.reflectionTarget)
                         .frame(width: diameter, height: diameter)
-                        .opacity(l1On ? 1 : 0)
+                        .opacity(symSlot == 3 ? 0.62 : (l1On ? 1 : 0))
                         .position(l1Center)
                     if phase != "FAR_FIXATION" {
                         Circle()

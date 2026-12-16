@@ -143,6 +143,7 @@ internal class StrabismusDiagnostics(private val platform: ScreeningPlatform) {
     private fun eye(eye: EyeLandmarks?, optical: OpticalEyeMeasurement?) = RecordObject().apply {
         put("lid", RecordArray(eye?.earPoints.orEmpty().map { RecordArray(listOf(it.x, it.y)) }))
         put("iris", RecordArray(eye?.irisPoints.orEmpty().map { RecordArray(listOf(it.x, it.y)) }))
+        put("refinedIrisCenterX", eye?.refinedIrisCenterX)
         put("refinedIrisDiameterPx", eye?.refinedIrisDiameterPx?.takeIf { it > 0f })
         put("irisDiameter", eye?.irisDiameterPx); put("pupil", optical?.pupilCenter?.let { RecordArray(listOf(it.x, it.y)) })
         put("glint", optical?.cornealReflex?.let { RecordArray(listOf(it.x, it.y)) })

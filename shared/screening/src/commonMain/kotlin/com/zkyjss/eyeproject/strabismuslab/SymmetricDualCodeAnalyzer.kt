@@ -134,6 +134,10 @@ data class SymmetricStageAnalysis(
     val right: SymmetricEyeSolution,
     val effectiveFrames: Int,
     val horizontalConsistent: Boolean = true,
+    val vergenceL1: Double? = null,
+    val vergenceL2: Double? = null,
+    val originalAsymmetry: Double? = null,
+    val calibrated: Boolean = false,
 ) {
     val bothCodeVerified: Boolean get() = left.codeVerified && right.codeVerified
     val bothSpatialVerified: Boolean get() = left.spatialVerified && right.spatialVerified
@@ -263,13 +267,23 @@ object SymmetricDualCodeAnalyzer {
             left = leftSol,
             right = rightSol,
             effectiveFrames = effectiveFrames,
-            horizontalConsistent = horizontalConsistent(hdeFused, (solL1.hdeVergencePrism+solL2.hdeVergencePrism)/2),
+            // 此时尚无遮盖标定，原始不对称量只作诊断，不能直接出报告。
+            horizontalConsistent = false,
+            originalAsymmetry = hdeFused,
+            vergenceL1 = solL1.hdeVergencePrism,
+            vergenceL2 = solL2.hdeVergencePrism,
         )
     }
 
-    // EXP-028：两眼同向偏转会放大不对称量。聚散量另含个人零位，不能用它直接替换读数。
-    // 若大读数只出现在共同运动分量，拒绝该段，不做自动归零。
-    internal fun horizontalConsistent(asymmetry: Double, vergence: Double): Boolean =
-        asymmetry.isFinite() && vergence.isFinite() &&
-            (abs(asymmetry) < StrabismusProtocol.HIGH_H_PRISM || abs(vergence) >= StrabismusProtocol.HIGH_H_PRISM)
+}
+
+/** 两灯分别扣除单眼零位，在相同物理量上检查跨灯差异。 */
+internal fun SymmetricStageAnalysis.calibrate(zero: HorizontalZero?): SymmetricStageAnalysis {
+    if (calibrated || zero == null) return this
+    val upper = zero.correct(vergenceL1 ?: return this) ?: return this
+    val lower = zero.correct(vergenceL2 ?: return this) ?: return this
+    val delta = abs(upper-lower)
+    return copy(hde3dPrism = (upper+lower)/2, hdeL1Prism = upper, hdeL2Prism = lower,
+        deltaL1L2Prism = delta, horizontalConsistent = delta <= 6.0, calibrated = true,
+        sigmaGeomHdePrism = sigmaGeomHdePrism?.let { kotlin.math.hypot(it,zero.noise) })
 }

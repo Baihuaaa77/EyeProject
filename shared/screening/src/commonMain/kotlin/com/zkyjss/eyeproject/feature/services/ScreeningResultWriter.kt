@@ -12,11 +12,21 @@ import kotlinx.coroutines.flow.*
 
 /** 冻结结果快照并在应用级作用域完成持久化。 */
 internal class ScreeningResultWriter(private val host: ScreeningEngine) {
-    fun finish(nearSym: SymmetricStageAnalysis?, farSym: SymmetricStageAnalysis?) {
+    fun finish(rawNear: SymmetricStageAnalysis?, rawFar: SymmetricStageAnalysis?) {
         with(host) {
             timer?.cancel()
             platform.setExposureLocked(false)
             val s = _state.value
+            val cover = if (s.kind == ScreeningKind.STRABISMUS) {
+                val holds = s.coverMarks.zipWithNext().mapNotNull { (on,off) ->
+                    if (on.source != "CAMERA" || off.source != "CAMERA" || on.covered == null ||
+                        off.uncovered != on.covered) null
+                    else MonoHold(on.covered == VisionEye.RIGHT,on.timeMs,off.timeMs)
+                }
+                codedCover.finish(holds)
+            } else null
+            val nearSym = rawNear?.calibrate(cover?.zero)
+            val farSym = rawFar?.calibrate(cover?.zero)
             val assessment = if (s.kind == ScreeningKind.PRESBYOPIA) ScreeningAssessmentModel.presbyopia(s)
             else ScreeningAssessmentModel.strabismus(s, samples, qualityEligibleFrames, qualityEligibleValidFrames, nearSym, farSym)
             val metrics = if (s.kind == ScreeningKind.PRESBYOPIA) PresbyopiaMetrics.summarize(s.answers, s.nearPoints, s.curvePoints, s.nearResolutionLimitedEyes, s.flipperIncomplete)
@@ -48,7 +58,19 @@ internal class ScreeningResultWriter(private val host: ScreeningEngine) {
                         if (s.kind == ScreeningKind.STRABISMUS) {
                             put("stimulusSource", "symmetric-vertical-dual-pos-v40")
                             put("acquisitionVersion", "strabismuslab-v40-source-time-2")
-                            put("opticsAlgorithm", "v40-3a-3b-shared-r-held-out")
+                            put("opticsAlgorithm", "v41-monocular-vergence")
+                            put("coverCode", RecordObject().apply {
+                                put("scheme","upper-m15-125ms")
+                                put("verified",cover?.verified == true)
+                                put("calibrated",cover?.zero != null)
+                                cover?.zero?.let { put("leftZero",it.left); put("rightZero",it.right); put("noise",it.noise) }
+                                listOf("left" to cover?.left,"right" to cover?.right).forEach { (key,c) ->
+                                    if (c != null) put(key,RecordObject().apply {
+                                        put("lagMs",c.lag); put("trainR",c.train); put("heldOutR",c.held)
+                                        put("wrongR",c.wrong); put("verified",c.verified)
+                                    })
+                                }
+                            })
                             put("sourceIdentityVerified", capturedReflectionCode)
                             nearSym?.let { put("symmetricNear", it.diagnosticRecord()) }
                             farSym?.let { put("symmetricFar", it.diagnosticRecord()) }
@@ -193,6 +215,10 @@ private fun SymmetricStageAnalysis.diagnosticRecord() = RecordObject().apply {
     put("bothCodeVerified",bothCodeVerified)
     put("bothSpatialVerified",bothSpatialVerified)
     put("horizontalConsistent",horizontalConsistent)
+    put("calibrated",calibrated)
+    originalAsymmetry?.takeIf { it.isFinite() }?.let { put("rawAsymmetry",it) }
+    vergenceL1?.takeIf { it.isFinite() }?.let { put("rawVergenceL1",it) }
+    vergenceL2?.takeIf { it.isFinite() }?.let { put("rawVergenceL2",it) }
     put("effectiveFrames",effectiveFrames)
     put("deltaL1L2Prism",deltaL1L2Prism)
     if (reportable()) {
