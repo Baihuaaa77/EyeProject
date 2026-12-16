@@ -39,6 +39,21 @@ class StrabismusStabilityTest {
         assertTrue(read(2700,33f,0f,true).ready)
     }
 
+    @Test fun slightDistanceDriftDoesNotInterruptButARealDepartureStillDoes() {
+        for (phase in listOf(ScreeningStep.FIXATION, ScreeningStep.FAR_FIXATION, ScreeningStep.COVER)) {
+            for (edge in listOf(30.5f, 35.5f)) {
+                val guard = StrabismusStability()
+                fun read(t: Long, cm: Float) = guard.observe(t, phase, eyes(), cm, true, false)
+                read(0, 33f)
+                for (t in 100L..1_200L step 100L) assertTrue(read(t, edge).ready)
+                val outside = if (edge < 33f) 30.4f else 35.6f
+                assertNull(read(1_300, outside).reason)
+                assertNull(read(2_099, outside).reason)
+                assertNotNull(read(2_100, outside).reason)
+            }
+        }
+    }
+
     @Test fun eyeRotationDoesNotMoveThePhoneReference() {
         val corners = listOf(Point2f(300f,400f),Point2f(330f,390f),Point2f(370f,390f),
             Point2f(400f,400f),Point2f(370f,410f),Point2f(330f,410f))

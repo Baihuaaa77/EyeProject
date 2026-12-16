@@ -11,7 +11,7 @@ class PursuitTimingTest {
     @Test fun pursuitKeepsTheSameDistanceAndUsesIndependentAxes() {
         val distance = StrabismusProtocol.pursuitDisplayDistance(0f)
         assertEquals(33f, distance)
-        assertEquals(33f to 2f, screeningDistanceTarget(ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.PURSUIT)))
+        assertEquals(33f to 2.5f, screeningDistanceTarget(ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.PURSUIT)))
         val xLimit = StrabismusProtocol.pursuitDisplayLimit(28f, distance)
         val yLimit = StrabismusProtocol.pursuitDisplayLimit(65f, distance)
         assertTrue(xLimit in 4f..5f && xLimit < yLimit)

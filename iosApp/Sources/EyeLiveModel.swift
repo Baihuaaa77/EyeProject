@@ -40,7 +40,7 @@ final class EyeLiveModel: ObservableObject {
             guard let self else { return }
             if self.running {
                 self.monitor.update(face: frame.face, imageWidth: frame.width, imageHeight: frame.height,
-                    timeMs: frame.time, focalLengthPx: frame.focal)
+                    timeMs: frame.time, focalLengthPx: frame.focal, distanceScale: frame.distanceScale)
             }
             self.exerciseLock.lock(); let exercise = self.exerciseFrame; self.exerciseLock.unlock()
             exercise?(frame.face, frame.time)

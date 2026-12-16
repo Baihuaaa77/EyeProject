@@ -4,6 +4,18 @@ import EyeScreening
 import CoreVideo
 
 final class ScreeningBridgeTests: XCTestCase {
+    func testRefinedIrisUsesOnlyItsOwnRulerCalibration() throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(1.1, forKey: "eye.distanceScale")
+        defaults.set(true, forKey: "eye.distanceCalibrated")
+        XCTAssertNil(EyeCamera.rulerScale(in: defaults))
+        defaults.set(0.98, forKey: EyeCamera.distanceScaleKey)
+        XCTAssertEqual(try XCTUnwrap(EyeCamera.rulerScale(in: defaults)), 0.98, accuracy: 0.0001)
+        XCTAssertEqual(defaults.double(forKey: "eye.distanceScale"), 1.1)
+    }
+
     func testFeedbackSoundsAreBundledWithTheApp() throws {
         for sound in ["eye_start", "eye_answer", "eye_phase", "eye_target", "eye_warning", "eye_tick", "eye_complete"] {
             let url = try XCTUnwrap(Bundle.main.url(forResource: sound, withExtension: "wav"), "缺少提示音：\(sound)")

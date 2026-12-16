@@ -96,7 +96,8 @@ class LiveEyeMonitor(private val windowMs: Long = DEFAULT_WINDOW_MS) {
      * 喂入一帧（[timeMs] 单调递增的毫秒时间，与 [snapshot] 的 nowMs 同一时钟）。
      * [focalLengthPx] 为相机焦距（像素），大于 0 时用虹膜直径估算观看距离。
      */
-    fun update(face: FaceMetrics?, imageWidth: Int, imageHeight: Int, timeMs: Long, focalLengthPx: Float = 0f) = lock.withLock {
+    fun update(face: FaceMetrics?, imageWidth: Int, imageHeight: Int, timeMs: Long,
+               focalLengthPx: Float = 0f, distanceScale: Float = 1f) = lock.withLock {
         val left = face?.leftEye
         val right = face?.rightEye
         val ear = if (left != null && right != null) BlinkDetector.averageEar(left, right) else null
@@ -121,7 +122,7 @@ class LiveEyeMonitor(private val windowMs: Long = DEFAULT_WINDOW_MS) {
             detector.interrupt()
             belowSince = -1L
         }
-        measureDistance(left, right, focalLengthPx)
+        measureDistance(left, right, focalLengthPx, distanceScale)
         measureHead(face)
         samples.addLast(Sample(timeMs, ear, threshold, ear != null && earSamples >= READY_SAMPLES && ear < threshold))
         while (samples.isNotEmpty() && samples.first().timeMs < timeMs - windowMs) samples.removeFirst()
@@ -134,10 +135,10 @@ class LiveEyeMonitor(private val windowMs: Long = DEFAULT_WINDOW_MS) {
         this.imageHeight = imageHeight
     }
 
-    private fun measureDistance(left: EyeLandmarks?, right: EyeLandmarks?, focalLengthPx: Float) {
-        val iris = listOfNotNull(left, right).map { it.irisDiameterPx }.filter { it > 0f }
+    private fun measureDistance(left: EyeLandmarks?, right: EyeLandmarks?, focalLengthPx: Float, distanceScale: Float) {
+        val iris = DepthFromIris.diametersPx(left, right)
         if (!focalLengthPx.isFinite() || focalLengthPx <= 0f || iris.isEmpty()) { distance = null; return }
-        val cm = DepthFromIris.distanceCm(iris.average().toFloat(), focalLengthPx)
+        val cm = DepthFromIris.distanceCm(iris.average().toFloat(), focalLengthPx) * distanceScale
         if (!cm.isFinite() || cm !in MIN_DISTANCE_CM..MAX_DISTANCE_CM) { distance = null; return }
         distance = distance?.let { it + (cm - it) * SMOOTHING } ?: cm
         distanceSum += cm; distanceFrames++

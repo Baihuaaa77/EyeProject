@@ -27,6 +27,7 @@ class MobileScreeningController(
     fun setDiagnosticObserver(observer: ((String) -> Unit)?) { diagnosticObserver = observer }
     private var display = DisplayGeometry(0,0,0f,0f)
     private var focalPx = 0f
+    private var currentDistanceScale = 1f
     private var cameraVersion = 0L
     private var cameraFrame: ((FaceLandmarkFrame) -> Unit)? = null
     private var cameraError: ((Throwable) -> Unit)? = null
@@ -43,7 +44,10 @@ class MobileScreeningController(
         override val displaySizeSource = "USER_RULER_SCREEN_CALIBRATION"
         override fun nowMs() = SharedClock.nowMs()
         override fun epochMs() = SharedClock.epochMs()
-        override fun cameraGeometry(width: Int,height: Int) = CameraGeometry(width,height,focalPx,cameraVersion)
+        override val distanceSource get() = if (currentDistanceScale != 1f) "RULER_CALIBRATED_FRONT_CAMERA_IRIS"
+            else super.distanceSource
+        override fun cameraGeometry(width: Int,height: Int) =
+            CameraGeometry(width, height, focalPx, cameraVersion, currentDistanceScale)
         override fun startCamera(onFrame: (FaceLandmarkFrame) -> Unit,onError: (Throwable) -> Unit) {
             focalPx = 0f
             captureStartedMs = nowMs(); lastCameraFaceMs = 0L; observedFps = 0f
@@ -301,9 +305,16 @@ class MobileScreeningController(
      * 主线程只做状态更新，避免逐帧图像计算拖慢界面与分析帧率。
      */
     fun cameraFace(face: FaceMetrics?, imageWidth: Int, imageHeight: Int, focalLengthPx: Float,
-                   timeMs: Long, brightness: Float, sourceTimestampMs: Long = -1, exposureSec: Double = 0.0) {
+                   timeMs: Long, brightness: Float, sourceTimestampMs: Long = -1, exposureSec: Double = 0.0,
+                   distanceScale: Float = 1f) {
         if (closed || cameraFrame == null || timeMs < captureStartedMs) return
-        if (focalChanged(focalPx, focalLengthPx)) { focalPx = focalLengthPx; cameraVersion++ }
+        val scale = distanceScale.takeIf { it.isFinite() && it > 0f } ?: 1f
+        if (focalChanged(focalPx, focalLengthPx) || scale != currentDistanceScale) {
+            // 换倍率的首帧可能还没有内参。用 0 等待下一帧，NaN 会让后续焦距变化判断永远失败。
+            focalPx = focalLengthPx.takeIf { it.isFinite() && it > 0f } ?: 0f
+            currentDistanceScale = scale
+            cameraVersion++
+        }
         val delta = timeMs-lastCameraFaceMs
         if (lastCameraFaceMs>0 && delta in 1L..1_000L) {
             val current = 1_000f/delta

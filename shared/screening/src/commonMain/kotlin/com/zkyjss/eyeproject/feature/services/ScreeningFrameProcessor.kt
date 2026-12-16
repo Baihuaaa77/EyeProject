@@ -24,6 +24,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
     private val rightSmoother = GazeSmoother()
     private val leftBlink = GazeBlinkGate()
     private val rightBlink = GazeBlinkGate()
+    private val coverIris = CoverIrisScale()
     private var smoothingStep: ScreeningStep? = null
 
 
@@ -37,8 +38,22 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             val pose = face?.headPose
             val coverQuality = face != null && (pose == null || abs(pose.yawDeg) < 40f && abs(pose.pitchDeg) < 40f)
             val state = _state.value
+            val coverActive = state.kind == ScreeningKind.STRABISMUS && step == ScreeningStep.COVER &&
+                state.step == step && !state.guidePending
+            if (!coverActive) coverIris.clear()
             if (state.step == step && state.kind == ScreeningKind.PRESBYOPIA) {
                 presbyopia.superviseCover(time, face, coverQuality)
+            }
+            val calibrationVersion = platform.cameraGeometry(frame.sourceWidth, frame.sourceHeight).version
+            if (cachedFocalWidth != frame.sourceWidth || cachedGeometry?.imageHeight != frame.sourceHeight ||
+                cachedCalibrationVersion != calibrationVersion) {
+                distanceTracker.clear()
+                alignmentDistance.clear()
+                coverIris.clear()
+                cachedFocalWidth = frame.sourceWidth
+                cachedCalibrationVersion = calibrationVersion
+                cachedGeometry = platform.cameraGeometry(frame.sourceWidth, frame.sourceHeight)
+                cachedFocalPx = cachedGeometry?.focalLengthPx ?: 0f
             }
             val iris = if (presbyopia.needsCoverCheck(state) && state.visionEye != VisionEye.BOTH && !state.guidePending) {
                 val eye = if (state.visionEye == VisionEye.LEFT) face?.leftEye else face?.rightEye
@@ -50,30 +65,13 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                         it.x >= 0f && it.x < frame.sourceWidth && it.y >= 0f && it.y < frame.sourceHeight
                     } == true && (BlinkDetector.ear(eye.earPoints) ?: 0f) >= 0.16f &&
                     optical?.irisVisibilityContrast?.let { it.isFinite() && it >= 4f } == true)
-                listOfNotNull(eye?.irisDiameterPx?.takeIf { targetVisible && it > 0f })
-            } else if (step == ScreeningStep.COVER && !state.guidePending) {
-                // 手掌下的虹膜是关键点预测，直径可能失真；遮盖期间只让仍可见的睁眼参与测距。
-                val knownCovered = _state.value.coverMarks.lastOrNull()?.covered
-                listOf(Triple(face?.leftEye, face?.leftOptical, VisionEye.LEFT),
-                    Triple(face?.rightEye, face?.rightOptical, VisionEye.RIGHT)).mapNotNull { (eye, optical, which) ->
-                    // 可见性像素偶尔缺测时，已确认动作的未遮眼仍用于注视监督；缺测本身不成为新的遮盖证据。
-                    val visible = optical?.irisVisibilityContrast?.let { it >= 8f } ?: (knownCovered != null && knownCovered != which)
-                    eye?.irisDiameterPx?.takeIf { it > 0f && visible &&
-                        (BlinkDetector.ear(eye.earPoints) ?: 0f) >= 0.16f }
-                }
-            } else listOfNotNull(face?.leftEye?.irisDiameterPx, face?.rightEye?.irisDiameterPx).filter { it > 0f }
-            val calibrationVersion = platform.cameraGeometry(frame.sourceWidth, frame.sourceHeight).version
-            if (cachedFocalWidth != frame.sourceWidth || cachedGeometry?.imageHeight != frame.sourceHeight ||
-                cachedCalibrationVersion != calibrationVersion) {
-                distanceTracker.clear()
-                alignmentDistance.clear()
-                cachedFocalWidth = frame.sourceWidth
-                cachedCalibrationVersion = calibrationVersion
-                cachedGeometry = platform.cameraGeometry(frame.sourceWidth, frame.sourceHeight)
-                cachedFocalPx = cachedGeometry?.focalLengthPx ?: 0f
-            }
+                listOfNotNull(eye?.distanceIrisDiameterPx?.takeIf { targetVisible && it.isFinite() && it > 0f })
+            } else if (coverActive) {
+                coverIris.diameters(time, face, state.coverMarks.lastOrNull()?.covered)
+            } else DepthFromIris.diametersPx(face?.leftEye, face?.rightEye)
             val focalPx = cachedFocalPx
-            val distance = if (iris.isNotEmpty()) DepthFromIris.distanceCm(iris.average().toFloat(), focalPx) else 0f
+            val diameterPx = if (iris.isNotEmpty()) iris.average().toFloat() else 0f
+            val distance = cachedGeometry?.distanceCm(diameterPx) ?: 0f
             val eyePosition = state.kind == ScreeningKind.STRABISMUS
             val smoothedDistance = when {
                 eyePosition -> alignmentDistance.observe(time, distance, left != null && right != null && iris.size == 2)
@@ -252,7 +250,8 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 _state.value.copy(distanceCm = smoothedDistance), valid, opticalReady,
                 coding, time, gazeLeft, gazeRight, leftOptical, rightOptical, leftBlinking, rightBlinking, exposureSec,
                 stageStartMs = stepStartMs.takeIf { !state.guidePending && !state.farWaiting && step == state.step },
-                focalLengthPx = focalPx, dualBuffered = dualBuffered)
+                focalLengthPx = focalPx, dualBuffered = dualBuffered, distanceIrisDiameterPx = diameterPx,
+                distanceScale = cachedGeometry?.distanceScale ?: 1f)
             if (!coding && !_state.value.stabilityInterrupted && !_state.value.guidePending && !_state.value.farWaiting && step == _state.value.step && time >= stepStartMs && step != ScreeningStep.PROFILE && step != ScreeningStep.ENVIRONMENT && step != ScreeningStep.RESULT) {
                 totalFrames++
                 // 看远与追踪单独评估，两者的帧率分别于各自证据中反映。

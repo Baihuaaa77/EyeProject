@@ -271,6 +271,19 @@ class CoverDetectorTest {
         return session
     }
 
+    @Test fun pushUsesOnlyRefinementOfTheVisibleTestEye() = runTest {
+        val session = pushTrialAt(23.5f)
+        val sample = rightEyeAt(21f)
+        val refined = sample.copy(
+            leftEye = sample.leftEye!!.copy(refinedIrisDiameterPx = 36f),
+            rightEye = sample.rightEye!!.copy(refinedIrisDiameterPx = 400f * 1.17f / 23.5f),
+        )
+        feedFor(session, refined, 1_200)
+        session.engine.markPushBlur()
+        assertEquals(23.5f, session.engine.state.value.nearPoints.single().distanceCm, 0.01f)
+        session.engine.close()
+    }
+
     @Test fun pushBlurCannotUsePreviousDistanceWhenCurrentFrameIsUnmeasurable() = runTest {
         val measured = rightEyeAt(23.5f)
         val outside = measured.rightEye!!.copy(irisPoints = listOf(Point2f(40f, -1f)))
@@ -374,6 +387,82 @@ class CoverDetectorTest {
         assertEquals(ScreeningStep.FLIPPER, engine.state.value.step)
         assertFalse(engine.state.value.pushDistanceRetry)
         engine.close()
+    }
+
+    /** 用固定宽度的暗带模拟虹膜，关键点直径可独立变化。 */
+    private fun patchedFace(
+        hidden: VisionEye? = null,
+        rawDiameter: Float = 14.2f,
+        edgeWidth: Int = 14,
+    ): FaceMetrics {
+        val source = atDistance(face(left = if (hidden == VisionEye.LEFT) 0f else 60f,
+            right = if (hidden == VisionEye.RIGHT) 0f else 60f), rawDiameter)
+        val w = EyeRegion.WIDTH
+        val pixels = ByteArray(w * EyeRegion.HEIGHT) { i ->
+            if (i % w in (w - edgeWidth) / 2 until (w + edgeWidth) / 2) 20 else 100
+        }
+        val patch = EyeRegion(0, 0, 1f, pixels)
+        return source.copy(
+            leftOptical = source.leftOptical!!.copy(eyeRegion = patch),
+            rightOptical = source.rightOptical!!.copy(eyeRegion = patch),
+        )
+    }
+
+    @Test fun predictedDiameterCanJumpOnTheVisibleSideDuringEitherCoverAction() = runTest {
+        val session = readyCoverSession()
+        feedFor(session, patchedFace(), 1_000L)
+        for ((index, action) in StrabismusProtocol.COVER_SEQUENCE.withIndex()) {
+            // 预测直径变大时，真实虹膜边缘没有靠近，两个遮盖方向都应能完成。
+            val raw = if (action.covered == null) 14.2f else 16.0f
+            feedFor(session, patchedFace(action.covered, raw), 1_800L)
+            val state = session.engine.state.value
+            assertFalse(state.stabilityInterrupted)
+            assertEquals(index + 1, state.coverMarks.size)
+            assertEquals("CAMERA", state.coverMarks.last().source)
+            if (action.covered != null) assertTrue(state.distanceCm in 32f..34f)
+        }
+        session.engine.close()
+    }
+
+    @Test fun realChangesInVisibleIrisSizeStillInterruptDuringCoverInBothDirections() = runTest {
+        for (width in listOf(16, 12)) {
+            val session = readyCoverSession()
+            feedFor(session, patchedFace(), 1_000L)
+            // 关键点仍显示 33 cm，当前帧的虹膜边缘明确变宽或变窄。
+            feedFor(session, patchedFace(VisionEye.RIGHT, edgeWidth = width), 1_200L)
+            val state = session.engine.state.value
+            assertTrue(state.stabilityInterrupted)
+            val event = state.stabilityEvents.single()
+            if (width > 14) assertTrue(event.distanceCm < 30f) else assertTrue(event.distanceCm > 37f)
+            session.engine.close()
+        }
+    }
+
+    @Test fun singleEyeRefinementIsNotAdjustedTwiceAndFallbackKeepsTheSameScale() {
+        val scale = CoverIrisScale()
+        val both = patchedFace(rawDiameter = 15f)
+        val refined = both.copy(
+            leftEye = both.leftEye!!.copy(refinedIrisDiameterPx = 14f),
+            rightEye = both.rightEye!!.copy(refinedIrisDiameterPx = 14f),
+        )
+        repeat(6) { assertEquals(listOf(14f, 14f), scale.diameters(100L * it, refined, null)) }
+        val hidden = patchedFace(VisionEye.LEFT, 16f)
+        val visible = hidden.copy(rightEye = hidden.rightEye!!.copy(refinedIrisDiameterPx = 15.4f))
+        assertEquals(15.4f, scale.diameters(600, visible, VisionEye.LEFT).single(), 0.01f)
+        assertEquals(14f, scale.diameters(700, hidden, VisionEye.LEFT).single(), 0.01f)
+    }
+
+    @Test fun noOldDistanceIsSubstitutedForWeakPixelsOrMissingEyes() {
+        val scale = CoverIrisScale()
+        repeat(6) { scale.diameters(100L * it, patchedFace(), null) }
+        val distorted = patchedFace(VisionEye.LEFT, 16f)
+        assertEquals(14.2f, scale.diameters(600, distorted, null).single(), 0.01f)
+        val flat = patchedFace(VisionEye.LEFT, 16f, edgeWidth = 0)
+        assertEquals(16f, scale.diameters(700, flat, VisionEye.LEFT).single())
+        assertEquals(16f, scale.diameters(800, atDistance(face(left = 0f), 16f), VisionEye.LEFT).single())
+        assertTrue(scale.diameters(900, face(0f, 0f), VisionEye.LEFT).isEmpty())
+        assertTrue(scale.diameters(1_000, null, VisionEye.LEFT).isEmpty())
+        assertEquals(16f, scale.diameters(2_000, distorted, VisionEye.LEFT).single())
     }
 
     @Test fun coveredIrisDiameterAndCollapsedLandmarksDoNotBreakDistanceGate() = runTest {

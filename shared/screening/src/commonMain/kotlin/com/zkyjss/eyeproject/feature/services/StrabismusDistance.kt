@@ -20,7 +20,7 @@ fun ScreeningState.alignmentDistanceCue(): String {
     }
 }
 
-/** 沿用实验采集的三帧中位数和连续就位时间。失去测距或相机中断后重新累计。 */
+/** 按三帧中位数判断是否连续就位。失去测距或相机中断后重新累计。 */
 internal class StrabismusDistance {
     private val recent = ArrayDeque<Float>(3)
     private var since: Long? = null

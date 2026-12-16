@@ -24,7 +24,8 @@ class StrabismusDiagnosticsTest {
         audit.reportLight(ScreeningStep.FIXATION, 3876, 2, true, 1)
         audit.reportLight(ScreeningStep.FIXATION, 3990, 3, false, 0)
         audit.frame(adjusted, ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.FIXATION),
-            false, false, true, 4000, stageStartMs = 3500, focalLengthPx = 500f, dualBuffered = true)
+            false, false, true, 4000, stageStartMs = 3500, focalLengthPx = 500f, dualBuffered = true,
+            distanceScale = 1.08f, distanceIrisDiameterPx = 18.5f)
         val lights = platform.rows.filter { it["event"]!!.jsonPrimitive.content == "light" }
         assertEquals(listOf(3750L, 3875L, 3990L), lights.map { it["lightRenderTimeMs"]!!.jsonPrimitive.long })
         val row = platform.rows.last()
@@ -32,6 +33,8 @@ class StrabismusDiagnosticsTest {
         assertEquals(5000L, row["callbackTimeMs"]!!.jsonPrimitive.long)
         assertEquals(3500L, row["stageStartMs"]!!.jsonPrimitive.long)
         assertEquals(500f, row["focalLengthPx"]!!.jsonPrimitive.float)
+        assertEquals(1.08f, row["distanceScale"]!!.jsonPrimitive.float)
+        assertEquals(18.5f, row["distanceIrisDiameterPx"]!!.jsonPrimitive.float)
         assertTrue(row["dualBuffered"]!!.jsonPrimitive.boolean)
         assertEquals(4952L, row["sourceTimestampMs"]!!.jsonPrimitive.long)
         assertEquals(3952L, row["opticalTimeMs"]!!.jsonPrimitive.long)
