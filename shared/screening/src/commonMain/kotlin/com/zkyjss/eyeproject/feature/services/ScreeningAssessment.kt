@@ -46,7 +46,7 @@ data class ScreeningAssessment(
 
 object ScreeningAssessmentModel {
     /** 双眼时空验真、恒亮遮盖跟踪和分段拒判。 */
-    const val VERSION = "strabismuslab-sym-v40-verified-2"
+    const val VERSION = "strabismuslab-sym-v41-vergence"
 
     /**
      * 老视 rules-3（专家 2026-11-02）：按测前戴镜问卷分 A1 / A2 / B / C 检查路径；只有 A1 / A2 做单眼移近法
@@ -274,8 +274,10 @@ object ScreeningAssessmentModel {
             else -> EvidenceStatus.NORMAL
         }
         val qualityReasons = buildList {
-            if (near == null) add("看近时没能看清双眼反光")
-            if (far == null) add(if (m.farDistanceRejectedFrames > 0) "看远时手机距离超出范围" else "看远时没能看清双眼反光")
+            val missingZero = listOfNotNull(nearSym,farSym).any { it.originalAsymmetry != null && !it.calibrated }
+            if (missingZero) add("遮盖时未取得稳定的单眼参考，请重测")
+            if (near == null && (!missingZero || nearSym == null)) add(if (nearSym?.bothCodeVerified == true) "看近眼位不稳定" else "看近时没能看清双眼反光")
+            if (far == null && (!missingZero || farSym == null)) add(if (farSym?.bothCodeVerified == true) "看远眼位不稳定" else if (m.farDistanceRejectedFrames > 0) "看远时手机距离超出范围" else "看远时没能看清双眼反光")
             if (near != null && refixMedian == null) add("移开遮盖时没能连续看清双眼")
         }
         val nearEvidence = alignmentEvidence("alignment", "看近", near)

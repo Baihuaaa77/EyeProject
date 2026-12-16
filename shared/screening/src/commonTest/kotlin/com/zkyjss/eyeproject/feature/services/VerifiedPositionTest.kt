@@ -5,6 +5,8 @@ import com.zkyjss.eyeproject.core.sync.RecordQuality
 import com.zkyjss.eyeproject.core.sync.RecordSummaries
 import com.zkyjss.eyeproject.strabismuslab.SymmetricEyeSolution
 import com.zkyjss.eyeproject.strabismuslab.SymmetricStageAnalysis
+import com.zkyjss.eyeproject.strabismuslab.HorizontalZero
+import com.zkyjss.eyeproject.strabismuslab.calibrate
 import kotlin.test.*
 
 /** 输入已经解算的双灯结果，单独核对验真、分级、遮盖识别和报告，不伪造原始相机序列。 */
@@ -130,5 +132,20 @@ class VerifiedPositionTest {
         assertEquals("MEDIUM", RecordSummaries.parse(accepted).riskLevel)
         assertEquals("中风险", LocalRecordCatalog.entry("strabismus_1.json", accepted)!!.badge)
         assertNotNull(Explanations.fromRecord(accepted))
+    }
+}
+
+class CalibratedPositionTest {
+    @Test fun largeCommonMotionCannotBeReportedOrUsedAsHorizontalDeviation() {
+        val raw = verifiedStage(-10.8).copy(originalAsymmetry = -10.8, horizontalConsistent = false,
+            vergenceL1 = -1.92, vergenceL2 = -1.25)
+        assertFalse(raw.calibrate(null).reportable())
+        val zero = HorizontalZero(-1.0,-0.5,0.3)
+        val stage = raw.calibrate(zero)
+        assertTrue(stage.reportable())
+        assertTrue(kotlin.math.abs(stage.hde3dPrism) < .1)
+        assertFalse(raw.copy(vergenceL1 = 17.0).calibrate(zero).reportable())
+        assertFalse(raw.copy(left = raw.left.copy(codeVerified = false)).calibrate(zero).reportable())
+        assertTrue(raw.copy(vergenceL1 = 12.0, vergenceL2 = 13.0).calibrate(zero).hde3dPrism > 10.0)
     }
 }

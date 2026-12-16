@@ -2,6 +2,7 @@ package com.zkyjss.eyeproject.feature.services
 
 import com.zkyjss.eyeproject.core.domain.*
 import com.zkyjss.eyeproject.core.model.*
+import com.zkyjss.eyeproject.strabismuslab.LabCameraIntrinsics
 import com.zkyjss.eyeproject.strabismuslab.SymmetricObsFrame
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -271,6 +272,14 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                     // 鼻侧轴左右相反。解除遮盖要多帧确认，按当前眼区像素和眼睑开度判断可见性。
                     val leftOffset = reflectionOffset(face?.leftEye, leftOptical, step, leftBlinking)
                     val rightOffset = reflectionOffset(face?.rightEye, rightOptical, step, rightBlinking)
+                    if (step == ScreeningStep.COVER && opticalTime != null && face != null && distanceInRange) {
+                        val intr = LabCameraIntrinsics(focalPx.toDouble(),focalPx.toDouble(),
+                            frame.sourceWidth * .5,frame.sourceHeight * .5)
+                        if (leftOffset != null) codedCover.observe(time,opticalTime,true,face.leftEye,
+                            leftOptical,intr,nasalSign.toDouble(),pose?.rollDeg)
+                        if (rightOffset != null) codedCover.observe(time,opticalTime,false,face.rightEye,
+                            rightOptical,intr,nasalSign.toDouble(),pose?.rollDeg)
+                    }
                     val leftNasal = leftOffset?.x?.times(nasalSign)
                     val rightNasal = rightOffset?.x?.times(-nasalSign)
                     val leftVertical = leftOffset?.y

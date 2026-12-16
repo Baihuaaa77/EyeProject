@@ -63,11 +63,8 @@ class DualCodeTimingTest {
         val solution = assertNotNull(CornealOptics3D.solveBinocular(
             1363.4,1893.6,1348.4,1895.5,80.4,952.9,1900.4,937.9,1902.3,82.2,camera,-1.0,false))
         assertTrue(kotlin.math.abs(solution.hdeAsymmetryPrism) > 100.0)
-        assertFalse(SymmetricDualCodeAnalyzer.horizontalConsistent(solution.hdeAsymmetryPrism,solution.hdeVergencePrism))
-        assertFalse(SymmetricDualCodeAnalyzer.horizontalConsistent(-17.94,0.0))
-        // EXP-028 左、右眼分别单动 5°，两种分量的符号允许相反。
-        assertTrue(SymmetricDualCodeAnalyzer.horizontalConsistent(-8.90,-8.90))
-        assertTrue(SymmetricDualCodeAnalyzer.horizontalConsistent(-8.90,8.90))
-        assertTrue(SymmetricDualCodeAnalyzer.horizontalConsistent(0.2,0.1))
+        val zero = HorizontalZero(0.0, 0.0, 0.0)
+        assertTrue(kotlin.math.abs(zero.correct(solution.hdeVergencePrism)!!) < 10.0)
+        for (relative in listOf(-8.90, 0.0, 8.90)) assertEquals(relative, zero.correct(relative)!!, 1e-6)
     }
 }

@@ -36,7 +36,7 @@ import kotlin.math.sin
  * - 严格保持纯黑光学底与上下对称 Ø32 mm 纯白双灯（L1/L2，Δy = 40 mm，64 码元平衡 m-序列互斥闪烁），保证角膜 3D 反演零干扰；
  * - 看近（8 s）：在 L1/L2 几何正中绘制 36 dp 纯黑底圆内嵌趣味「星光魔法小萤火虫」固视靶（向心收拢星环 + 500 ms 扇动小翅膀 + 四向轻探头，发光面积 < 主白点 0.6%，零映光残留）；
  * - 看远（8 s）：仅上下对称双灯提供角膜照明，隐藏中央近距萤火虫，引导越过手机看 6 米外目标；
- * - 动态遮盖（4 步）：顶部 L1 强制常亮 + 中心迷你微光小萤火虫核，避免暗码元吞掉再注视扫视。
+ * - 动态遮盖（4 步）：顶部 L1 明暗编码 + 中心迷你微光小萤火虫核，避免暗码元吞掉再注视扫视。
  */
 @Composable
 internal fun StrabismusDarkSession(
@@ -94,11 +94,11 @@ internal fun StrabismusDarkSession(
             val l2Center = Offset(center.x, l1Center.y + vShiftPx)
             val isDualStage = s.step == ScreeningStep.FIXATION || s.step == ScreeningStep.FAR_FIXATION || s.step == ScreeningStep.COVER
             val haloTint = EyeGamePalette.Firefly.glowOuter
-            val l1On = lightSlot == 1
+            val l1On = lightSlot == 1 || lightSlot == 3
             val l2On = isDualStage && lightSlot == 2
 
-            // 上灯 L1（看近、看远时双灯编码，遮盖时仅上灯常亮）
-            if (l1On) drawCircle(colors.white, radius, l1Center)
+            // 上灯 L1（看近、看远时双灯编码，遮盖时上灯明暗编码）
+            if (l1On) drawCircle(colors.white, radius, l1Center, alpha = if (lightSlot == 3) 0.62f else 1f)
             if (s.step != ScreeningStep.FAR_FIXATION) {
                 drawCircle(
                     color = haloTint.copy(alpha = if (l1On) 0.42f else 0.14f),

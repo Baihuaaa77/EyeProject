@@ -17,8 +17,8 @@ object LandmarkGeometry {
         fun eye(label: String, ear: IntArray, iris: IntArray): EyeLandmarks {
             val irisPoints = iris.map(::point)
             val diameter = irisPoints.maxOf { a -> irisPoints.maxOf { b -> hypot(a.x - b.x, a.y - b.y) } }
-            val refined = IrisBoundary.diameter(image, irisPoints.first(), diameter)
-            return EyeLandmarks(label, ear.map(::point), irisPoints, diameter, refined)
+            val refined = IrisBoundary.measure(image, irisPoints.first(), diameter)
+            return EyeLandmarks(label, ear.map(::point), irisPoints, diameter, refined?.width ?: 0f, refined?.centerX)
         }
         val left = eye("LEFT", intArrayOf(362,385,387,263,373,380), intArrayOf(473,474,475,476,477))
         val right = eye("RIGHT", intArrayOf(33,160,158,133,153,144), intArrayOf(468,469,470,471,472))
