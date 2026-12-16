@@ -1649,7 +1649,7 @@ class StrabismusLabEngine(
 
         return LabSessionReport(
             sessionId = sessionId,
-            algorithmVersion = "lab-vergence-m15-v1",
+            algorithmVersion = "lab-vergence-m15-v2",
             coverCoding = if (config.includeCover) "upper-m15-125ms" else null,
             coverCodeVerified = calibration.verified,
             leftZeroPrism = zero?.left,

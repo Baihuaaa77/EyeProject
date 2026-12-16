@@ -207,7 +207,7 @@ object StrabismusLabReplay {
             stage = stage,
             leftCode = leftRes,
             rightCode = rightRes,
-            metrics = if (report.algorithmVersion != "lab-vergence-m15-v1" || metrics == null) metrics else {
+            metrics = if (report.algorithmVersion !in setOf("lab-vergence-m15-v1", "lab-vergence-m15-v2") || metrics == null) metrics else {
                 val l = report.leftZeroPrism
                 val r = report.rightZeroPrism
                 val zero = if (report.coverCodeVerified && l != null && r != null)

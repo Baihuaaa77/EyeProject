@@ -372,7 +372,17 @@ object CornealCodeV8Analyzer {
         lagPriorSec: Double? = null,
         anchorPrior: Point2f? = null,
     ): CornealCodeV8Result {
-        val sorted = frames.sortedBy { it.hostTimeSec }
+        val ordered = frames.sortedBy { it.hostTimeSec }
+        // 只有连续遮盖跟踪才传入已验码的看近锚点。独立光码解调、常亮对照保持原逻辑。
+        val coverAnchor = anchorPrior?.takeIf { scheme == LabCodingScheme.STEADY }
+        val tracker = CoverGlintTrack()
+        val sorted = if (coverAnchor == null) ordered else ordered.map { row ->
+            if (!row.visible || !row.eyeOpen) tracker.clear()
+            val spot = if (!row.visible || !row.eyeOpen) null else tracker.select(
+                (row.hostTimeSec * 1000).toLong(), Point2f(row.irisCenterX.toFloat(), row.irisCenterY.toFloat()),
+                (2 * row.irisRadiusPx).toFloat(), coverAnchor.x.toDouble(), coverAnchor.y.toDouble(), row.candidates)
+            row.copy(candidates = listOfNotNull(spot))
+        }
         if (sorted.isEmpty()) {
             return CornealCodeV8Result(
                 eye = eye,
@@ -389,7 +399,7 @@ object CornealCodeV8Analyzer {
             .filter { it.hostTimeSec.isFinite() && it.code.isFinite() && it.chip >= 0 }
             .sortedBy { it.hostTimeSec }
 
-        val seedReference = estimateReferenceAnchor(
+        val seedReference = coverAnchor ?: estimateReferenceAnchor(
             sorted = sorted,
             events = sortedEvents,
             startSec = startHostTimeSec,
