@@ -32,6 +32,20 @@ class IrisBoundaryTest {
         }
     }
 
+    @Test fun calibrationCanRecoverAnOffsetCenterWithoutChangingDistance() {
+        val image = frame(90f)
+        for (dx in listOf(-17f, 17f)) {
+            val predicted = center.copy(x = center.x + dx)
+            assertEquals(0f, IrisBoundary.diameter(image, predicted, 99f))
+            val recovered = assertNotNull(IrisBoundary.recoverForCalibration(image, predicted, 99f))
+            assertEquals(center.x, recovered.centerX, .8f)
+            assertEquals(90f, recovered.width, .9f)
+            val eye = EyeLandmarks("LEFT", emptyList(), listOf(predicted), 99f, 0f, recovered.centerX, recovered.width)
+            assertEquals(99f, eye.distanceIrisDiameterPx)
+            assertNull(IrisBoundary.recoverForCalibration(frame(90f, true), predicted, 99f))
+        }
+    }
+
     @Test fun invalidOrWeakImageIsNotAnEdge() {
         val image = frame(36f, flat = true)
         assertEquals(0f, IrisBoundary.diameter(image, center, 36f))
