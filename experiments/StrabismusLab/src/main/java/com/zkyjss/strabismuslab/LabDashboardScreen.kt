@@ -224,7 +224,7 @@ private fun OverviewTab(report: LabSessionReport) {
 
         // 核心量化指标 2×2（优先展示 3D 球面光学主指标，保留线性 175.5 消融对照）
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val nearH = report.nearMetrics?.hde3dPrism ?: report.nearMetrics?.hdePrism
+            val nearH = report.nearMetrics?.hde3dPrism
             val nearV = report.nearMetrics?.vde3dPrism ?: report.nearMetrics?.vdePrism
             MetricTile(
                 title = "看近 3D HDE",
@@ -235,7 +235,7 @@ private fun OverviewTab(report: LabSessionReport) {
                 accent = LabColors.accent,
                 modifier = Modifier.weight(1f),
             )
-            val farH = report.farMetrics?.hde3dPrism ?: report.farMetrics?.hdePrism
+            val farH = report.farMetrics?.hde3dPrism
             val farV = report.farMetrics?.vde3dPrism ?: report.farMetrics?.vdePrism
             MetricTile(
                 title = "看远 3D HDE",

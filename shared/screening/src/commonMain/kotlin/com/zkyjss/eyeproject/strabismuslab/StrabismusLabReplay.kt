@@ -97,7 +97,7 @@ object StrabismusLabReplay {
         val effectiveStimulusMm = min(report.config.stimulusDiameterMm, 220.0 / 6.05)
         val radiusFraction = options.searchRadiusOverride ?: report.config.searchRadiusFraction
         val scheme = options.codingSchemeOverride
-            ?: if (stage.forcesSteadyStimulus) LabCodingScheme.STEADY else report.config.codingScheme
+            ?: if (stage.continuousTracking) LabCodingScheme.STEADY else report.config.codingScheme
 
         val baseIntrinsics = options.intrinsicsOverride ?: report.cameraIntrinsics
         val intrinsics = baseIntrinsics?.copy(
@@ -207,7 +207,15 @@ object StrabismusLabReplay {
             stage = stage,
             leftCode = leftRes,
             rightCode = rightRes,
-            metrics = metrics,
+            metrics = if (report.algorithmVersion != "lab-vergence-m15-v1" || metrics == null) metrics else {
+                val l = report.leftZeroPrism
+                val r = report.rightZeroPrism
+                val zero = if (report.coverCodeVerified && l != null && r != null)
+                    HorizontalZero(l,r,report.zeroNoisePrism ?: 0.0) else null
+                val h = metrics.hdeVergence3dPrism?.let { zero?.correct(it) }
+                metrics.copy(rawAsymmetryPrism = metrics.hde3dPrism,calibratedHorizontal = h != null,
+                    hde3dPrism = h, hde3dSdPrism = null, hde3dCi95HalfPrism = null)
+            },
             frames = replayedFrames,
         )
     }

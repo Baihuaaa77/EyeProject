@@ -203,6 +203,21 @@ object CornealOptics3D {
      * 3. 用角膜缘中心射线 r_I 与以 C 为心、半径 d_c 的球面求近侧交点 P_limbus，进而得到光轴方向 g = norm(P_limbus - C)；
      * 4. 与预期视线（看近：norm(L - C)；看远：(0, 0, -1)）作角差，直接给出消除离轴偏置与大角度非线性的精确偏斜角。
      */
+    /** 用单眼注视已知目标时的真实亮点估计该眼零位。绝不填充被遮眼坐标。 */
+    internal fun monocularZero(
+        x: Double, y: Double, diameter: Double, gx: Double, gy: Double,
+        camera: LabCameraIntrinsics, sign: Double, roll: Double,
+    ): Double? {
+        if (!camera.isValid || abs(sign) != 1.0 || diameter !in 10.0..400.0) return null
+        val z = CORNEA_DIAMETER_MM * (camera.fx + camera.fy) * 0.5 / diameter
+        if (z !in 120.0..1200.0) return null
+        val h = Vec3(kotlin.math.cos(roll), kotlin.math.sin(roll), 0.0)
+        val result = solveSingleEye(x, y, gx, gy, z, camera,
+            Vec3(camera.lightOffsetXMm, camera.lightOffsetYMm, 0.0),
+            h, Vec3(-h.y, h.x, 0.0), sign, false) ?: return null
+        return radToPrism(result.nasalDeviationRad).takeIf { it.isFinite() }
+    }
+
     private fun solveSingleEye(
         irisX: Double,
         irisY: Double,
@@ -387,7 +402,7 @@ object CornealOptics3D {
             val minus = eval(delta)
             delta[j] = 0.0
             if (plus == null || minus == null) continue
-            val dH = (plus.hdeAsymmetryPrism - minus.hdeAsymmetryPrism) / (2.0 * step)
+            val dH = (plus.hdeVergencePrism - minus.hdeVergencePrism) / (2.0 * step)
             val dV = (plus.vdePrism - minus.vdePrism) / (2.0 * step)
             val vh = (dH * s) * (dH * s)
             val vv = (dV * s) * (dV * s)

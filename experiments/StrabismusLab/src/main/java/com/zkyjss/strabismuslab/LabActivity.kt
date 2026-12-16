@@ -676,9 +676,9 @@ private fun CaptureStageScreen(
             .safeDrawingPadding(),
     ) {
         // 顶部贴近前置摄像头的光学编码白点（纯黑画布，真实 0% 灭灯；ON/OFF/STEADY 全程保持中心低亮度微固视点与外定位细环；DARK 阴性对照保留绝对纯黑）
-        val isDarkControl = config.codingScheme == LabCodingScheme.DARK && !live.stage.forcesSteadyStimulus
+        val isDarkControl = config.codingScheme == LabCodingScheme.DARK && live.stage != LabStage.COVER_TEST
         if (live.stage.usesOpticalStimulus && !live.stageWaitingConfirm && !isDarkControl) {
-            val lum = if (live.stage.forcesSteadyStimulus) 1f else renderedIntensity.coerceIn(0f, 1f)
+            val lum = renderedIntensity.coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -848,7 +848,7 @@ private fun CaptureStageScreen(
                 }
             } else if (live.stage == LabStage.COVER_TEST) {
                 Text(live.coverInstruction, style = LabType.title, color = if (live.coverHolding) LabColors.verified else LabColors.inkPrimary)
-                Text("遮盖动作 ${minOf(live.coverStepTotal, live.coverStepIndex + 1)}/${live.coverStepTotal} · 白点常亮防盲区", style = LabType.microMono)
+                Text("遮盖动作 ${minOf(live.coverStepTotal, live.coverStepIndex + 1)}/${live.coverStepTotal} · 明暗编码", style = LabType.microMono)
                 OutlinedButton(
                     onClick = onManualCover,
                     shape = LabShapes.pill,
@@ -1017,7 +1017,7 @@ private fun HistoryScreen(
                                 style = LabType.caption,
                             )
                             Text(
-                                text = "看近 HDE ${r.nearMetrics?.hdePrism?.let { String.format("%.1fΔ", it) } ?: "—"} · " +
+                                text = "看近 HDE ${r.nearMetrics?.hde3dPrism?.let { String.format("%.1fΔ", it) } ?: "—"} · " +
                                     "光码 L:${if (r.nearLeftCode?.codeVerified == true) "✓" else "×"} R:${if (r.nearRightCode?.codeVerified == true) "✓" else "×"} · ${r.validFrames}/${r.totalFrames} 帧",
                                 style = LabType.microMono,
                                 color = LabColors.inkSecondary,

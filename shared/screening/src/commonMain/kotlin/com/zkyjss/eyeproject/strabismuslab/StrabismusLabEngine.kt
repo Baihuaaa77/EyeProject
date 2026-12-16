@@ -163,6 +163,7 @@ class StrabismusLabEngine(
     private var coverHoldStartMs = 0L
     private var coverHolding = false
     private var coverActionWaitStartMs = 0L
+    private val codedCover = CodedCover()
     private val coverMarks = mutableListOf<RecordedCoverMark>()
 
     private val stageDisplayEvents = mutableMapOf<LabStage, MutableList<LabDisplayEvent>>()
@@ -226,6 +227,7 @@ class StrabismusLabEngine(
         rejectionCounts.clear()
         pursuitSamples.clear()
         coverMarks.clear()
+        codedCover.clear()
         distanceTracker.clear()
         coverDetector.clear()
 
@@ -364,7 +366,7 @@ class StrabismusLabEngine(
     }
 
     private fun activeCodingScheme(stage: LabStage): LabCodingScheme =
-        if (stage.forcesSteadyStimulus) LabCodingScheme.STEADY else config.codingScheme
+        if (stage.continuousTracking) LabCodingScheme.STEADY else config.codingScheme
 
     /** 显示刷新帧回调（由 Compose / SwiftUI 60Hz 帧时钟触发），写入真实绘制时间戳供 v0.8 解调。 */
     fun recordDisplayTick(hostTimeMs: Long, screenBrightness: Double = 1.0): Pair<Float, Double> {
@@ -374,10 +376,14 @@ class StrabismusLabEngine(
         }
         val elapsedSec = max(0.0, (hostTimeMs - stageStartMs) / 1000.0)
         val chipSec = config.chipDurationMs / 1000.0
-        val chip = (elapsedSec / chipSec).toInt()
+        val cover = stage == LabStage.COVER_TEST
+        val chip = if (cover) ((hostTimeMs-stageStartMs)/CodedCover.CHIP_MS).toInt() else (elapsedSec / chipSec).toInt()
         val scheme = activeCodingScheme(stage)
-        val code = StimulusCodeV8.codeValue(elapsedSec, chipSec, scheme)
-        val intensity = StimulusCodeV8.intensity(elapsedSec, chipSec, scheme)
+        val code = if (cover) (if (CodedCover.high(chip)) 1.0 else -1.0)
+            else StimulusCodeV8.codeValue(elapsedSec, chipSec, scheme)
+        val intensity = if (cover) CodedCover.intensity(chip).toDouble()
+            else StimulusCodeV8.intensity(elapsedSec, chipSec, scheme)
+        if (cover) codedCover.display(hostTimeMs,chip)
         val events = stageDisplayEvents.getOrPut(stage) { mutableListOf() }
         val hostSec = hostTimeMs / 1000.0
         if (events.isEmpty() || events.last().hostTimeSec < hostSec - 0.004) {
@@ -638,7 +644,10 @@ class StrabismusLabEngine(
 
         val elapsedStageSec = max(0.0, (nowMs - stageStartMs) / 1000.0)
         val stageScheme = activeCodingScheme(stage)
-        val (stimIntensity, stimCode) = if (stage.usesOpticalStimulus) {
+        val (stimIntensity, stimCode) = if (stage == LabStage.COVER_TEST) {
+            val ev = stageDisplayEvents[stage]?.lastOrNull()
+            (ev?.intensity ?: 0.0) to (ev?.code ?: 0.0)
+        } else if (stage.usesOpticalStimulus) {
             val chipSec = config.chipDurationMs / 1000.0
             StimulusCodeV8.intensity(elapsedStageSec, chipSec, stageScheme) to
                 StimulusCodeV8.codeValue(elapsedStageSec, chipSec, stageScheme)
@@ -705,6 +714,15 @@ class StrabismusLabEngine(
                     eyeOpen = eyeOpen,
                 )
             }
+        }
+
+        if (stage == LabStage.COVER_TEST && frameValid && distOk) {
+            val captured = (captureMeta?.sourceTimestampMs ?: frame.sourceElapsedRealtimeMs)
+                ?.takeIf { nowMs-it in 0..1000L } ?: nowMs
+            if ((leftEar ?: 0f) >= .16f) codedCover.observe(nowMs,captured,true,leftEye,leftOpt,
+                mergedIntrinsics,nasalSign.toDouble(),pose?.rollDeg)
+            if ((rightEar ?: 0f) >= .16f) codedCover.observe(nowMs,captured,false,rightEye,rightOpt,
+                mergedIntrinsics,nasalSign.toDouble(),pose?.rollDeg)
         }
 
         // 遮盖阶段：CoverDetector 负责实时稳健状态机；精确毫秒级拐点在 buildReport() 双向回溯锁定
@@ -923,7 +941,7 @@ class StrabismusLabEngine(
             )
             LabStage.COVER_TEST -> Triple(
                 "动态遮盖 · ${coverSteps.size} 步",
-                if (canAuto) "保持 $distInt 厘米看顶部常亮白点，按提示遮右眼、放开、遮左眼、放开。" else "保持 $distInt 厘米看顶部白点，准备好按语音依次遮右眼、放开、遮左眼、放开后点击「开始本环节」。",
+                if (canAuto) "保持 $distInt 厘米看顶部编码白点，按提示遮右眼、放开、遮左眼、放开。" else "保持 $distInt 厘米看顶部白点，准备好按语音依次遮右眼、放开、遮左眼、放开后点击「开始本环节」。",
                 if (canAuto) "保持 $distInt cm，稳住即自动进入遮盖" else "保持 $distInt cm，准备好后点击开始",
             )
             LabStage.PURSUIT -> Triple(
@@ -1096,7 +1114,13 @@ class StrabismusLabEngine(
         val (nearL, nearR) = analyzeStagePair(LabStage.NEAR_FIXATION, priorLagSec = null)
         val hardwareLagPrior = listOfNotNull(highConfLag(nearL), highConfLag(nearR)).takeIf { it.isNotEmpty() }?.average()
         val (farL, farR) = analyzeStagePair(LabStage.FAR_FIXATION, priorLagSec = hardwareLagPrior)
-        // 遮盖阶段与看近同距（33 cm）且强制常亮无光码，复用看近已验证光码锚点作为空间先验，防止跳到天花板灯
+        // 低亮码元仍有映光。空间追踪连续，编码身份单独用实际显示和观测亮度核验。
+        val calibration = codedCover.finish(coverMarks.zipWithNext().mapNotNull { (on,off) ->
+            if (on.source != "CAMERA" || off.source != "CAMERA" || on.covered == null ||
+                off.uncovered != on.covered) null
+            else MonoHold(on.covered == VisionEye.RIGHT,on.eventTimeMs,off.eventTimeMs)
+        })
+        val zero = calibration.zero
         val (coverL, coverR) = analyzeStagePair(
             stage = LabStage.COVER_TEST,
             priorLagSec = hardwareLagPrior,
@@ -1274,9 +1298,7 @@ class StrabismusLabEngine(
 
             val hVals = robustTrim(usable.map { it.hdePrism!! })
             val vVals = robustTrim(usable.map { it.vdePrism!! })
-            // 主 3D 水平指标必须使用 3D 不对称分量（Asymmetry 3D = leftNasal - rightNasal），
-            // 自动抵消正常人双眼对称的生理 Kappa 角（+4°~+5°），避免把正常 κ 角翻倍（+2κ ≈ +18Δ~20Δ）误报为外斜；
-            // 3D 聚散分量（Vergence 3D = leftNasal + rightNasal）仅保留作为科研消融与看近/看远聚散差对照。
+            // 保留原始不对称量供对照。正式水平量只使用独立标定后的聚散分量。
             val asym3dVals = robustTrim(usable.mapNotNull { it.hde3dPrism })
             val verg3dVals = robustTrim(usable.mapNotNull { it.hdeVergence3dPrism })
             val v3dVals = robustTrim(usable.mapNotNull { it.vde3dPrism })
@@ -1285,7 +1307,7 @@ class StrabismusLabEngine(
             val effN = max(1.0, usable.size / max(1.0, medFps * 0.2))
             val hSd = stdDev(hVals)
             val vSd = stdDev(vVals)
-            val h3dSd = stdDev(primaryH3d)
+            val h3dSd = if (zero == null) stdDev(primaryH3d) else stdDev(verg3dVals.mapNotNull(zero::correct))
             val v3dSd = stdDev(v3dVals)
 
             // v1.0 PTMF 双眼通过时：主会话眼位直接由「全期稳定 (ON−OFF) 差分 DoG 亚像素映光 + OFF 水平虹膜缘精修圆心 + 中位双目虹膜几何」
@@ -1432,11 +1454,13 @@ class StrabismusLabEngine(
                 vdeSdPrism = vSd,
                 hdeCi95HalfPrism = hSd?.let { 1.96 * it / sqrt(effN) },
                 vdeCi95HalfPrism = vSd?.let { 1.96 * it / sqrt(effN) },
-                hde3dPrism = sessionHde3d,
+                rawAsymmetryPrism = sessionHde3d,
+                calibratedHorizontal = zero != null && sessionVerg3d != null,
+                hde3dPrism = sessionVerg3d?.let { zero?.correct(it) },
                 vde3dPrism = sessionVde3d,
                 hde3dSdPrism = h3dSd,
                 vde3dSdPrism = v3dSd,
-                hde3dCi95HalfPrism = h3dSd?.let { 1.96 * it / sqrt(effN) },
+                hde3dCi95HalfPrism = h3dSd?.let { 1.96 * hypot(it / sqrt(effN),zero?.noise ?: 0.0) },
                 vde3dCi95HalfPrism = v3dSd?.let { 1.96 * it / sqrt(effN) },
                 hdeVergence3dPrism = sessionVerg3d,
                 sigmaGeomHdePrism = uncertainty3d?.sigmaHdePrism,
@@ -1458,7 +1482,7 @@ class StrabismusLabEngine(
         val nearOrthoConfirmed = nearVerifiedBoth &&
             nearMetrics != null &&
             nearMetrics.validBinocularFrames >= 12 &&
-            abs(nearMetrics.hde3dPrism ?: nearMetrics.hdePrism ?: 99.0) < 5.0 &&
+            abs(nearMetrics.hde3dPrism ?: 99.0) < 5.0 &&
             abs(nearMetrics.vde3dPrism ?: nearMetrics.vdePrism ?: 99.0) < 5.0
         val leftNearAnchor = if (nearL?.referenceRelX != null && nearL.referenceRelY != null) {
             (nearL.referenceRelX - (nearL.irisRefineRelX ?: 0.0)) to (nearL.referenceRelY - (nearL.irisRefineRelY ?: 0.0))
@@ -1469,7 +1493,7 @@ class StrabismusLabEngine(
         val coverSummary = computeCoverKinematics(
             enrichedFrames = enrichedFrames,
             kPrismPerRadius = kPrismPerRadius,
-            codeConfirmed = nearVerifiedBoth,
+            codeConfirmed = nearVerifiedBoth && calibration.verified,
             leftAnchorRel = leftNearAnchor,
             rightAnchorRel = rightNearAnchor,
             nearBinocularOrtho = nearOrthoConfirmed,
@@ -1482,7 +1506,7 @@ class StrabismusLabEngine(
         // 综合分级（对齐 ScreeningAssessment 严格统计门控）：
         // 仅当「测量稳定且越线」或「95% 置信区间下界仍越线」才判显著异常；
         // 越线但抖动大导致误差区间覆盖判定线时，判为 INCONCLUSIVE（证据不足/波动大），绝不误报高度斜视。
-        val nearHVal = nearMetrics?.hde3dPrism ?: nearMetrics?.hdePrism
+        val nearHVal = nearMetrics?.hde3dPrism?.takeIf { zero != null }
         val nearVVal = nearMetrics?.vde3dPrism ?: nearMetrics?.vdePrism
         val nearH = abs(nearHVal ?: 0.0)
         val nearV = abs(nearVVal ?: 0.0)
@@ -1490,7 +1514,8 @@ class StrabismusLabEngine(
         val nearVSd = nearMetrics?.vde3dSdPrism ?: nearMetrics?.vdeSdPrism ?: Double.MAX_VALUE
         val nearHCi = nearMetrics?.hde3dCi95HalfPrism ?: nearMetrics?.hdeCi95HalfPrism ?: 0.0
         val nearVCi = nearMetrics?.vde3dCi95HalfPrism ?: nearMetrics?.vdeCi95HalfPrism ?: 0.0
-        val nearReady = (nearMetrics?.validBinocularFrames ?: 0) >= 12 && nearHVal != null && nearVVal != null
+        val verticalReady = (nearMetrics?.validBinocularFrames ?: 0) >= 12 && nearVVal != null
+        val nearReady = verticalReady && nearHVal != null
         val nearVerified = nearMetrics?.let { it.leftCodeVerified && it.rightCodeVerified } == true
 
         val nearHStable = nearHSd <= StrabismusProtocol.STABLE_SD_H_PRISM
@@ -1506,18 +1531,18 @@ class StrabismusLabEngine(
         val nearVThreshold = 16.0
         val nearVSigmaFloor = (nearMetrics?.sigmaGeomVdePrism ?: 0.0) * 0.75
         val nearVMargin = max(nearVCi, nearVSigmaFloor)
-        val nearVAbnormal = nearReady && (
+        val nearVAbnormal = verticalReady && (
             (nearVStable && nearV >= nearVThreshold && nearV - nearVMargin >= 12.0) ||
                 (nearV - nearVMargin >= nearVThreshold)
             )
         val nearAbnormal = nearHAbnormal || nearVAbnormal
         val nearHUncertain = nearReady && !nearHAbnormal && nearH >= StrabismusProtocol.HIGH_H_PRISM
-        val nearVUncertain = nearReady && !nearVAbnormal && nearV >= nearVThreshold
+        val nearVUncertain = verticalReady && !nearVAbnormal && nearV >= nearVThreshold
         val nearUncertain = nearHUncertain || nearVUncertain
 
         val coverMedian = coverSummary.overallMedianPrism
         val coverNoise = coverSummary.noiseFloorPrism
-        val coverAbnormal = coverSummary.significant
+        val coverAbnormal = calibration.verified && coverSummary.significant
         val bsiAbnormal = (pursuitMetrics?.bsi ?: 1.0) < StrabismusProtocol.BSI_ABNORMAL
 
         val verticalCorroborated = nearHAbnormal || coverAbnormal
@@ -1547,7 +1572,7 @@ class StrabismusLabEngine(
         val confidenceScore = (0.45 * validRatio + 0.40 * codeScore + 0.15 * (if (nearReady) 1.0 else 0.0)).coerceIn(0.0, 1.0)
 
         val notes = buildList {
-            add("搜索半径：${fmt2(config.searchRadiusFraction.toDouble())} R；光码方案：${config.codingScheme.label}（码元 ${config.chipDurationMs} ms，遮盖阶段常亮）")
+            add("搜索半径：${fmt2(config.searchRadiusFraction.toDouble())} R；光码方案：${config.codingScheme.label}（码元 ${config.chipDurationMs} ms，遮盖上灯明暗编码）")
             nearMetrics?.let { nm ->
                 val ver = if (nearVerified) "双眼光码通过" else "光码未全过"
                 val onTag = if (nm.stableOnOnly) "稳定ON帧" else "全测帧"
@@ -1564,7 +1589,7 @@ class StrabismusLabEngine(
                 }
                 add("看近眼位：$detail，有效 ${nm.validBinocularFrames} 帧（$onTag · $ver$qTag）")
                 if (!nearVAbnormal && nearV >= 6.0 && !nearHAbnormal) {
-                    add("垂直眼位提示：3D VDE ${fmt1(nearVVal ?: 0.0)}Δ（水平与遮盖均正常）；无头托下垂直读数易受上眼睑非对称遮挡影响，不作为独立高风险判据")
+                    add("垂直眼位提示：3D VDE ${fmt1(nearVVal ?: 0.0)}Δ；无头托下垂直读数易受上眼睑非对称遮挡影响，不作为独立高风险判据")
                 }
             }
             farMetrics?.let { fm ->
@@ -1624,6 +1649,12 @@ class StrabismusLabEngine(
 
         return LabSessionReport(
             sessionId = sessionId,
+            algorithmVersion = "lab-vergence-m15-v1",
+            coverCoding = if (config.includeCover) "upper-m15-125ms" else null,
+            coverCodeVerified = calibration.verified,
+            leftZeroPrism = zero?.left,
+            rightZeroPrism = zero?.right,
+            zeroNoisePrism = zero?.noise,
             createdAtMs = sessionStartMs,
             sessionStatus = status,
             terminationReason = terminationReason,
@@ -1650,6 +1681,7 @@ class StrabismusLabEngine(
                     "存在可疑眼位或遮盖再注视信号（$detail）"
                 }
                 riskGrade == LabRiskGrade.NORMAL -> "本次科研采集未见显著眼位偏斜（看近 3D HDE ${fmt1(nearH)}Δ）"
+                zero == null -> if (config.includeCover) "单眼标定不足，水平量仅供研究" else "未采集单眼零位，仅供研究"
                 else -> if (nearUncertain) "测得眼位接近门槛但抖动较大（$triggerDesc），建议复测" else "有效光码或双眼帧不足，请在 Debug 页核查拒判原因"
             },
             summaryNotes = notes,
@@ -1659,7 +1691,8 @@ class StrabismusLabEngine(
             coverMedianPrism = coverMedian,
             coverTropiaMedianPrism = coverSummary.tropiaMedianPrism,
             coverPhoriaMedianPrism = coverSummary.phoriaMedianPrism,
-            coverClassification = coverSummary.classification,
+            coverClassification = if (!config.includeCover || calibration.verified) coverSummary.classification
+                else "遮盖光码未通过",
             coverNoiseFloorPrism = coverNoise,
             pursuitMetrics = pursuitMetrics,
             nearLeftCode = nearL,

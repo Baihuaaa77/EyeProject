@@ -370,7 +370,7 @@ struct LabConsoleView: View {
     }
 }
 
-/// 纯黑 #000000 光学采集舞台（60Hz TimelineView 同步更新光码白点；遮盖阶段强制白点常亮消除暗码盲区）。
+/// 纯黑 #000000 光学采集舞台（60Hz TimelineView 同步更新光码白点；遮盖阶段保留暗码亮度）。
 struct LabCaptureStageView: View {
     @EnvironmentObject var store: StrabismusLabStore
 
@@ -383,8 +383,8 @@ struct LabCaptureStageView: View {
 
                 // 顶部贴近前摄的纯白实心编码白点（P0-2：静态 32 mm 固定尺寸 + 中心 2.8 mm 黑点固视；全黑阴性对照 DARK 下保持整屏绝对纯黑）
                 if store.live.stage.usesOpticalStimulus && !store.live.stageWaitingConfirm {
-                    let isDarkControl = store.config.codingScheme == .dark && !store.live.stage.forcesSteadyStimulus
-                    let lum = isDarkControl ? 0.0 : (store.live.stage.forcesSteadyStimulus ? 1.0 : Double(min(1, max(0, store.renderedIntensity))))
+                    let isDarkControl = store.config.codingScheme == .dark && store.live.stage != .coverTest
+                    let lum = isDarkControl ? 0.0 : Double(min(1, max(0, store.renderedIntensity)))
                     let dotPt = CGFloat(min(220, max(28, store.config.stimulusDiameterMm * 6.05)))
                     let fixPt = CGFloat(min(26, max(0, store.config.fixationDotDiameterMm * 6.05)))
                     if !isDarkControl {
@@ -446,7 +446,7 @@ struct LabCaptureStageView: View {
                                 .font(LabFont.title)
                                 .multilineTextAlignment(.center)
                                 .foregroundColor(store.live.coverHolding ? LabPalette.verified : LabPalette.inkPrimary)
-                            Text("遮盖动作 \(min(store.live.coverStepTotal, store.live.coverStepIndex + 1))/\(store.live.coverStepTotal) · 白点常亮防盲区")
+                            Text("遮盖动作 \(min(store.live.coverStepTotal, store.live.coverStepIndex + 1))/\(store.live.coverStepTotal) · 明暗编码")
                                 .font(LabFont.microMono).foregroundColor(LabPalette.inkSecondary)
                             Button("手动确认本步遮盖", action: store.manualAdvanceCover)
                                 .font(LabFont.caption)
@@ -745,7 +745,7 @@ struct LabDashboardView: View {
             .labCard()
 
             HStack(spacing: 10) {
-                let nearH3d = report.nearMetrics?.hde3dPrism ?? report.nearMetrics?.hdePrism
+                let nearH3d = report.nearMetrics?.hde3dPrism
                 let nearV3d = report.nearMetrics?.vde3dPrism ?? report.nearMetrics?.vdePrism
                 let nearLin = report.nearMetrics?.hdePrism
                 metricBox(
@@ -754,7 +754,7 @@ struct LabDashboardView: View {
                     "V \(nearV3d.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—") · 线性 \(nearLin.map { String(format: "%+.1f", $0.doubleValue) } ?? "—")",
                     LabPalette.accent
                 )
-                let farH3d = report.farMetrics?.hde3dPrism ?? report.farMetrics?.hdePrism
+                let farH3d = report.farMetrics?.hde3dPrism
                 metricBox(
                     "看远 3D HDE",
                     farH3d.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—",
@@ -784,7 +784,7 @@ struct LabDashboardView: View {
             if let nm = report.nearMetrics, nm.hdeVergence3dPrism != nil {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("3D 球面光学消融对照（vs 线性 175.5）").font(LabFont.section).foregroundColor(LabPalette.inkPrimary)
-                    auditRow("3D 不对称 HDE / 3D 聚散 HDE", "\(nm.hde3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—") / \(nm.hdeVergence3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—")")
+                    auditRow("水平眼位 / 原始聚散", "\(nm.hde3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—") / \(nm.hdeVergence3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—")")
                     auditRow("线性 175.5 HDE / 3D SD", "\(nm.hdePrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—") / ±\(nm.hde3dSdPrism.map { String(format: "%.1fΔ", $0.doubleValue) } ?? "—")")
                     if let sg = nm.sigmaGeomHdePrism?.doubleValue {
                         let ind = nm.sigmaGeomIndependentPrism?.doubleValue ?? 0

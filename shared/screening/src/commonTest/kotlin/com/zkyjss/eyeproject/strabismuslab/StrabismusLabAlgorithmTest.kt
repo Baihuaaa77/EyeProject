@@ -400,11 +400,13 @@ class StrabismusLabAlgorithmTest {
         engine.startSession(cfg, nowMs = 10_000L)
         assertTrue(engine.live.value.stageWaitingConfirm)
         engine.confirmStageReady(nowMs = 10_000L)
-        // 验证遮盖阶段始终保持白点常亮，消除 250ms 暗码盲区
+        // 遮盖阶段应使用两个非零亮度，不产生灭灯盲区
+        val seen = mutableSetOf<Float>()
         for (step in 0 until 20) {
             val (intensity, _) = engine.recordDisplayTick(10_000L + step * 100L)
-            assertEquals(1.0f, intensity, 0.001f)
+            seen += intensity
         }
+        assertEquals(setOf(1f,CodedCover.DIM),seen)
 
         // 模拟：0-1s 双眼基线 → 1-3.5s 遮右眼（左眼保持稳态）→ 3.5-5.5s 移开右眼（右眼从 +0.25R 复位到 0.0R，模拟隐斜 22Δ）
         var tMs = 10_000L
@@ -487,7 +489,7 @@ class StrabismusLabAlgorithmTest {
         assertTrue(coverEvent.amplitudePrism < 3.0, "对侧眼无显斜移动，amplitude=${coverEvent.amplitudePrism}")
         assertTrue(uncoverEvent.amplitudePrism > 14.0, "去遮盖同侧眼应捕获 ~21Δ 隐斜复位，amplitude=${uncoverEvent.amplitudePrism}")
         assertTrue(uncoverEvent.trace.size >= 8, "应生成完整毫秒级再注视轨迹曲线")
-        assertTrue(report.coverClassification?.contains("隐斜") == true, "classification=${report.coverClassification}")
+        assertEquals("遮盖光码未通过", report.coverClassification, "classification=${report.coverClassification}")
     }
 
     @Test
@@ -658,8 +660,8 @@ class StrabismusLabAlgorithmTest {
         val nm = report.nearMetrics
         assertNotNull(nm)
         assertTrue(abs(nm.hdeVergence3dPrism ?: 0.0) > 12.0, "应能复现对称 κ 角引起的聚散分量偏置，实际=${nm.hdeVergence3dPrism}")
-        assertTrue(abs(nm.hde3dPrism ?: 99.0) < 3.0, "主 3D HDE 必须抵消双目对称 κ 角，实际=${nm.hde3dPrism}")
-        assertEquals(LabRiskGrade.NORMAL, report.riskGrade, "双目对称正 κ 角健康眼应判 NORMAL，实际=${report.riskGrade}, headline=${report.headline}")
+        assertTrue(abs(nm.rawAsymmetryPrism ?: 99.0) < 3.0, "不对称对照量应抵消双目对称 κ 角")
+        assertEquals(LabRiskGrade.INCONCLUSIVE, report.riskGrade, "缺少单眼标定，不从双眼不对称量判正常，实际=${report.riskGrade}, headline=${report.headline}")
     }
 
     @Test
@@ -1037,7 +1039,9 @@ class StrabismusLabAlgorithmTest {
         assertTrue(onlineNear.leftCodeVerified && onlineNear.rightCodeVerified)
         assertEquals(onlineNear.leftCodeVerified, replayNear.leftCodeVerified)
         assertEquals(onlineNear.rightCodeVerified, replayNear.rightCodeVerified)
-        assertEquals(onlineNear.hde3dPrism!!, replayNear.hde3dPrism!!, 1e-6)
+        assertNull(onlineNear.hde3dPrism)
+        assertNull(replayNear.hde3dPrism)
+        assertEquals(onlineNear.rawAsymmetryPrism!!, replayNear.rawAsymmetryPrism!!, 1e-6)
         assertEquals(onlineNear.hdePrism!!, replayNear.hdePrism!!, 1e-6)
         val onlineSigma = assertNotNull(onlineNear.sigmaGeomHdePrism, "在线引擎必须输出解析雅可比 σ_geom")
         assertTrue(onlineSigma > 0.2 && onlineSigma.isFinite(), "sigmaGeom=$onlineSigma")
@@ -1050,10 +1054,10 @@ class StrabismusLabAlgorithmTest {
 
         // 3) 配对消融：离线强制改为 STEADY 常亮对照，恒定更亮干扰反光应把锚点拖偏，与光码真值显著分离
         val replaySteady = StrabismusLabReplay.replaySession(restored, LabReplayOptions(codingSchemeOverride = LabCodingScheme.STEADY))
-        assertNotNull(replaySteady.near?.metrics?.hde3dPrism)
+        assertNotNull(replaySteady.near?.metrics?.rawAsymmetryPrism)
         assertTrue(
-            abs(replaySteady.near!!.metrics!!.hde3dPrism!! - replayNear.hde3dPrism!!) > 20.0,
-            "常亮对照应被更亮干扰反光拖偏: steady=${replaySteady.near!!.metrics!!.hde3dPrism}, coded=${replayNear.hde3dPrism}",
+            abs(replaySteady.near!!.metrics!!.rawAsymmetryPrism!! - replayNear.rawAsymmetryPrism!!) > 20.0,
+            "常亮对照应被更亮干扰反光拖偏: steady=${replaySteady.near!!.metrics!!.rawAsymmetryPrism}, coded=${replayNear.rawAsymmetryPrism}",
         )
     }
 
@@ -1493,10 +1497,11 @@ class StrabismusLabAlgorithmTest {
 
     @Test
     fun coverContralateralRejectsGlintJumpAndPitchArtifactWhileDetectingTrueTropia() {
-        fun runCoverCase(moveRealEye: Boolean): LabSessionReport {
+        fun runCoverCase(moveRealEye: Boolean, coded: Boolean = true): LabSessionReport {
             val engine = StrabismusLabEngine(platformName = "Test", deviceModel = "Sim")
             val cfg = LabProtocolConfig(
                 codingScheme = LabCodingScheme.M_SEQUENCE,
+                targetDistanceCm = 29f,
                 includeNear = false,
                 includeFar = false,
                 includeCover = true,
@@ -1506,11 +1511,12 @@ class StrabismusLabAlgorithmTest {
             engine.confirmStageReady(nowMs = 50_000L)
 
             var tMs = 50_000L
-            for (i in 0 until 150) {
+            for (i in 0 until 280) {
                 tMs = 50_000L + i * 33L
-                engine.recordDisplayTick(tMs, screenBrightness = 1.0)
+                val intensity = engine.recordDisplayTick(tMs, screenBrightness = 1.0).first
+                val contrast = if (coded) intensity * 90f else 90f
                 val sec = (i * 33L) / 1000.0
-                val rightCovered = sec >= 1.2
+                val rightCovered = sec in 1.2..3.5
                 val pitch = if (!moveRealEye && rightCovered) 11.5f else 0f
 
                 // 左眼：
@@ -1546,7 +1552,7 @@ class StrabismusLabAlgorithmTest {
                         cornealReflex = lGlint,
                         irisDiameterPx = 90f,
                         pupilContrast = 30f,
-                        reflexContrast = 90f,
+                        reflexContrast = contrast,
                         rejectionReason = null,
                         irisVisibilityContrast = 58f,
                         reflexCandidates = listOf(ReflexCandidate(lGlint, 90f, 225f, 0.85f, 16f, 2.8f, 0.9f)),
@@ -1557,7 +1563,7 @@ class StrabismusLabAlgorithmTest {
                         cornealReflex = rGlint,
                         irisDiameterPx = 90f,
                         pupilContrast = 30f,
-                        reflexContrast = if (rGlint != null) 90f else 0f,
+                        reflexContrast = if (rGlint != null) contrast else 0f,
                         rejectionReason = if (rGlint == null) "遮盖" else null,
                         irisVisibilityContrast = if (rightCovered) 0f else 58f,
                         reflexCandidates = rGlint?.let { listOf(ReflexCandidate(it, 90f, 225f, 0.85f, 16f, 2.8f, 0.9f)) } ?: emptyList(),
@@ -1586,7 +1592,11 @@ class StrabismusLabAlgorithmTest {
         )
         assertTrue(artifactReport.riskGrade != LabRiskGrade.SUSPECT && artifactReport.riskGrade != LabRiskGrade.HIGH_RISK)
 
+        val unverified = runCoverCase(moveRealEye = true, coded = false)
+        assertFalse(unverified.coverCodeVerified)
+        assertEquals("遮盖光码未通过", unverified.coverClassification)
         val trueTropiaReport = runCoverCase(moveRealEye = true)
+        assertTrue(trueTropiaReport.coverCodeVerified)
         assertTrue(
             trueTropiaReport.coverClassification?.contains("显斜") == true,
             "真实对侧眼同向复位应稳健检出显斜: class=${trueTropiaReport.coverClassification}, tropia=${trueTropiaReport.coverTropiaMedianPrism}",
@@ -2121,14 +2131,14 @@ class StrabismusLabAlgorithmTest {
             return engine.stopAndBuildReport(tMs + 33L)
         }
 
-        // 1) 约 10–12Δ 孤立垂直偏移（水平全正常）：应判 NORMAL，且在摘要注明眼睑提示
+        // 1) 约 10–12Δ 孤立垂直偏移（未采集单眼基准）：无法综合分级，且在摘要注明眼睑提示
         val mild = runWithVerticalGlintShiftPx(5.5f)
         val mildVde = abs(mild.nearMetrics?.vde3dPrism ?: 0.0)
         assertTrue(mildVde in 8.0..15.5, "预期孤立垂直偏斜落在 8..15.5Δ，实际=$mildVde")
         assertEquals(
-            LabRiskGrade.NORMAL,
+            LabRiskGrade.INCONCLUSIVE,
             mild.riskGrade,
-            "水平正常下的孤立 8–15Δ 垂直偏斜不应误报 HIGH_RISK/SUSPECT，实际=${mild.riskGrade}, headline=${mild.headline}",
+            "缺少单眼基准时的孤立 8–15Δ 垂直偏斜不应误报 HIGH_RISK/SUSPECT，实际=${mild.riskGrade}, headline=${mild.headline}",
         )
         assertTrue(mild.summaryNotes.any { it.contains("垂直眼位提示") }, "notes=${mild.summaryNotes}")
 

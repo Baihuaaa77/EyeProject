@@ -12,15 +12,15 @@ enum class LabStage(val title: String, val subtitle: String) {
     IDLE("就绪", "调整至 25 cm，确认双眼追踪稳定"),
     NEAR_FIXATION("看近光码映光", "距离 25 cm，注视顶部编码白点"),
     FAR_FIXATION("看远光码映光", "手机保持 25 cm，越过屏幕注视 6 m 远目标"),
-    COVER_TEST("动态遮盖", "距离 25 cm，白点常亮，4 步遮盖与放开"),
+    COVER_TEST("动态遮盖", "注视明暗变化的白点，4 步遮盖与放开"),
     PURSUIT("平滑追踪", "距离 25 cm，头部不动，双眼平滑跟随目标"),
     COMPLETED("采集完成", "已完成 v1.0 PTMF 光码解调、虹膜缘精修与 3D 球面光学反演");
 
     val usesOpticalStimulus: Boolean
         get() = this == NEAR_FIXATION || this == FAR_FIXATION || this == COVER_TEST
 
-    /** 遮盖阶段强制白点常亮，避免暗码元吞掉 150–400ms 的去遮盖再注视扫视。 */
-    val forcesSteadyStimulus: Boolean
+    /** 明暗编码期间位置固定，空间追踪按连续光处理。 */
+    val continuousTracking: Boolean
         get() = this == COVER_TEST
 }
 
@@ -290,7 +290,9 @@ data class LabAlignmentMetrics(
     val vdeSdPrism: Double? = null,
     val hdeCi95HalfPrism: Double? = null,
     val vdeCi95HalfPrism: Double? = null,
-    /** v0.9 3D 球面角膜镜光学反演主指标（Δ）。 */
+    val rawAsymmetryPrism: Double? = null,
+    val calibratedHorizontal: Boolean = false,
+    /** 新记录仅使用独立标定的聚散量。旧记录保留原值。 */
     val hde3dPrism: Double? = null,
     val vde3dPrism: Double? = null,
     val hde3dSdPrism: Double? = null,
@@ -390,6 +392,11 @@ data class LabSessionReport(
     val summaryNotes: List<String>,
     val nearMetrics: LabAlignmentMetrics? = null,
     val farMetrics: LabAlignmentMetrics? = null,
+    val coverCoding: String? = null,
+    val coverCodeVerified: Boolean = false,
+    val leftZeroPrism: Double? = null,
+    val rightZeroPrism: Double? = null,
+    val zeroNoisePrism: Double? = null,
     val coverRefixations: List<LabCoverRefixation> = emptyList(),
     val coverMedianPrism: Double? = null,
     val coverTropiaMedianPrism: Double? = null,
