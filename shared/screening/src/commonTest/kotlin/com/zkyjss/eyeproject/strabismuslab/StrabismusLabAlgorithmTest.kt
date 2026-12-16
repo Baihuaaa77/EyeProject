@@ -388,7 +388,7 @@ class StrabismusLabAlgorithmTest {
     }
 
     @Test
-    fun coverStageForcesSteadyStimulusAndRefinesUncoverOnsetWithTrace() {
+    fun coverUsesAlternatingSlotsAndRefinesUncoverOnsetWithTrace() {
         val engine = StrabismusLabEngine(platformName = "Test", deviceModel = "Sim")
         val cfg = LabProtocolConfig(
             codingScheme = LabCodingScheme.M_SEQUENCE,
@@ -400,13 +400,14 @@ class StrabismusLabAlgorithmTest {
         engine.startSession(cfg, nowMs = 10_000L)
         assertTrue(engine.live.value.stageWaitingConfirm)
         engine.confirmStageReady(nowMs = 10_000L)
-        // 遮盖阶段应使用两个非零亮度，不产生灭灯盲区
-        val seen = mutableSetOf<Float>()
+        // 两个位置连续分时，光强恒定，点亮的灯由码值指定。
+        val seen = mutableSetOf<Double>()
         for (step in 0 until 20) {
-            val (intensity, _) = engine.recordDisplayTick(10_000L + step * 100L)
-            seen += intensity
+            val (intensity, code) = engine.recordDisplayTick(10_500L + step * 100L)
+            assertEquals(1f, intensity)
+            seen += code
         }
-        assertEquals(setOf(1f,CodedCover.DIM),seen)
+        assertEquals(setOf(1.0, -1.0), seen)
 
         // 模拟：0-1s 双眼基线 → 1-3.5s 遮右眼（左眼保持稳态）→ 3.5-5.5s 移开右眼（右眼从 +0.25R 复位到 0.0R，模拟隐斜 22Δ）
         var tMs = 10_000L
@@ -1513,8 +1514,9 @@ class StrabismusLabAlgorithmTest {
             var tMs = 50_000L
             for (i in 0 until 280) {
                 tMs = 50_000L + i * 33L
-                val intensity = engine.recordDisplayTick(tMs, screenBrightness = 1.0).first
-                val contrast = if (coded) intensity * 90f else 90f
+                val (_, code) = engine.recordDisplayTick(tMs, screenBrightness = 1.0)
+                val dy = if (coded && code < 0) 3.6f else 0f
+                val contrast = 90f
                 val sec = (i * 33L) / 1000.0
                 val rightCovered = sec in 1.2..3.5
                 val pitch = if (!moveRealEye && rightCovered) 11.5f else 0f
@@ -1529,7 +1531,7 @@ class StrabismusLabAlgorithmTest {
                     moveRealEye && sec >= 1.45 -> Point2f(lIrisCenter.x - 10f, 495f) // -0.22R 同向真转动
                     !moveRealEye && sec >= 1.45 -> Point2f(lIrisCenter.x - 29f, 488f) // -0.65R 环境灯跳点 + 抬头垂直漂移
                     else -> Point2f(400f, 495f)
-                }
+                }.let { it.copy(y = it.y + dy) }
                 val lEye = EyeLandmarks(
                     "LEFT",
                     listOf(Point2f(350f, 500f), Point2f(375f, 482f), Point2f(425f, 482f), Point2f(450f, 500f), Point2f(425f, 518f), Point2f(375f, 518f)),
@@ -1542,7 +1544,7 @@ class StrabismusLabAlgorithmTest {
                     listOf(Point2f(700f, 500f)),
                     90f,
                 )
-                val rGlint = if (!rightCovered) Point2f(700f, 495f) else null
+                val rGlint = if (!rightCovered) Point2f(700f, 495f + dy) else null
                 val face = FaceMetrics(
                     faceBox = BoundingBox(200f, 300f, 900f, 900f),
                     leftEye = lEye,
@@ -1597,6 +1599,11 @@ class StrabismusLabAlgorithmTest {
         assertEquals("遮盖光码未通过", unverified.coverClassification)
         val trueTropiaReport = runCoverCase(moveRealEye = true)
         assertTrue(trueTropiaReport.coverCodeVerified)
+        assertEquals(CodedCover.SCHEME, trueTropiaReport.coverCoding)
+        assertTrue(trueTropiaReport.frames.any { it.coverLeftShiftPx == 0.0 })
+        assertTrue(trueTropiaReport.frames.any { (it.coverLeftShiftPx ?: 0.0) in 3.5..3.7 })
+        assertTrue(trueTropiaReport.frames.any { it.coverLeftShiftPx == null })
+        assertTrue(trueTropiaReport.toFramesCsv().lineSequence().first().endsWith("cover_r_shift_y_px"))
         assertTrue(
             trueTropiaReport.coverClassification?.contains("显斜") == true,
             "真实对侧眼同向复位应稳健检出显斜: class=${trueTropiaReport.coverClassification}, tropia=${trueTropiaReport.coverTropiaMedianPrism}",

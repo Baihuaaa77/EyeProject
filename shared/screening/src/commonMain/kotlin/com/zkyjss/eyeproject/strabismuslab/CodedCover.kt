@@ -20,19 +20,41 @@ internal data class CoverResult(val left: EyeCode?, val right: EyeCode?, val zer
     val verified get() = left?.verified == true && right?.verified == true
 }
 
-/** 只调制上灯亮度，避免切换光源引入位置跳变，也避免灭灯吞掉复位初期的样本。 */
+/** 上下两灯分时发光，遮盖阶段不插入全灭码元。验码使用相机实测的垂直位移。 */
 internal class CodedCover {
     companion object {
+        const val SEPARATION_MM = 40.0
         const val CHIP_MS = 125L
-        const val DIM = .62f
+        const val SCHEME = "vertical-m15-125ms"
         // 四位最大长度序列。码元编号保持递增，跨周期也需上报显示时间。
         private const val BITS = "111100010011010"
         fun high(chip: Int) = chip >= 0 && BITS[chip % BITS.length] == '1'
-        fun intensity(chip: Int) = if (high(chip)) 1f else DIM
+        fun slot(chip: Int) = when { chip < 0 -> 0; high(chip) -> 1; else -> 2 }
     }
 
     private data class Tick(val time: Long, val chip: Int)
-    private data class Sample(val time: Long, val capture: Long, val signal: Double, val angle: Double?)
+    private data class Sample(val time: Long, val capture: Long, val signal: Double, val upper: Double?, val lower: Double?)
+    /** 只使用已绘制且整个曝光窗属于同一光源的帧。在线跟踪使用看近实测延迟。 */
+    fun position(capture: Long, lagMs: Double, exposureSec: Double): Int? =
+        chipAt(capture, lagMs, exposureSec)?.let { slot(it) }
+
+    fun chipAt(capture: Long, lagMs: Double?, exposureSec: Double): Int? {
+        if (lagMs == null) return null
+        if (lagMs !in 0.0..96.0 || !exposureSec.isFinite() || exposureSec <= 0.0) return null
+        val t = capture - lagMs.roundToLong()
+        val edge = ceil(exposureSec * 500).toLong() + 5L
+        val index = ticks.binarySearchBy(t) { it.time }.let { if (it >= 0) it else -it-2 }
+        val tick = ticks.getOrNull(index) ?: return null
+        val current = slot(tick.chip)
+        val previous = ticks.getOrNull(index-1)
+        val next = ticks.getOrNull(index+1)
+        if (edge >= CHIP_MS / 2 || t - tick.time >= CHIP_MS) return null
+        if (t - tick.time < edge && (previous?.chip != tick.chip-1 || slot(previous.chip) != current)) return null
+        if (t + edge >= (next?.time ?: tick.time + CHIP_MS) &&
+            (next?.chip != tick.chip+1 || slot(next.chip) != current)) return null
+        return tick.chip
+    }
+
     private val ticks = mutableListOf<Tick>()
     private val left = mutableListOf<Sample>()
     private val right = mutableListOf<Sample>()
@@ -54,18 +76,24 @@ internal class CodedCover {
         val glint = optical?.cornealReflex ?: return
         if (optical.rejectionReason != null || (optical.irisVisibilityContrast ?: 0f) < 8f) return
         val center = eye.refinedIrisCenterX
-        val angle = if (center != null && rollDeg != null && abs(rollDeg) <= 15f) {
-            CornealOptics3D.monocularZero(center.toDouble(), iris.y.toDouble(),
+        val diameter = optical.irisDiameterPx.toDouble()
+        if (diameter !in 12.0..400.0) return
+        val signal = (iris.y - glint.y) / diameter
+        fun angle(offset: Double): Double? {
+            if (center == null || rollDeg == null || abs(rollDeg) > 15f) return null
+            return CornealOptics3D.monocularZero(center.toDouble(), iris.y.toDouble(),
                 eye.calibrationIrisDiameterPx.toDouble(), glint.x.toDouble(), glint.y.toDouble(),
-                camera, if (isLeft) nasalSign else -nasalSign, rollDeg * PI / 180)
-        } else null
-        add(time,capture,isLeft,optical.reflexContrast.toDouble(),angle)
+                camera.copy(lightOffsetYMm = offset), if (isLeft) nasalSign else -nasalSign, rollDeg * PI / 180)
+        }
+        // 零位在实测时延拟合后选灯。不能先按预期灯位筛选再拿同一批点证明光码成立。
+        add(time, capture, isLeft, signal, angle(camera.lightOffsetYMm),
+            angle(camera.lightOffsetYMm + SEPARATION_MM))
     }
 
-    internal fun add(time: Long, capture: Long, isLeft: Boolean, signal: Double, angle: Double?) {
+    internal fun add(time: Long, capture: Long, isLeft: Boolean, signal: Double, upper: Double?, lower: Double?) {
         val list = if (isLeft) left else right
-        if (signal.isFinite() && signal > 0 && list.size < 6000 && capture > (list.lastOrNull()?.capture ?: -1L))
-            list += Sample(time,capture,signal,angle)
+        if (signal.isFinite() && list.size < 6000 && capture > (list.lastOrNull()?.capture ?: -1L))
+            list += Sample(time, capture, signal, upper, lower)
     }
 
     private fun chip(ms: Long): Int? {
@@ -80,6 +108,13 @@ internal class CodedCover {
     private fun verify(rows: List<Sample>): EyeCode? {
         if (rows.size < 40 || ticks.size < 16) return null
         val split = rows.size / 2
+        // 眼睑和注视变化会缓慢移动基线。去掉局部中位数，抑制离群反射，前后半段严格隔离。
+        val signal = DoubleArray(rows.size) { i ->
+            val range = if (i < split) 0 until split else split until rows.size
+            val nearby = (max(range.first,i-10)..min(range.last,i+10))
+                .filter { abs(rows[it].capture-rows[i].capture) <= 400L }.map { rows[it].signal }.sorted()
+            (rows[i].signal - nearby[nearby.size/2]).coerceIn(-.065,.065)
+        }
         fun correlation(range: IntRange, lag: Int, shift: Int): Double? {
             var n = 0
             var count = 0
@@ -91,7 +126,7 @@ internal class CodedCover {
                 val row = rows[i]
                 val k = chip(row.capture-lag) ?: continue
                 chips += k
-                val x = row.signal
+                val x = signal[i]
                 n++; sum += x; sum2 += x*x
                 if (high(k+shift)) { count++; on += x }
             }
@@ -108,20 +143,37 @@ internal class CodedCover {
         return EyeCode(lag,fit,actual,wrong)
     }
 
+    /** 实验版的看近协议允许单灯。从本眼相邻换灯帧估计位移，单位为虹膜直径。 */
+    fun verticalShift(isLeft: Boolean, code: EyeCode?): Double? {
+        if (code?.verified != true) return null
+        val rows = if (isLeft) left else right
+        val locked = rows.mapNotNull { row -> chip(row.capture - code.lag)?.let { row to high(it) } }
+        val jumps = locked.zipWithNext().mapNotNull { (a, b) ->
+            if (a.second == b.second || b.first.capture - a.first.capture > 140L) return@mapNotNull null
+            if (a.second) a.first.signal - b.first.signal else b.first.signal - a.first.signal
+        }.sorted()
+        if (jumps.size < 4) return null
+        return ((jumps[(jumps.size-1)/2] + jumps[jumps.size/2]) / 2).takeIf { it in 0.008..0.14 }
+    }
+
     private fun baseline(rows: List<Sample>, code: EyeCode, hold: MonoHold): Pair<Double,Double>? {
         // 完成动作后留出稳定时间。只用相机确认的对侧单眼注视，不拿双眼待测值反推零位。
+        fun Sample.angle(): Double? {
+            val k = chip(capture-code.lag) ?: return null
+            return if (high(k)) upper else lower
+        }
         val stable = rows.filter { it.time in hold.from+350..hold.until-100 &&
-            it.angle?.isFinite() == true && chip(it.capture-code.lag) != null }
+            it.angle()?.isFinite() == true }
         if (stable.size < 8 || stable.last().time-stable.first().time < 400) return null
         fun List<Double>.median(): Double {
             val a = sorted()
             return (a[(size-1)/2]+a[size/2])/2
         }
-        // 避免整段验码通过，但单眼基准实际来自静止反光或只看见亮码。
-        val (bright, dim) = stable.partition { high(chip(it.capture - code.lag)!!) }
-        if (min(bright.size, dim.size) < 2 ||
-            bright.map { it.signal }.median() <= dim.map { it.signal }.median()) return null
-        val angles = stable.mapNotNull { it.angle }
+        // 避免整段验码通过，但单眼基准实际来自静止反光或只看见同一盏灯。
+        val (top, bottom) = stable.partition { high(chip(it.capture - code.lag)!!) }
+        if (min(top.size, bottom.size) < 2 ||
+            top.map { it.signal }.median() - bottom.map { it.signal }.median() < .008) return null
+        val angles = stable.mapNotNull { it.angle() }
         val mid = angles.median()
         val sigma = 1.4826 * angles.map { abs(it-mid) }.median()
         if (abs(mid) > 20 || sigma > 5 ||

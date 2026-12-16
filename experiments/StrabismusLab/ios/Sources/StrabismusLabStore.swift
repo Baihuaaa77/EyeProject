@@ -88,7 +88,7 @@ final class StrabismusLabStore: ObservableObject {
         stimulusIntensity: 1, stimulusCode: 1, pursuitTargetX: 0.5, pursuitTargetY: 0.5,
         coverStepIndex: 0, coverStepTotal: 4, coverInstruction: "", coverHolding: false,
         capturedFrames: 0, validFrames: 0, searchRadiusFraction: 0.80,
-        targetDistanceCm: 33.0, readyHoldProgress: 0, autoStartArmed: false,
+        targetDistanceCm: 33.0, readyHoldProgress: 0, autoStartArmed: false, recoveringDistance: false,
         inReactionBuffer: false
     )
     @Published var showPreviewOverlay = true
@@ -104,6 +104,7 @@ final class StrabismusLabStore: ObservableObject {
     @Published var activeReport: LabSessionReport?
     @Published var history: [StoredSession] = []
     @Published var renderedIntensity: Float = 1.0
+    @Published var lowerCoverLamp = false
 
     // MARK: - 快捷数据集采集状态（受试者 ID / 25cm·33cm / 裸眼·戴镜 / 可选三棱镜诱导真值）
     @Published var datasetSubjectId: String = "SUBJ-001"
@@ -357,7 +358,7 @@ final class StrabismusLabStore: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true
         resetFeedbackTrackers()
 
-        let sessionId = engine.startSession(newConfig: runConfig, nowMs: uptimeMs())
+        let sessionId = engine.startGuidedSession(newConfig: runConfig, nowMs: uptimeMs())
         let dir = sessionsRoot().appendingPathComponent(sanitize(sessionId), isDirectory: true)
         activeSessionDir = dir
         annotatedVideoURL = nil
@@ -377,6 +378,8 @@ final class StrabismusLabStore: ObservableObject {
         let now = uptimeMs()
         let pair = engine.recordDisplayTick(hostTimeMs: now, screenBrightness: Double(UIScreen.main.brightness))
         let intensity = pair.first?.floatValue ?? 1.0
+        let lower = live.stage == .coverTest && (pair.second?.doubleValue ?? 1) < 0
+        if lower != lowerCoverLamp { lowerCoverLamp = lower }
         renderedIntensity = intensity
         if destination == .datasetCapture && datasetPhase == .recording {
             let elapsedMs = max(0, now - datasetRecordingStartMs)
@@ -1389,7 +1392,7 @@ final class StrabismusLabStore: ObservableObject {
     /// 统一驱动各阶段语音播报、倒计时音效、遮盖识别反馈与异常提醒（带防刷屏冷却）。
     private func announceTransition(_ state: LabLiveState, nowMs: Int64) {
         // 1) 进入新阶段准备确认页
-        if state.stage != lastAnnouncedStage {
+        if state.stage != lastAnnouncedStage || (state.stageWaitingConfirm && !lastWaitingConfirm) {
             lastAnnouncedStage = state.stage
             lastWaitingConfirm = state.stageWaitingConfirm
             lastRemainingSec = -1

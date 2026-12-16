@@ -139,7 +139,7 @@ class LabViewModel(application: Application) : AndroidViewModel(application) {
             _ui.update { it.copy(statusBanner = "请至少启用一个测试阶段") }
             return
         }
-        engine.startSession(cfg, SystemClock.elapsedRealtime())
+        engine.startGuidedSession(cfg, SystemClock.elapsedRealtime())
         _ui.update { it.copy(destination = LabDestination.CAPTURE, statusBanner = null, activeReport = null) }
     }
 

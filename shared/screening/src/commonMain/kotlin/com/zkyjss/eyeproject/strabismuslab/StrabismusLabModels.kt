@@ -227,6 +227,9 @@ data class LabFrameLog(
     val rollDeg: Float? = null,
     val stimulusIntensity: Double = 0.0,
     val stimulusCode: Double = 0.0,
+    /** 仅双灯遮盖使用。原始候选点不动，逐眼记录本帧需要扣除的下灯位移。 */
+    val coverLeftShiftPx: Double? = null,
+    val coverRightShiftPx: Double? = null,
     val targetNormX: Float? = null,
     val targetNormY: Float? = null,
     val leftIrisX: Float? = null,
@@ -448,7 +451,7 @@ data class LabSessionReport(
                 "l_iris_px,l_ear,l_vis_contrast,l_glint_x,l_glint_y,l_rel_x,l_rel_y,l_conf,l_source,l_phase," +
                 "r_iris_px,r_ear,r_vis_contrast,r_glint_x,r_glint_y,r_rel_x,r_rel_y,r_conf,r_source,r_phase," +
                 "hde_prism,vde_prism,hde_3d_prism,vde_3d_prism,hde_verg_3d_prism,roll_corr_deg,covered_eye,l_cands,r_cands," +
-                "source_ts_ms,exposure_ms,exposure_source",
+                "source_ts_ms,exposure_ms,exposure_source,cover_l_shift_y_px,cover_r_shift_y_px",
         )
         for (f in frames) {
             append(f.index).append(',')
@@ -497,7 +500,9 @@ data class LabSessionReport(
             append(f.rightCandidateCount).append(',')
             append(f.sourceTimestampMs?.toString() ?: "").append(',')
             append(f.exposureSec?.let { fmt3(it * 1000.0) } ?: "").append(',')
-            append(f.exposureSource).append('\n')
+            append(f.exposureSource).append(',')
+            append(f.coverLeftShiftPx?.let { fmt3(it) } ?: "").append(',')
+            append(f.coverRightShiftPx?.let { fmt3(it) } ?: "").append('\n')
         }
     }
 

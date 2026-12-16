@@ -606,6 +606,7 @@ private fun CaptureStageScreen(
 ) {
     BackHandler(onBack = onCancel)
     var renderedIntensity by remember { mutableFloatStateOf(1f) }
+    var lowerLamp by remember(live.stage, live.stageWaitingConfirm) { mutableStateOf(false) }
     val density = LocalDensity.current
 
     // 阶段准备页与稳态自动开测语音播报
@@ -659,7 +660,8 @@ private fun CaptureStageScreen(
     LaunchedEffect(live.stage, live.stageWaitingConfirm) {
         while (isActive) {
             withFrameNanos {
-                val (intensity, _) = onDisplayTick()
+                val (intensity, code) = onDisplayTick()
+                lowerLamp = live.stage == LabStage.COVER_TEST && code < 0.0
                 renderedIntensity = intensity
             }
         }
@@ -677,7 +679,19 @@ private fun CaptureStageScreen(
     ) {
         // 顶部贴近前置摄像头的光学编码白点（纯黑画布，真实 0% 灭灯；ON/OFF/STEADY 全程保持中心低亮度微固视点与外定位细环；DARK 阴性对照保留绝对纯黑）
         val isDarkControl = config.codingScheme == LabCodingScheme.DARK && live.stage != LabStage.COVER_TEST
-        if (live.stage.usesOpticalStimulus && !live.stageWaitingConfirm && !isDarkControl) {
+        if (live.stage == LabStage.COVER_TEST && !live.stageWaitingConfirm) {
+            // 两灯相距 40 mm。注视点固定，不随灯位移动。
+            Canvas(Modifier.fillMaxSize()) {
+                val radius = dotDiameterDp.toPx() / 2
+                val top = Offset(size.width / 2, radius + 6.dp.toPx())
+                val gap = (40 * 6.3).dp.toPx()
+                val middle = top + Offset(0f, gap / 2)
+                val lamp = if (lowerLamp) top + Offset(0f, gap) else top
+                drawCircle(LabColors.stimulusWhite, radius, lamp)
+                drawCircle(LabColors.accent.copy(alpha = .65f), fixDiameterDp.toPx() / 2, middle)
+                drawCircle(LabColors.stimulusBlack, 1.5.dp.toPx(), middle)
+            }
+        } else if (live.stage.usesOpticalStimulus && !live.stageWaitingConfirm && !isDarkControl) {
             val lum = renderedIntensity.coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
@@ -730,10 +744,12 @@ private fun CaptureStageScreen(
             }
         }
 
-        // 中央阶段准备说明页 / 遮盖实时指令卡
+        // 遮盖提示放在下灯下方，避免覆盖发光区域。
+        val showingCover = live.stage == LabStage.COVER_TEST && !live.stageWaitingConfirm
         Column(
             modifier = Modifier
-                .align(Alignment.Center)
+                .align(if (showingCover) Alignment.TopCenter else Alignment.Center)
+                .padding(top = if (showingCover) dotDiameterDp + (40 * 6.3 + 12).dp else 0.dp)
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -741,6 +757,8 @@ private fun CaptureStageScreen(
             if (analyzing) {
                 CircularProgressIndicator(color = LabColors.accent)
                 Text("正在执行 v1.0 PTMF 光码解调、虹膜缘精修与 3D 光学反演…", style = LabType.body, color = LabColors.inkSecondary)
+            } else if (live.recoveringDistance) {
+                Text(live.stageBriefingBody, style = LabType.title, color = LabColors.inkPrimary)
             } else if (live.stageWaitingConfirm) {
                 val targetDistInt = live.targetDistanceCm.toInt()
                 val holdProg = live.readyHoldProgress.coerceIn(0f, 1f)
@@ -848,8 +866,8 @@ private fun CaptureStageScreen(
                 }
             } else if (live.stage == LabStage.COVER_TEST) {
                 Text(live.coverInstruction, style = LabType.title, color = if (live.coverHolding) LabColors.verified else LabColors.inkPrimary)
-                Text("遮盖动作 ${minOf(live.coverStepTotal, live.coverStepIndex + 1)}/${live.coverStepTotal} · 明暗编码", style = LabType.microMono)
-                OutlinedButton(
+                Text("遮盖动作 ${minOf(live.coverStepTotal, live.coverStepIndex + 1)}/${live.coverStepTotal} · 上下灯", style = LabType.microMono)
+                if (!config.codingScheme.usesTemporalCode) OutlinedButton(
                     onClick = onManualCover,
                     shape = LabShapes.pill,
                     border = androidx.compose.foundation.BorderStroke(1.dp, LabColors.hairlineStrong),

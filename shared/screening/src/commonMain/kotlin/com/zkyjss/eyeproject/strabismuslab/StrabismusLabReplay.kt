@@ -88,7 +88,7 @@ object StrabismusLabReplay {
         leftAnchor: Point2f?,
         rightAnchor: Point2f?,
     ): LabStageReplayResult? {
-        val stageRows = report.frames.filter { it.stage == stage }
+        val stageRows = report.frames.filter { it.stage == stage && it.rejectionReason != RETRIED_STAGE }
         if (stageRows.isEmpty()) return null
 
         val medFps = report.medianFps.takeIf { it.isFinite() && it > 1.0 } ?: 30.0
@@ -109,7 +109,7 @@ object StrabismusLabReplay {
         val kPrismPerRadius = StrabismusProtocol.PRISM_PER_IRIS_UNIT * 0.5
 
         val stageEvents = report.displayEvents
-            .filter { it.stage == stage }
+            .filter { it.stage == stage && it.hostTimeSec >= (report.auditMeta.stageStartTimesSec[stage.name] ?: 0.0) }
             .map { it.toDisplayEvent() }
         val startSec = report.auditMeta.stageStartTimesSec[stage.name]
             ?: stageEvents.firstOrNull()?.hostTimeSec
@@ -123,8 +123,12 @@ object StrabismusLabReplay {
         val replayedFrames = if (options.reuseArchivedGlints) {
             stageRows.map { f -> recomputeGeometry(f, intrinsics, nasalSign, kPrismPerRadius) }
         } else {
-            val leftObs = buildObservations(stageRows, isLeft = true, radiusFilter = options.searchRadiusOverride)
-            val rightObs = buildObservations(stageRows, isLeft = false, radiusFilter = options.searchRadiusOverride)
+            // 已验真的双灯序列中，缺少灯位补偿值代表曝光跨灯或显示丢帧。
+            val dual = stage == LabStage.COVER_TEST && report.coverCoding == CodedCover.SCHEME && report.coverCodeVerified
+            val leftObs = buildObservations(if (dual) stageRows.filter { it.coverLeftShiftPx != null } else stageRows,
+                isLeft = true, radiusFilter = options.searchRadiusOverride)
+            val rightObs = buildObservations(if (dual) stageRows.filter { it.coverRightShiftPx != null } else stageRows,
+                isLeft = false, radiusFilter = options.searchRadiusOverride)
 
             fun analyze(eye: String, obs: List<GlintObservationFrame>, lag: Double?, anchor: Point2f?): CornealCodeV8Result? {
                 if (obs.isEmpty()) return null
@@ -246,7 +250,7 @@ object StrabismusLabReplay {
             frameIndex = f.index,
             hostTimeSec = f.timestampMs / 1000.0,
             irisCenterX = ix,
-            irisCenterY = iy,
+            irisCenterY = iy + ((if (isLeft) f.coverLeftShiftPx else f.coverRightShiftPx) ?: 0.0),
             irisRadiusPx = radiusPx,
             distanceCm = f.distanceCm.toDouble().takeIf { it > 10.0 } ?: 33.0,
             exposureSec = exposureSec,
@@ -293,7 +297,7 @@ object StrabismusLabReplay {
                 rightGlintX = f.rightGlintX.toDouble(),
                 rightGlintY = f.rightGlintY.toDouble(),
                 rightIrisDiameterPx = f.rightIrisDiameterPx.toDouble(),
-                intrinsics = intrinsics,
+                intrinsics = f.cameraForLamp(intrinsics),
                 nasalSign = nasalSign,
                 farFixation = f.stage == LabStage.FAR_FIXATION,
             )

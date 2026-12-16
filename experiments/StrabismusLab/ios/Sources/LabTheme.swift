@@ -4,6 +4,7 @@ import SwiftUI
 enum LabPalette {
     static let canvas = Color(hex: 0x090C10)
     static let stimulusBlack = Color.black
+    static let stimulusWhite = Color.white
     static let surface = Color(hex: 0x12171F)
     static let surfaceElevated = Color(hex: 0x1A212C)
     static let surfaceSubtle = Color(hex: 0x0E131A)

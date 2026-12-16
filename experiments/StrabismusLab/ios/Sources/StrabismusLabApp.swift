@@ -370,7 +370,7 @@ struct LabConsoleView: View {
     }
 }
 
-/// 纯黑 #000000 光学采集舞台（60Hz TimelineView 同步更新光码白点；遮盖阶段保留暗码亮度）。
+/// 纯黑 #000000 光学采集舞台（60Hz TimelineView 同步更新光码白点；遮盖阶段上下灯连续分时）。
 struct LabCaptureStageView: View {
     @EnvironmentObject var store: StrabismusLabStore
 
@@ -382,7 +382,9 @@ struct LabCaptureStageView: View {
                     .onChange(of: context.date) { _ in store.onDisplayTick() }
 
                 // 顶部贴近前摄的纯白实心编码白点（P0-2：静态 32 mm 固定尺寸 + 中心 2.8 mm 黑点固视；全黑阴性对照 DARK 下保持整屏绝对纯黑）
-                if store.live.stage.usesOpticalStimulus && !store.live.stageWaitingConfirm {
+                if store.live.stage == .coverTest && !store.live.stageWaitingConfirm {
+                    coverLamps
+                } else if store.live.stage.usesOpticalStimulus && !store.live.stageWaitingConfirm {
                     let isDarkControl = store.config.codingScheme == .dark && store.live.stage != .coverTest
                     let lum = isDarkControl ? 0.0 : Double(min(1, max(0, store.renderedIntensity)))
                     let dotPt = CGFloat(min(220, max(28, store.config.stimulusDiameterMm * 6.05)))
@@ -425,43 +427,29 @@ struct LabCaptureStageView: View {
                     if store.analyzing {
                         ProgressView().tint(LabPalette.accent)
                         Text("正在执行 v1.0 PTMF 光码解调、虹膜缘精修与 3D 光学反演…").font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
+                    } else if store.live.recoveringDistance {
+                        Text(store.live.stageBriefingBody)
+                            .font(LabFont.title).foregroundColor(LabPalette.inkPrimary)
+                            .multilineTextAlignment(.center)
                     } else if store.live.stageWaitingConfirm {
                         stageBriefingCard
                             .padding(.horizontal, 20)
                     } else if store.live.stage == .coverTest {
-                        VStack(spacing: 12) {
-                            HStack(spacing: 8) {
-                                Circle()
-                                    .fill(store.live.coverHolding ? LabPalette.verified : LabPalette.accent)
-                                    .frame(width: 9, height: 9)
-                                Text(store.live.coverHolding ? "已识别，请保持" : "等待遮盖动作")
-                                    .font(LabFont.caption)
-                                    .foregroundColor(store.live.coverHolding ? LabPalette.verified : LabPalette.accent)
-                            }
-                            .padding(.horizontal, 12).padding(.vertical, 5)
-                            .background((store.live.coverHolding ? LabPalette.verified : LabPalette.accent).opacity(0.15))
-                            .clipShape(Capsule())
-
+                        VStack(spacing: 8) {
                             Text(store.live.coverInstruction)
                                 .font(LabFont.title)
                                 .multilineTextAlignment(.center)
                                 .foregroundColor(store.live.coverHolding ? LabPalette.verified : LabPalette.inkPrimary)
-                            Text("遮盖动作 \(min(store.live.coverStepTotal, store.live.coverStepIndex + 1))/\(store.live.coverStepTotal) · 明暗编码")
+                            Text("遮盖动作 \(min(store.live.coverStepTotal, store.live.coverStepIndex + 1))/\(store.live.coverStepTotal) · 上下灯")
                                 .font(LabFont.microMono).foregroundColor(LabPalette.inkSecondary)
-                            Button("手动确认本步遮盖", action: store.manualAdvanceCover)
-                                .font(LabFont.caption)
-                                .foregroundColor(LabPalette.inkSecondary)
-                                .padding(.horizontal, 16).padding(.vertical, 10)
-                                .overlay(Capsule().stroke(LabPalette.hairlineStrong, lineWidth: 1))
+                            if !store.config.codingScheme.usesTemporalCode {
+                                Button("手动确认本步遮盖", action: store.manualAdvanceCover)
+                                    .font(LabFont.caption)
+                                    .frame(minHeight: 44)
+                            }
+                            Spacer(minLength: 0)
                         }
-                        .padding(20)
-                        .background(LabPalette.surface.opacity(0.92))
-                        .clipShape(RoundedRectangle(cornerRadius: 18))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 18)
-                                .stroke(store.live.coverHolding ? LabPalette.verified : LabPalette.hairlineStrong, lineWidth: store.live.coverHolding ? 2 : 1)
-                        )
-                        .padding(.horizontal, 24)
+                        .padding(.top, coverLampHeight)
                     }
                 }
 
@@ -512,6 +500,29 @@ struct LabCaptureStageView: View {
                     .overlay(Rectangle().stroke(LabPalette.hairline, lineWidth: 1))
                 }
             }
+        }
+    }
+
+    // 沿用本实验的物理尺寸换算，固视点始终位于两灯之间。
+    private var coverDiameter: CGFloat { CGFloat(min(220, max(28, store.config.stimulusDiameterMm * 6.05))) }
+    private var coverGap: CGFloat { 40 * 6.05 }
+    private var coverLampHeight: CGFloat { coverDiameter + coverGap + 12 }
+
+    private var coverLamps: some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                Circle().fill(LabPalette.stimulusWhite)
+                    .frame(width: coverDiameter, height: coverDiameter)
+                    .offset(y: store.lowerCoverLamp ? coverGap : 0)
+                let fix = CGFloat(min(26, max(4, store.config.fixationDotDiameterMm * 6.05)))
+                Circle().fill(LabPalette.accent.opacity(0.65))
+                    .frame(width: fix, height: fix)
+                    .overlay(Circle().fill(LabPalette.stimulusBlack).frame(width: 3, height: 3))
+                    .offset(y: (coverDiameter + coverGap - fix) / 2)
+            }
+            .padding(.top, 9)
+            .transaction { $0.animation = nil }
+            Spacer()
         }
     }
 

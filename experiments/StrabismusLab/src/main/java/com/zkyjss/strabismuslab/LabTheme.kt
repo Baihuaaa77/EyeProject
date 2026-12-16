@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 object LabColors {
     val canvas = Color(0xFF090C10)
     val stimulusBlack = Color(0xFF000000)
+    val stimulusWhite = Color.White
     val surface = Color(0xFF12171F)
     val surfaceElevated = Color(0xFF1A212C)
     val surfaceSubtle = Color(0xFF0E131A)
