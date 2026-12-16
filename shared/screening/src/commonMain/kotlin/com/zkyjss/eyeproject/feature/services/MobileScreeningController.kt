@@ -390,6 +390,8 @@ class MobileScreeningController(
                 PresbyopiaIntake.glassesCheck(s.fields).let { put("glassesTitle",it.title); put("glassesButton",it.button) }
                 put("flipperCheck",s.flipperCheck); put("pushEye",s.visionEye.label); put("pushDone",s.nearPoints.count { it.eye == s.visionEye })
                 put("stabilityInterrupted",s.stabilityInterrupted); put("stabilityReason",s.stabilityReason); put("stabilityReady",s.stabilityReady)
+                put("alignmentChecking",s.alignmentChecking)
+                put("alignmentRetryLabel",s.alignmentRetryLabel)
                 put("cameraSourceWidth",s.cameraSourceWidth); put("cameraSourceHeight",s.cameraSourceHeight); put("analysisFps",s.analysisFps)
                 put("distanceCm",s.distanceCm); put("faceDetected",s.faceDetected); put("warning",s.gazeWarning ?: s.warning ?: screeningGuidance(s)?.takeUnless { it == "保持稳定" || it.startsWith("请移动到") })
                 put("faceCenterX",s.faceCenterX); put("faceCenterY",s.faceCenterY)

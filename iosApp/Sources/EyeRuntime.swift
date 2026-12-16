@@ -258,7 +258,7 @@ final class EyeRuntime: ObservableObject {
         }
         let distanceText = alignmentBlocked ? alignmentCue :
             (movePrompt ?? (zone != 0 ? controller.distancePrompt(zone: zone, count: 0) : nil))
-        let prompt = distanceText ?? base
+        let prompt = bool("stabilityInterrupted") || bool("alignmentChecking") ? base : (distanceText ?? base)
         if !prompt.isEmpty && prompt != lastPrompt {
             lastPrompt = prompt; promptWork?.cancel()
             let isDistance = distanceText != nil

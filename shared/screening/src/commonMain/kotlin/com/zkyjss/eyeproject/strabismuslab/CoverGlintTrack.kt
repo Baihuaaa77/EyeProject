@@ -5,10 +5,17 @@ import com.zkyjss.eyeproject.core.model.ReflexCandidate
 import kotlin.math.hypot
 
 /**
- * 遮盖时只用已验过的看近上灯作空间参考。锚点按虹膜半径计，轨迹按直径计。
+ * 用看近双灯锚点将不同灯的观测换算到上灯参考系。锚点按虹膜半径计，轨迹按直径计。
  * 历史和锚点只参与选点，输出始终是当前相机帧中的真实候选，不插值、不贴回锚点。
  */
 internal class CoverGlintTrack {
+    /** 两灯相对于同一虹膜的差以半径计。只调整测量参考系，保留原始图像坐标。 */
+    fun reference(center: Point2f, diameter: Float, eye: SymmetricEyeSolution, slot: Int): Point2f =
+        if (slot == 1) center else Point2f(
+            center.x + ((eye.glint2RelX - eye.glint1RelX) * diameter * .5).toFloat(),
+            center.y + ((eye.glint2RelY - eye.glint1RelY) * diameter * .5).toFloat(),
+        )
+
     private var lastTime: Long? = null
     private var lastX = 0.0
     private var lastY = 0.0

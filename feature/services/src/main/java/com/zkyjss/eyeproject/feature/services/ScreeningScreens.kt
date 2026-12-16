@@ -194,7 +194,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         ?: voicePrompt
     SpeakTestPrompts(
         voice, voiceEnabled && !settingsOpen && !helpOpen, basePrompt,
-        guidanceDistance, allowDistanceReminder = kind == ScreeningKind.STRABISMUS || urgent == null,
+        guidanceDistance, allowDistanceReminder = !s.stabilityInterrupted && !s.alignmentChecking && (kind == ScreeningKind.STRABISMUS || urgent == null),
     )
     DisposableEffect(viewModel, voice) { onDispose { viewModel.stopCamera(); voice.close() } }
     DisposableEffect(kind, context) {
@@ -286,11 +286,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
                 ScreeningStep.RESULT -> ScreeningResultContent(s, viewModel)
             }
             if (gazeTask) TestNoticeSlot(notice)
-            if (s.step == ScreeningStep.PURSUIT && s.stabilityInterrupted) {
-                EyeButton(if (s.stabilityReady) "已稳定，重新开始本段" else "请回到原位并保持稳定", EyeButtonRole.PRIMARY,
-                    viewModel::restartStableStage,Modifier.fillMaxWidth(),enabled = s.stabilityReady)
-                EyeButton("重新开始整个测试",EyeButtonRole.SECONDARY,viewModel::restart,Modifier.fillMaxWidth())
-            }
+
         }
         distance?.let { DistanceEdgeGlow(it.zone) }
         if (s.pausedForBackground) {

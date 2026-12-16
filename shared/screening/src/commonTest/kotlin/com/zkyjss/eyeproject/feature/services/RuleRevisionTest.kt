@@ -334,7 +334,8 @@ class RuleRevisionTest {
         // 约 11Δ、抖动大：误差范围覆盖 10Δ → 不确定（旧规则判未见异常）
         val result = strabismus({ i -> 0.063f + if (i % 2 == 0) 0.2f else -0.2f })
         assertEquals(EvidenceStatus.UNCERTAIN, result.evidence.first { it.key == "alignment" }.status)
-        assertEquals(ScreeningRiskLevel.UNCERTAIN, result.riskLevel)
+        assertEquals(ScreeningRiskLevel.UNKNOWN, result.riskLevel)
+        assertTrue("看近眼位需要复测" in result.findings)
     }
 
     @Test fun streamlinedThreeStageAssessmentUsesSymmetricCheckEvidence() {

@@ -29,7 +29,10 @@ class CodedCoverTest {
                         CodedCover.high(i) -> 92.0
                         else -> 42.0
                     }
-                    run.add(ms+dt,ms+dt,left,signal,if (left) 3.0 else 5.0)
+                    val angle = if (left) 3.0 else 5.0
+                    run.add(ms+dt, ms+dt, left, signal / 1000,
+                        if (CodedCover.slot(i) == 1) angle else 80.0,
+                        if (CodedCover.slot(i) == 2) angle else 80.0)
                 }
             }
             return run.finish(if (mode == 4) emptyList() else listOf(
@@ -40,7 +43,20 @@ class CodedCoverTest {
         assertEquals(3.0,ok.zero?.left)
         assertEquals(5.0,ok.zero?.right)
         for (mode in 1..5) assertNull(replay(mode).zero)
-        assertEquals(2,(0 until 15).map { CodedCover.intensity(it) }.distinct().size)
-        assertTrue((0 until 15).all { CodedCover.intensity(it)>0 })
+        assertEquals(setOf(1,2), (0 until 60).map { CodedCover.slot(it) }.toSet())
+        assertEquals(0, CodedCover.slot(-1))
+    }
+
+    @Test fun exposureCrossingAChangeOfLampIsNeverAMeasurement() {
+        val code = CodedCover()
+        code.display(1000,3)
+        code.display(1125,4)
+        assertEquals(1,code.position(1090,40.0,.016))
+        assertNull(code.position(1160,40.0,.016))
+        assertNull(code.position(1170,40.0,.016))
+        assertEquals(2,code.position(1190,40.0,.016))
+        assertNull(code.position(1400,40.0,.016))
+        code.clear()
+        assertNull(code.position(1190,40.0,.016))
     }
 }

@@ -154,7 +154,9 @@ class CoverDetectorTest {
         feedFor(session, at(33f), 900)
         engine.confirmGuide()
         assertFalse(engine.state.value.guidePending)
-        feedFor(session, at(33f), 8_100)
+        // 本测试没有提供光码图像，直接从看远引导验证该段的测距。
+        engine.timer?.cancel()
+        engine.startFarFixation()
         assertEquals(ScreeningStep.FAR_FIXATION, engine.state.value.step)
         feedFor(session, at(38.52f), 400)
         engine.confirmGuide()
@@ -168,6 +170,13 @@ class CoverDetectorTest {
         feedFor(session, at(38.52f), 1_300)
         assertTrue(engine.state.value.stabilityInterrupted)
         assertFalse(engine.state.value.stabilityReady)
+        val firstStart = engine.farSymStartMs
+        assertNull(engine.state.value.alignmentRetryLabel)
+        feedFor(session, at(33f), 1_300)
+        assertFalse(engine.state.value.stabilityInterrupted)
+        assertFalse(engine.state.value.guidePending || engine.state.value.farWaiting)
+        assertTrue(engine.farSymStartMs > firstStart)
+        assertEquals(8, engine.state.value.secondsLeft)
         engine.close()
     }
 
@@ -416,7 +425,12 @@ class CoverDetectorTest {
             val raw = if (action.covered == null) 14.2f else 16.0f
             feedFor(session, patchedFace(action.covered, raw), 1_800L)
             val state = session.engine.state.value
-            assertFalse(state.stabilityInterrupted)
+            assertTrue(state.stabilityEvents.none { "距离" in it.reason })
+            if (index < 3) assertFalse(state.stabilityInterrupted) else {
+                // 模拟眼图只画了虹膜边缘，末步验码应要求重测，不能误报为距离问题。
+                assertTrue(state.stabilityInterrupted)
+                assertEquals(AlignmentGuidance.LOWER, state.instruction)
+            }
             assertEquals(index + 1, state.coverMarks.size)
             assertEquals("CAMERA", state.coverMarks.last().source)
             if (action.covered != null) assertTrue(state.distanceCm in 32f..34f)
@@ -436,6 +450,94 @@ class CoverDetectorTest {
             if (width > 14) assertTrue(event.distanceCm < 30f) else assertTrue(event.distanceCm > 37f)
             session.engine.close()
         }
+    }
+
+    @Test fun distanceRecoveryReplaysJustCoverAndRequiresNewActions() = runTest {
+        val session = readyCoverSession()
+        val engine = session.engine
+        val near = kotlinx.coroutines.CompletableDeferred(verifiedStage())
+        val far = kotlinx.coroutines.CompletableDeferred(verifiedStage())
+        engine.nearAnalysis = near
+        engine.farAnalysis = far
+        feedFor(session, patchedFace(), 1_000)
+        feedFor(session, patchedFace(VisionEye.RIGHT), 600)
+        assertTrue(engine.state.value.coverMarks.isNotEmpty())
+        feedFor(session, patchedFace(VisionEye.RIGHT, edgeWidth = 16), 1_300)
+        val paused = engine.state.value
+        assertTrue(paused.stabilityInterrupted)
+        assertTrue(paused.instruction.contains("过近"))
+        assertNull(paused.alignmentRetryLabel)
+        feedFor(session, patchedFace(), 400)
+        assertTrue(engine.state.value.stabilityInterrupted)
+        feedFor(session, patchedFace(), 1_000)
+        val resumed = engine.state.value
+        assertFalse(resumed.stabilityInterrupted)
+        assertEquals(ScreeningStep.COVER, resumed.step)
+        assertTrue(resumed.coverMarks.isEmpty())
+        assertFalse(resumed.guidePending)
+        assertEquals(0, engine.coverIndex)
+        assertSame(near, engine.nearAnalysis)
+        assertSame(far, engine.farAnalysis)
+        engine.close()
+    }
+
+    @Test fun distanceRecoveryRestartsFarTimerAndDoesNotReopenGuide() = runTest {
+        val session = cameraSession(ScreeningKind.STRABISMUS)
+        val engine = session.engine
+        feedFor(session, face(), 1_000)
+        engine.startFarFixation()
+        feedFor(session, face(), 1_000)
+        engine.confirmGuide()
+        engine.startFarCountdown()
+        feedFor(session, face(), 1_500)
+        feedFor(session, atDistance(face(), 10f), 1_400)
+        assertTrue(engine.state.value.stabilityInterrupted)
+        assertTrue("过远" in engine.state.value.instruction)
+        feedFor(session, face(), 1_300)
+        val resumed = engine.state.value
+        assertEquals(ScreeningStep.FAR_FIXATION, resumed.step)
+        assertFalse(resumed.stabilityInterrupted || resumed.farWaiting || resumed.guidePending)
+        assertEquals(StrabismusProtocol.FAR_FIXATION_SECONDS, resumed.secondsLeft)
+        engine.close()
+    }
+
+    @Test fun glareNeedsAnExplicitRetryAndEscalatesOnlyForTheSameStage() = runTest {
+        val session = cameraSession(ScreeningKind.STRABISMUS)
+        val engine = session.engine
+        for (message in listOf(AlignmentGuidance.LOWER, AlignmentGuidance.LIGHT)) {
+            engine.interruptStability(AlignmentGuidance.LOWER, manual = true)
+            feedFor(session, face(), 1_300)
+            val paused = engine.state.value
+            assertTrue(paused.stabilityInterrupted && paused.stabilityReady)
+            assertEquals(message, paused.instruction)
+            assertEquals("重测本环节", paused.alignmentRetryLabel)
+            engine.restartStableStage()
+            assertFalse(engine.state.value.stabilityInterrupted)
+            assertEquals(ScreeningStep.FIXATION, engine.state.value.step)
+        }
+        engine.timer?.cancel()
+        engine.startCover()
+        feedFor(session, face(), 1_000)
+        engine.confirmGuide()
+        engine.interruptStability(AlignmentGuidance.LOWER, manual = true)
+        assertEquals(AlignmentGuidance.LOWER, engine.state.value.instruction)
+        engine.close()
+    }
+
+    @Test fun onlyPersistentLostReflectionsCountAndOneEyeSufficesDuringCover() {
+        val watch = GlintWatch()
+        repeat(30) { assertFalse(watch.missing(it * 100L, it, true, false, true)) }
+        watch.clear()
+        repeat(24) { assertFalse(watch.missing(it * 100L, it, false, false, true)) }
+        assertTrue(watch.missing(2_400, 24, false, false, true))
+        assertFalse(watch.missing(2_500, 25, false, true, true))
+        repeat(30) { assertFalse(watch.missing(2_600L + it * 100L, 26, false, false, false)) }
+        assertFalse(watch.missing(8_000, 52, false, false, false))
+        val stage = verifiedStage().copy(vergenceL1 = 6.0, vergenceL2 = 7.0, calibrated = false)
+        assertNull(AlignmentGuidance.problem(stage))
+        assertEquals(AlignmentGuidance.LOWER, AlignmentGuidance.problem(stage.copy(effectiveFrames = 4)))
+        assertEquals(AlignmentGuidance.LOWER, AlignmentGuidance.problem(stage.copy(left = stage.left.copy(codeVerified = false))))
+        assertEquals(AlignmentGuidance.STEADY, AlignmentGuidance.problem(stage.copy(vergenceL2 = -8.0)))
     }
 
     @Test fun singleEyeRefinementIsNotAdjustedTwiceAndFallbackKeepsTheSameScale() {
@@ -504,14 +606,15 @@ class CoverDetectorTest {
         session.engine.close()
     }
 
-    @Test fun coverTimeoutRecordsMissingAndAdvancesWithoutCameraEvidence() = runTest {
+    @Test fun coverTimeoutDoesNotAdvanceWithoutCameraEvidence() = runTest {
         val session = readyCoverSession()
         feedFor(session, face(right = 0f), 600L)
         advanceTimeBy(15_000L)
         runCurrent()
-        assertEquals("TIMEOUT", session.engine.state.value.coverMarks.single().source)
+        assertTrue(session.engine.state.value.coverMarks.isEmpty())
         assertFalse(session.engine.state.value.coverHolding)
-        assertTrue(session.engine.state.value.instruction.contains("移开遮盖"))
+        assertTrue(session.engine.state.value.stabilityInterrupted)
+        assertEquals(AlignmentGuidance.COVER, session.engine.state.value.instruction)
         session.engine.close()
     }
 
@@ -553,7 +656,7 @@ class CoverDetectorTest {
         session.engine.close()
     }
 
-    @Test fun allFourActionsCanFinishAtThreeFpsWithTheCoveredEyeClosed() = runTest {
+    @Test fun fourActionsAtThreeFpsWithoutGlintsRequireACoverRetry() = runTest {
         val session = readyCoverSession()
         for ((index, action) in StrabismusProtocol.COVER_SEQUENCE.withIndex()) {
             val sample = when (action.covered) {
@@ -567,7 +670,9 @@ class CoverDetectorTest {
             assertEquals(index + 1, session.engine.state.value.coverMarks.size, "低帧率下第 ${index + 1} 个动作仍应推进")
         }
         advanceTimeBy(800L); runCurrent()
-        assertEquals(ScreeningStep.RESULT, session.engine.state.value.step)
+        assertEquals(ScreeningStep.COVER, session.engine.state.value.step)
+        assertEquals(AlignmentGuidance.LOWER, session.engine.state.value.instruction)
+        assertTrue(session.engine.state.value.stabilityInterrupted)
         session.engine.close()
     }
 
@@ -595,7 +700,9 @@ class CoverDetectorTest {
                 } else assertEquals(count + 2, state.coverMarks.size)
             }
         }
-        assertEquals(ScreeningStep.RESULT, engine.state.value.step)
+        assertEquals(ScreeningStep.COVER, engine.state.value.step)
+        assertTrue(engine.state.value.stabilityInterrupted)
+        assertNull(engine.lastRecordJson)
         session.engine.close()
     }
 
@@ -660,7 +767,9 @@ class CoverDetectorTest {
         }
         assertTrue(engine.state.value.coverMarks.all { it.source == "CAMERA" && it.timeMs < it.confirmedAtMs })
         advanceTimeBy(800); runCurrent()
-        assertEquals(ScreeningStep.RESULT, engine.state.value.step)
+        assertEquals(ScreeningStep.COVER, engine.state.value.step)
+        assertTrue(engine.state.value.stabilityInterrupted)
+        assertNull(engine.lastRecordJson)
         engine.close()
     }
 

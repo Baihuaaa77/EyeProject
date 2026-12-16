@@ -163,15 +163,18 @@ struct EyeTestView: View {
             }
     }
     private var darkStageCaption: String {
-        runtime.bool("stabilityInterrupted") ? "本段已中断" : phase == "COVER" ? "动态遮盖 (\(Int(runtime.number("coverDone")))/4) · \(runtime.string("coverPrompt"))"
+        if runtime.bool("stabilityInterrupted") || runtime.bool("alignmentChecking") { return runtime.string("instruction") }
+        return phase == "COVER" ? "动态遮盖 (\(Int(runtime.number("coverDone")))/4) · \(runtime.string("coverPrompt"))"
                      : phase == "FAR_FIXATION" ? (runtime.bool("farWaiting") ? "越过手机看 6 米外目标，准备好后开始" : "越过手机看 6 米外 · \(Int(runtime.number("secondsLeft"))) 秒")
                      : "盯住中央红绿准星 · \(Int(runtime.number("secondsLeft"))) 秒"
     }
     private var darkGazeSession: some View {
         ZStack(alignment: .bottom) {
             EyeStyle.reflectionBackground.ignoresSafeArea()
-            GazeTargetView(runtime: runtime, pixelsPerMm: pixelsPerMm)
-                .padding(.bottom, darkControlsHeight)
+            if !runtime.bool("stabilityInterrupted") && !runtime.bool("alignmentChecking") {
+                GazeTargetView(runtime: runtime, pixelsPerMm: pixelsPerMm)
+                    .padding(.bottom, darkControlsHeight)
+            }
             VStack(alignment: .leading, spacing: 8) {
                 Text(darkStageCaption)
                     .font(EyeStyle.subtitle).foregroundStyle(EyeStyle.reflectionTarget)
@@ -180,20 +183,21 @@ struct EyeTestView: View {
                                  remainingMs: runtime.number("coverRemainingMs"), label: "保持当前动作", dark: true)
                 }
                 if runtime.bool("stabilityInterrupted") {
-                    Text(runtime.string("stabilityReason")).font(EyeStyle.body).foregroundStyle(EyeStyle.testTooClose)
-                    Button(runtime.bool("stabilityReady") ? "已稳定，重新开始本段" : "请回到原位并保持稳定") { runtime.act("restartStableStage") }
-                        .buttonStyle(EyeButtonStyle()).disabled(!runtime.bool("stabilityReady"))
-                    Button("重新开始整个测试") { runtime.act("restart") }.buttonStyle(EyeButtonStyle(role: .secondary))
+                    if !runtime.string("alignmentRetryLabel").isEmpty {
+                        Button(runtime.string("alignmentRetryLabel")) { runtime.act("restartStableStage") }
+                            .buttonStyle(EyeButtonStyle()).disabled(!runtime.bool("stabilityReady"))
+                    }
                 } else if runtime.bool("farWaiting") {
                     distanceButton("已在看远处，开始（8 秒）") { runtime.act("farStart") }
                 } else if runtime.bool("coverRetryAvailable") {
-                    Button("已做好动作，继续") { runtime.act("cover") }.buttonStyle(EyeButtonStyle())
                     Button("重新识别本段") { runtime.act("retryCover") }.buttonStyle(EyeButtonStyle(role: .secondary))
                 }
                 if phase == "COVER", !runtime.bool("coverHolding"), !runtime.string("warning").isEmpty {
                     Text(runtime.string("warning")).font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.reflectionTarget)
                 }
-                TestDistanceBanner(runtime: runtime)
+                if !runtime.bool("stabilityInterrupted") || !runtime.string("alignmentRetryLabel").isEmpty {
+                    TestDistanceBanner(runtime: runtime)
+                }
                 HStack {
                     Button("退出") { confirmingExit = true }
                     Spacer()
@@ -451,11 +455,6 @@ struct EyeTestView: View {
         } else if phase == "FIXATION" || phase == "COVER" || phase == "PURSUIT" {
             GazeTargetView(runtime: runtime, pixelsPerMm: pixelsPerMm)
             StageCaption(text: phase == "COVER" ? "动态遮盖 · \(Int(runtime.number("coverDone")))/4" : "剩余 \(Int(runtime.number("secondsLeft"))) 秒")
-            if runtime.bool("stabilityInterrupted") {
-                Button(runtime.bool("stabilityReady") ? "已稳定，重新开始本段" : "请回到原位并保持稳定") { runtime.act("restartStableStage") }
-                    .buttonStyle(EyeButtonStyle()).disabled(!runtime.bool("stabilityReady"))
-                Button("重新开始整个测试") { runtime.act("restart") }.buttonStyle(EyeButtonStyle(role: .secondary))
-            }
             if phase == "COVER" { CoverPanel(runtime: runtime) }
         } else {
             if phase == "Natural" || phase == "Open" || phase == "Practice" {
@@ -761,16 +760,16 @@ private struct GazeTargetView: View {
                 let vShiftPt = min(CGFloat(40.0) * pointsPerMm, max(radius * 2.1, size.height - l1Center.y - radius - 8))
                 let l2Center = CGPoint(x: size.width / 2, y: l1Center.y + vShiftPt)
                 let fixationPoint = (phase == "FIXATION" || phase == "COVER") ? CGPoint(x: size.width / 2, y: (l1Center.y + l2Center.y) * 0.5) : l1Center
-                let l1On = symSlot == 1 || symSlot == 3
+                let l1On = symSlot == 1
                 let l2On = isDualStage && symSlot == 2
 
                 ZStack(alignment: .topLeading) {
                     EyeStyle.reflectionBackground
-                    // 上灯 L1（看近、看远时双灯编码，遮盖时上灯明暗编码）
+                    // 上下灯按共享引擎的实际槽位互斥绘制。
                     Circle()
                         .fill(EyeStyle.reflectionTarget)
                         .frame(width: diameter, height: diameter)
-                        .opacity(symSlot == 3 ? 0.62 : (l1On ? 1 : 0))
+                        .opacity(l1On ? 1 : 0)
                         .position(l1Center)
                     if phase != "FAR_FIXATION" {
                         Circle()

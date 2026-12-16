@@ -48,7 +48,11 @@ internal class StrabismusStability {
         }
         if (interrupted) {
             val restored = reason == null && displacement<=0.30f && differences.all { it.second in 0.88f..1.15f }
-            if (!restored) recoveredSince = null else if (recoveredSince == null) recoveredSince = time
+            if (!restored) {
+                // 提示用户主动调整姿态后，以新位置重新建立基线。
+                recoveredSince = null
+                anchors.clear()
+            } else if (recoveredSince == null) recoveredSince = time
             return StabilityReading(reason = reason,ready = recoveredSince?.let { time-it>=700L } == true,displacement = displacement)
         }
         recoveredSince = null
