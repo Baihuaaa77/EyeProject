@@ -44,10 +44,21 @@ struct LabRootView: View {
 /// 控制台：实时 0.80R 光学取景仪 + 受试者标签 + 光码/3D 离轴参数 + 诊断视频录制开关。
 struct LabConsoleView: View {
     @EnvironmentObject var store: StrabismusLabStore
+    @State private var checkingDepth = false
 
     private let schemes: [LabCodingScheme] = [.mSequence, .manchester, .sparsePulse, .steady, .dark]
 
     var body: some View {
+        if checkingDepth {
+            DepthCheckView(camera: store.camera, check: store.camera.depthCheck) {
+                checkingDepth = false
+            }
+        } else {
+            console
+        }
+    }
+
+    private var console: some View {
         ZStack(alignment: .bottom) {
             LabPalette.canvas.ignoresSafeArea()
             ScrollView {
@@ -56,7 +67,7 @@ struct LabConsoleView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("StrabismusLab").font(LabFont.title).foregroundColor(LabPalette.inkPrimary)
-                            Text("PTMF 3D CORNEAL LAB · v1.0.8").font(LabFont.microMono).foregroundColor(LabPalette.accent)
+                            Text("PTMF 3D CORNEAL LAB · v1.0.9").font(LabFont.microMono).foregroundColor(LabPalette.accent)
                         }
                         Spacer()
                         HStack(spacing: 8) {
@@ -82,6 +93,19 @@ struct LabConsoleView: View {
                             }
                         }
                     }
+
+                    Button { checkingDepth = true } label: {
+                        HStack {
+                            Label("测距校验", systemImage: "ruler")
+                            Spacer()
+                            Text("TrueDepth").font(LabFont.metricMono)
+                            Image(systemName: "chevron.right")
+                        }
+                        .font(LabFont.section).foregroundColor(LabPalette.accent)
+                        .padding(.horizontal, 14).frame(minHeight: 48)
+                        .background(LabPalette.accentSoft, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .disabled(!store.cameraAuthorized)
 
                     // 光学取景仪
                     VStack(spacing: 10) {

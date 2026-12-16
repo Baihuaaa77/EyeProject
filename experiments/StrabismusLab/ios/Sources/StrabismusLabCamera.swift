@@ -59,6 +59,15 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
     }
 
     private let queue = DispatchQueue(label: "com.zkyjss.strabismuslab.camera", autoreleaseFrequency: .workItem)
+    let depthCheck = DepthCheck()
+
+    func controlDepthCheck(_ command: DepthCheck.Command) {
+        queue.async {
+            if command == .enter { self.depthOutput?.isFilteringEnabled = false }
+            self.depthCheck.control(command, available: self.isTrueDepthActive, queue: self.queue)
+            if command == .leave { self.depthOutput?.isFilteringEnabled = true }
+        }
+    }
     private let resizeContext = CIContext(options: [.cacheIntermediates: false])
     private var detector: FaceLandmarker?
     private var device: AVCaptureDevice?
@@ -295,12 +304,14 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
                   let syncVideo = synchronizedDataCollection.synchronizedData(for: vOut) as? AVCaptureSynchronizedSampleBufferData,
                   !syncVideo.sampleBufferWasDropped else { return }
             var depthData: AVDepthData? = nil
+            var depthTime = CMTime.invalid
             if let dOut = depthOutput,
                let syncDepth = synchronizedDataCollection.synchronizedData(for: dOut) as? AVCaptureSynchronizedDepthData,
                !syncDepth.depthDataWasDropped {
                 depthData = syncDepth.depthData
+                depthTime = syncDepth.timestamp
             }
-            process(syncVideo.sampleBuffer, depthData: depthData)
+            process(syncVideo.sampleBuffer, depthData: depthData, depthTime: depthTime)
         }
     }
 
@@ -395,7 +406,7 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
         var source = "UNAVAILABLE"
         if let data = CMGetAttachment(sampleBuffer, key: kCMSampleBufferAttachmentKey_CameraIntrinsicMatrix, attachmentModeOut: nil) as? Data,
            data.count >= MemoryLayout<simd_float3x3>.size {
-            let mat = data.withUnsafeBytes { $0.load(as: simd_float3x3.self) }
+            let mat = data.withUnsafeBytes { $0.loadUnaligned(as: simd_float3x3.self) }
             let mFx = Double(mat.columns.0.x)
             let mFy = Double(mat.columns.1.y)
             let mCx = Double(mat.columns.2.x)
@@ -421,7 +432,7 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
         return (LabCameraIntrinsics(fx: fx, fy: fy, cx: cx, cy: cy, lightOffsetXMm: 0.0, lightOffsetYMm: 27.0), source)
     }
 
-    private func process(_ sampleBuffer: CMSampleBuffer, depthData: AVDepthData?) {
+    private func process(_ sampleBuffer: CMSampleBuffer, depthData: AVDepthData?, depthTime: CMTime = .invalid) {
         guard active, let detector = detector, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let nowMs = Int64(ProcessInfo.processInfo.systemUptime * 1000)
         if nowMs - lastAnalyzedMs < 28 {
@@ -458,6 +469,17 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
                 flat[i * 3] = p.x
                 flat[i * 3 + 1] = p.y
                 flat[i * 3 + 2] = p.z
+            }
+            if depthCheck.active, let device = device {
+                let (intrinsics, source) = resolveIntrinsics(
+                    sampleBuffer, width: Int32(CVPixelBufferGetWidth(buffer)), height: Int32(CVPixelBufferGetHeight(buffer))
+                )
+                depthCheck.receive(
+                    video: buffer, time: CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
+                    depth: depthData, depthTime: depthTime, device: device,
+                    intrinsics: intrinsics, source: source, points: flat, queue: queue
+                )
+                return
             }
             let ktPoints = flat.withUnsafeMutableBufferPointer { raw in
                 raw.baseAddress.map { BgraPixels.shared.floats(base: $0, count: Int32(raw.count)) } ?? KotlinFloatArray(size: 0)
