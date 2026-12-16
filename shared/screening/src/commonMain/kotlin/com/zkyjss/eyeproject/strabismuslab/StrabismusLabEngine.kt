@@ -412,6 +412,25 @@ class StrabismusLabEngine(
     fun onFrameWithIntrinsics(frame: FaceLandmarkFrame, intrinsics: LabCameraIntrinsics, nowMs: Long): LabSessionReport? =
         onFrameWithAudit(frame, intrinsics, nowMs, captureMeta = null)
 
+    /** 预览、录制和快捷数据集共用的单帧 RGB 测距。原始虹膜点与光学反演尺度保持不变。 */
+    fun instantDistanceCm(frame: FaceLandmarkFrame, intrinsics: LabCameraIntrinsics): Float {
+        val face = frame.faces.singleOrNull() ?: return 0f
+        if (!intrinsics.isValid) return 0f
+        val cover = _live.value.stage == LabStage.COVER_TEST
+        fun visibleEye(eye: EyeLandmarks?, visibility: Float?): EyeLandmarks? {
+            if (!cover || eye == null) return eye
+            val ear = BlinkDetector.ear(eye.earPoints) ?: 1f
+            return eye.takeIf { (visibility ?: 10f) >= 8f && ear >= 0.16f }
+        }
+        val diameters = DepthFromIris.diametersPx(
+            visibleEye(face.leftEye, face.leftOptical?.irisVisibilityContrast),
+            visibleEye(face.rightEye, face.rightOptical?.irisVisibilityContrast),
+        )
+        if (diameters.isEmpty()) return 0f
+        val focal = ((intrinsics.fx + intrinsics.fy) * 0.5).toFloat()
+        return DepthFromIris.distanceCm(diameters.average().toFloat(), focal).takeIf { it > 8f && it < 120f } ?: 0f
+    }
+
     /** 完整内参 + 单帧硬件采集审计元数据入口（实测曝光、源时间戳、内参来源、镜像与丢帧计数）。 */
     fun onFrameWithAudit(
         frame: FaceLandmarkFrame,
@@ -431,10 +450,6 @@ class StrabismusLabEngine(
             lastMirrored = captureMeta.mirrored
             if (captureMeta.cropNote.isNotBlank()) lastCropNote = captureMeta.cropNote
         }
-        val focalLengthPx = if (mergedIntrinsics.isValid) {
-            ((mergedIntrinsics.fx + mergedIntrinsics.fy) * 0.5).toFloat()
-        } else 0f
-
         val face = frame.faces.singleOrNull()
         lastSourceW = frame.sourceWidth
         lastSourceH = frame.sourceHeight
@@ -449,19 +464,15 @@ class StrabismusLabEngine(
         val rightEar = rightEye?.let { BlinkDetector.ear(it.earPoints) }
 
         val stage = _live.value.stage
-        val irisPxList = if (stage == LabStage.COVER_TEST) {
-            listOf(Triple(leftEye, leftOpt, leftEar), Triple(rightEye, rightOpt, rightEar)).mapNotNull { (e, o, ear) ->
-                val vis = (o?.irisVisibilityContrast ?: 10f) >= 8f && (ear ?: 1f) >= 0.16f
-                e?.irisDiameterPx?.takeIf { it > 0f && vis }
-            }
+        val rawDist = instantDistanceCm(frame, mergedIntrinsics)
+        val distCm = if (rawDist in 10f..100f) {
+            distanceTracker.add(nowMs, rawDist)
+            distanceTracker.estimate(nowMs)?.distanceCm ?: rawDist
         } else {
-            listOfNotNull(leftEye?.irisDiameterPx, rightEye?.irisDiameterPx).filter { it > 0f }
+            // 当前帧失距或超出跟踪范围时，不沿用上一次测得的合格距离。
+            distanceTracker.clear()
+            rawDist
         }
-        val rawDist = if (irisPxList.isNotEmpty() && focalLengthPx > 0f) {
-            DepthFromIris.distanceCm(irisPxList.average().toFloat(), focalLengthPx)
-        } else 0f
-        if (face != null && rawDist > 0f) distanceTracker.add(nowMs, rawDist)
-        val distCm = if (face != null) distanceTracker.estimate(nowMs)?.distanceCm ?: rawDist else 0f
         val targetDist = config.targetDistanceCm.coerceIn(18f, 45f)
         val distTol = config.distanceToleranceCm.coerceIn(1.5f, 8f)
         val distOk = distCm in (targetDist - distTol)..(targetDist + distTol)

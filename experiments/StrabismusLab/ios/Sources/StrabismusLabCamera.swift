@@ -40,16 +40,14 @@ final class LabGrayFrame: NSObject, GrayImage {
     }
 }
 
-/// 独立前置相机采集管线：优先启用 TrueDepth 红外同步测距（1080p RGB + Float32 深度），无 TrueDepth 自动回退 4K 广角；
-/// 同步运行 MediaPipe 478 关键点 + KMP ScreenPointOptics（0.80R）+ 完整相机内参矩阵提取。
+/// 常规采集只打开前置广角 RGB。只有独立测距校验页录制同步深度供离线评分。
 final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureDataOutputSynchronizerDelegate {
     let captureSession = AVCaptureSession()
     /// 全局唯一的相机预览层（在 captureSession 启动前即一次性绑定，切页时仅无锁迁移父图层，彻底消除主线程卡顿）。
     let sharedPreviewLayer: AVCaptureVideoPreviewLayer
-    /// 回调参数：关键点帧、完整相机内参 (fx,fy,cx,cy)、单调时钟 ms、单帧硬件审计元数据、原始视频帧缓冲、TrueDepth 实测眼屏距离 (cm)、测距来源标记。
-    var onFrame: ((FaceLandmarkFrame, LabCameraIntrinsics, Int64, LabFrameCaptureMeta, CVPixelBuffer, Float?, String) -> Void)?
+    /// 常规回调仅传递 RGB 关键点、相机内参、时间与采集元数据、原始视频帧。
+    var onFrame: ((FaceLandmarkFrame, LabCameraIntrinsics, Int64, LabFrameCaptureMeta, CVPixelBuffer) -> Void)?
     var onError: ((String) -> Void)?
-    private(set) var isTrueDepthActive: Bool = false
 
     override init() {
         let layer = AVCaptureVideoPreviewLayer(session: captureSession)
@@ -63,9 +61,24 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
 
     func controlDepthCheck(_ command: DepthCheck.Command) {
         queue.async {
-            if command == .enter { self.depthOutput?.isFilteringEnabled = false }
-            self.depthCheck.control(command, available: self.isTrueDepthActive, queue: self.queue)
-            if command == .leave { self.depthOutput?.isFilteringEnabled = true }
+            if command == .enter || command == .leave {
+                do {
+                    try self.configureSession(forDepthCheck: command == .enter)
+                    self.configured = true
+                } catch {
+                    self.configured = false
+                    if command == .leave {
+                        // 即便前置广角暂时不可用，离开时也须撤掉深度输出。随后仅重试一次普通相机。
+                        self.captureSession.beginConfiguration()
+                        self.detachCamera()
+                        self.captureSession.commitConfiguration()
+                        if self.active { self.start(searchRadius: self.searchRadius) }
+                    } else {
+                        DispatchQueue.main.async { self.onError?("切换前置相机失败：\(error.localizedDescription)") }
+                    }
+                }
+            }
+            self.depthCheck.control(command, available: self.depthOutput != nil, queue: self.queue)
         }
     }
     private let resizeContext = CIContext(options: [.cacheIntermediates: false])
@@ -161,55 +174,71 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
         }
     }
 
-    private func configureSession() throws {
-        captureSession.beginConfiguration()
-        defer { captureSession.commitConfiguration() }
+    /// 在会话配置事务内撤掉旧相机，保留预览层。切换前已排队的旧帧还会由回调检查来源。
+    private func detachCamera() {
+        outputSynchronizer = nil
+        depthOutput = nil
+        videoOutput = nil
+        device = nil
+        exposureLockedFlag = false
+        droppedSinceLastAnalyzed = 0
+        lastFrameNanos = 0
+        for output in captureSession.outputs { captureSession.removeOutput(output) }
+        for old in captureSession.inputs { captureSession.removeInput(old) }
+    }
 
-        let trueDepthCam = AVCaptureDevice.default(.builtInTrueDepthCamera, for: .video, position: .front)
-        let wideCam = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
-        guard let cam = trueDepthCam ?? wideCam else {
+    private func configureSession(forDepthCheck: Bool = false) throws {
+        let cameraType: AVCaptureDevice.DeviceType = forDepthCheck ? .builtInTrueDepthCamera : .builtInWideAngleCamera
+        if configured && device?.deviceType == cameraType { return }
+        guard let cam = AVCaptureDevice.default(cameraType, for: .video, position: .front) else {
+            if forDepthCheck { return }  // 无深度相机时保留常规预览，校验页显示不可用。
             throw NSError(domain: "StrabismusLabCamera", code: 1, userInfo: [NSLocalizedDescriptionKey: "未找到前置摄像头"])
         }
-        self.device = cam
         let input = try AVCaptureDeviceInput(device: cam)
-        if captureSession.canAddInput(input) { captureSession.addInput(input) }
+        captureSession.beginConfiguration()
+        defer { captureSession.commitConfiguration() }
+        detachCamera()
+        if captureSession.canSetSessionPreset(.high) { captureSession.sessionPreset = .high }
+        guard captureSession.canAddInput(input) else {
+            throw NSError(domain: "StrabismusLabCamera", code: 3, userInfo: [NSLocalizedDescriptionKey: "无法切换前置相机"])
+        }
+        captureSession.addInput(input)
+        self.device = cam
 
         let vOut = AVCaptureVideoDataOutput()
         vOut.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         vOut.alwaysDiscardsLateVideoFrames = true
-        if captureSession.canAddOutput(vOut) { captureSession.addOutput(vOut) }
+        guard captureSession.canAddOutput(vOut) else {
+            throw NSError(domain: "StrabismusLabCamera", code: 4, userInfo: [NSLocalizedDescriptionKey: "无法读取前置画面"])
+        }
+        captureSession.addOutput(vOut)
         self.videoOutput = vOut
 
-        var depthEnabled = false
-        if trueDepthCam != nil {
+        if forDepthCheck {
             let dOut = AVCaptureDepthDataOutput()
-            dOut.isFilteringEnabled = true
+            dOut.isFilteringEnabled = false
             dOut.alwaysDiscardsLateDepthData = true
             if captureSession.canAddOutput(dOut) {
                 captureSession.addOutput(dOut)
                 captureSession.sessionPreset = .inputPriority
-                if configureBestTrueDepthFormat(for: cam) {
-                    if let dConn = dOut.connection(with: .depthData) {
-                        dConn.isEnabled = true
-                        if dConn.isVideoOrientationSupported { dConn.videoOrientation = .portrait }
-                        if dConn.isVideoMirroringSupported {
-                            dConn.automaticallyAdjustsVideoMirroring = false
-                            dConn.isVideoMirrored = false
-                        }
+                if configureBestTrueDepthFormat(for: cam), let dConn = dOut.connection(with: .depthData) {
+                    dConn.isEnabled = true
+                    if dConn.isVideoOrientationSupported { dConn.videoOrientation = .portrait }
+                    if dConn.isVideoMirroringSupported {
+                        dConn.automaticallyAdjustsVideoMirroring = false
+                        dConn.isVideoMirrored = false
                     }
                     let sync = AVCaptureDataOutputSynchronizer(dataOutputs: [vOut, dOut])
                     sync.setDelegate(self, queue: queue)
                     self.depthOutput = dOut
                     self.outputSynchronizer = sync
-                    depthEnabled = true
                 } else {
                     captureSession.removeOutput(dOut)
                 }
             }
         }
 
-        self.isTrueDepthActive = depthEnabled
-        if !depthEnabled {
+        if depthOutput == nil {
             vOut.setSampleBufferDelegate(self, queue: queue)
             if captureSession.canSetSessionPreset(.hd4K3840x2160) {
                 captureSession.sessionPreset = .hd4K3840x2160
@@ -295,12 +324,13 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard output === videoOutput, !depthCheck.active else { return }
         autoreleasepool { process(sampleBuffer, depthData: nil) }
     }
 
     func dataOutputSynchronizer(_ synchronizer: AVCaptureDataOutputSynchronizer, didOutput synchronizedDataCollection: AVCaptureSynchronizedDataCollection) {
         autoreleasepool {
-            guard let vOut = videoOutput,
+            guard synchronizer === outputSynchronizer, depthCheck.active, let vOut = videoOutput,
                   let syncVideo = synchronizedDataCollection.synchronizedData(for: vOut) as? AVCaptureSynchronizedSampleBufferData,
                   !syncVideo.sampleBufferWasDropped else { return }
             var depthData: AVDepthData? = nil
@@ -313,70 +343,6 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
             }
             process(syncVideo.sampleBuffer, depthData: depthData, depthTime: depthTime)
         }
-    }
-
-    /// 在 TrueDepth Float32 深度图上，对左右眼中心及双眼中点（眉心/鼻根）周围 5×5 邻域采样并取中位数，输出毫米级眼-屏距离（cm）。
-    private func sampleTrueDepthCm(depthData: AVDepthData?, face: FaceMetrics?, imageWidth: Int32, imageHeight: Int32) -> Float? {
-        guard let rawDepth = depthData, let face = face, imageWidth > 0, imageHeight > 0 else { return nil }
-        let converted: AVDepthData
-        if rawDepth.depthDataType == kCVPixelFormatType_DepthFloat32 {
-            converted = rawDepth
-        } else {
-            converted = rawDepth.converting(toDepthDataType: kCVPixelFormatType_DepthFloat32)
-        }
-        let dMap = converted.depthDataMap
-        let dw = CVPixelBufferGetWidth(dMap)
-        let dh = CVPixelBufferGetHeight(dMap)
-        guard dw > 8, dh > 8 else { return nil }
-
-        var normAnchors: [(Float, Float)] = []
-        let wF = Float(imageWidth)
-        let hF = Float(imageHeight)
-        let lc = face.leftEye?.irisPoints.first
-        let rc = face.rightEye?.irisPoints.first
-        if let lc = lc, let rc = rc {
-            let mx = ((lc.x + rc.x) * 0.5) / wF
-            let my = ((lc.y + rc.y) * 0.5) / hF
-            // 优先多采样眉心/鼻根中点与双眼中心（避开眼镜镜片边缘空洞）
-            normAnchors.append((mx, my))
-            normAnchors.append((mx, max(0.05, my - 0.015)))
-            normAnchors.append((lc.x / wF, lc.y / hF))
-            normAnchors.append((rc.x / wF, rc.y / hF))
-        } else if let lc = lc {
-            normAnchors.append((lc.x / wF, lc.y / hF))
-        } else if let rc = rc {
-            normAnchors.append((rc.x / wF, rc.y / hF))
-        }
-        guard !normAnchors.isEmpty else { return nil }
-
-        CVPixelBufferLockBaseAddress(dMap, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(dMap, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(dMap) else { return nil }
-        let bytesPerRow = CVPixelBufferGetBytesPerRow(dMap)
-
-        var samplesM: [Float] = []
-        samplesM.reserveCapacity(normAnchors.count * 25)
-        for (nx, ny) in normAnchors {
-            let cx = min(dw - 1, max(0, Int(round(nx * Float(dw - 1)))))
-            let cy = min(dh - 1, max(0, Int(round(ny * Float(dh - 1)))))
-            for dy in -2...2 {
-                let y = cy + dy
-                guard y >= 0 && y < dh else { continue }
-                let rowPtr = base.advanced(by: y * bytesPerRow).assumingMemoryBound(to: Float.self)
-                for dx in -2...2 {
-                    let x = cx + dx
-                    guard x >= 0 && x < dw else { continue }
-                    let v = rowPtr[x]
-                    if v.isFinite && v > 0.10 && v < 1.50 {
-                        samplesM.append(v)
-                    }
-                }
-            }
-        }
-        guard samplesM.count >= 5 else { return nil }
-        samplesM.sort()
-        let medM = samplesM[samplesM.count / 2]
-        return medM * 100.0
     }
 
     private func inferenceBuffer(from buffer: CVPixelBuffer) throws -> CVPixelBuffer {
@@ -521,8 +487,6 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
                 image: gray,
                 searchRadiusFraction: searchRadius
             )
-            let trueDepthCm = sampleTrueDepthCm(depthData: depthData, face: face, imageWidth: gray.width, imageHeight: gray.height)
-            let depthSource = trueDepthCm != nil ? "TRUEDEPTH" : "IRIS_FALLBACK"
             let latencyMs = Int64((DispatchTime.now().uptimeNanoseconds - startNanos) / 1_000_000)
             let frame = FaceLandmarkFrame(
                 faces: face.map { [$0] } ?? [],
@@ -535,7 +499,7 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
                 analysisElapsedRealtimeMs: KotlinLong(value: nowMs),
                 sourceElapsedRealtimeMs: KotlinLong(value: sourceTsMs)
             )
-            onFrame?(frame, intrinsics, nowMs, captureMeta, buffer, trueDepthCm, depthSource)
+            onFrame?(frame, intrinsics, nowMs, captureMeta, buffer)
         } catch {
             DispatchQueue.main.async { self.onError?("帧分析异常：\(error.localizedDescription)") }
         }

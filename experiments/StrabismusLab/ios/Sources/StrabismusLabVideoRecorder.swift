@@ -40,7 +40,8 @@ final class StrabismusLabVideoRecorder {
         let activeLightSlot: Int?
         let activeLightOffsetXMm: Double?
         let activeLightOffsetYMm: Double?
-        let trueDepthCm: Float?
+        /// 保留历史归档字段，常规录制不接收深度。校验原片由 DepthClip 单独保存。
+        let trueDepthCm: Float? = nil
         let distanceSource: String?
 
         init(
@@ -66,7 +67,6 @@ final class StrabismusLabVideoRecorder {
             activeLightSlot: Int? = nil,
             activeLightOffsetXMm: Double? = nil,
             activeLightOffsetYMm: Double? = nil,
-            trueDepthCm: Float? = nil,
             distanceSource: String? = nil
         ) {
             self.hostTimeMs = hostTimeMs
@@ -91,7 +91,6 @@ final class StrabismusLabVideoRecorder {
             self.activeLightSlot = activeLightSlot
             self.activeLightOffsetXMm = activeLightOffsetXMm
             self.activeLightOffsetYMm = activeLightOffsetYMm
-            self.trueDepthCm = trueDepthCm
             self.distanceSource = distanceSource
         }
     }

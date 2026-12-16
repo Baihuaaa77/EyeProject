@@ -124,8 +124,7 @@ final class StrabismusLabStore: ObservableObject {
     @Published var datasetRulerTarget: DatasetRulerTarget = .center0
     @Published var datasetRulerCompletedTargets: Set<DatasetRulerTarget> = []
     @Published var datasetRulerTapeConfirmed: Bool = false
-    @Published var datasetDistanceSource: String = "IRIS_FALLBACK"
-    @Published var datasetLiveTrueDepthCm: Float? = nil
+    let datasetDistanceSource = "RGB_IRIS"
     @Published var datasetLiveYawDeg: Float? = nil
 
     static let datasetPtPerMm: Double = 6.05
@@ -262,8 +261,6 @@ final class StrabismusLabStore: ObservableObject {
     private var datasetActiveSampleDir: URL?
     private var datasetDistanceSamples: [Double] = []
     private var datasetYawSamples: [Double] = []
-    private var datasetTrueDepthFrameCount: Int = 0
-    private var datasetTotalDistanceFrameCount: Int = 0
     private var datasetLastIntrinsics: LabCameraIntrinsics?
     private var datasetLastIntrinsicsSource: String = "UNKNOWN"
     private var datasetLastSourceSize: (Int, Int) = (0, 0)
@@ -299,16 +296,14 @@ final class StrabismusLabStore: ObservableObject {
             clockDomain: "ProcessInfo.systemUptime",
             displayClockDomain: "ProcessInfo.systemUptime"
         )
-        self.camera.onFrame = { [weak self] frame, intrinsics, nowMs, captureMeta, pixelBuffer, trueDepthCm, depthSource in
+        self.camera.onFrame = { [weak self] frame, intrinsics, nowMs, captureMeta, pixelBuffer in
             Task { @MainActor in
                 self?.handleCameraFrame(
                     frame,
                     intrinsics: intrinsics,
                     nowMs: nowMs,
                     captureMeta: captureMeta,
-                    pixelBuffer: pixelBuffer,
-                    trueDepthCm: trueDepthCm,
-                    depthSource: depthSource
+                    pixelBuffer: pixelBuffer
                 )
             }
         }
@@ -624,8 +619,6 @@ final class StrabismusLabStore: ObservableObject {
         datasetCompletedSample = nil
         datasetDistanceSamples.removeAll(keepingCapacity: true)
         datasetYawSamples.removeAll(keepingCapacity: true)
-        datasetTrueDepthFrameCount = 0
-        datasetTotalDistanceFrameCount = 0
         datasetActiveSampleId = ""
         datasetActiveSampleDir = nil
         datasetLastIntrinsics = nil
@@ -818,8 +811,6 @@ final class StrabismusLabStore: ObservableObject {
         datasetActiveSampleDir = dir
         datasetDistanceSamples.removeAll(keepingCapacity: true)
         datasetYawSamples.removeAll(keepingCapacity: true)
-        datasetTrueDepthFrameCount = 0
-        datasetTotalDistanceFrameCount = 0
         datasetLastAbortReason = nil
         datasetRecordingStartMs = nowMs
         datasetFixationCueStep = 0
@@ -851,8 +842,6 @@ final class StrabismusLabStore: ObservableObject {
         datasetActiveSampleId = ""
         datasetDistanceSamples.removeAll(keepingCapacity: true)
         datasetYawSamples.removeAll(keepingCapacity: true)
-        datasetTrueDepthFrameCount = 0
-        datasetTotalDistanceFrameCount = 0
         datasetRestartCount += 1
         datasetLastAbortReason = reason
         datasetActiveLightSlot = 0
@@ -909,9 +898,7 @@ final class StrabismusLabStore: ObservableObject {
                 maxAbsYawDeg: yawList.map { abs($0) }.max()
             )
             : nil
-        let tdCount = datasetTrueDepthFrameCount
-        let totDistCount = datasetTotalDistanceFrameCount
-        let resolvedDistSource: String = (tdCount > 0 && tdCount * 2 >= max(1, totDistCount)) ? "TRUEDEPTH" : "IRIS_FALLBACK"
+        let resolvedDistSource = datasetDistanceSource
         let geom = datasetCapturedGeometry ?? datasetDualPositionGeometry()
         let dualPosMeta: DatasetSampleMeta.DualPositionPilotMeta? = datasetDualPositionMode.isEnabled
             ? DatasetSampleMeta.DualPositionPilotMeta(
@@ -1116,30 +1103,6 @@ final class StrabismusLabStore: ObservableObject {
         refreshDatasetSamples()
     }
 
-    /// 优先使用 TrueDepth 硬件红外实测距离（±0.3 cm，不受 MediaPipe 虹膜误差或眼镜缩像影响），不可用时无感回退至虹膜直径测距。
-    private func resolveInstantDistanceCm(
-        trueDepthCm: Float?,
-        frame: FaceLandmarkFrame,
-        intrinsics: LabCameraIntrinsics
-    ) -> (cm: Float?, source: String) {
-        if let td = trueDepthCm, td.isFinite, td > 8, td < 120 {
-            return (td, "TRUEDEPTH")
-        }
-        return (computeInstantDistanceCm(frame: frame, intrinsics: intrinsics), "IRIS_FALLBACK")
-    }
-
-    private func computeInstantDistanceCm(frame: FaceLandmarkFrame, intrinsics: LabCameraIntrinsics) -> Float? {
-        guard let face = frame.faces.first else { return nil }
-        var diameters: [Float] = []
-        if let ld = face.leftEye?.irisDiameterPx, ld > 0 { diameters.append(ld) }
-        if let rd = face.rightEye?.irisDiameterPx, rd > 0 { diameters.append(rd) }
-        guard !diameters.isEmpty, intrinsics.isValid else { return nil }
-        let avgPx = diameters.reduce(0, +) / Float(diameters.count)
-        let focalPx = Float((intrinsics.fx + intrinsics.fy) * 0.5)
-        let dist = DepthFromIris.shared.distanceCm(irisDiameterPx: avgPx, focalLengthPx: focalPx)
-        return (dist.isFinite && dist > 8 && dist < 120) ? dist : nil
-    }
-
     private func datasetRoot() -> URL {
         let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let root = base.appendingPathComponent("StrabismusDataset", isDirectory: true)
@@ -1218,11 +1181,10 @@ final class StrabismusLabStore: ObservableObject {
         intrinsics: LabCameraIntrinsics,
         nowMs: Int64,
         captureMeta: LabFrameCaptureMeta,
-        pixelBuffer: CVPixelBuffer,
-        trueDepthCm: Float?,
-        depthSource: String
+        pixelBuffer: CVPixelBuffer
     ) {
-        datasetLiveTrueDepthCm = trueDepthCm
+        let rgbCm = engine.instantDistanceCm(frame: frame, intrinsics: intrinsics)
+        let rawDistCm: Float? = rgbCm > 0 ? rgbCm : nil
         datasetLiveYawDeg = frame.faces.first?.headPose?.yawDeg
         if destination == .datasetCapture {
             handleDatasetCameraFrame(
@@ -1231,8 +1193,7 @@ final class StrabismusLabStore: ObservableObject {
                 nowMs: nowMs,
                 captureMeta: captureMeta,
                 pixelBuffer: pixelBuffer,
-                trueDepthCm: trueDepthCm,
-                depthSource: depthSource
+                rawDistCm: rawDistCm
             )
             return
         }
@@ -1241,21 +1202,18 @@ final class StrabismusLabStore: ObservableObject {
         let completed = engine.onFrameWithAudit(frame: frame, intrinsics: intrinsics, nowMs: nowMs, captureMeta: captureMeta)
         let newIndex = engine.lastLoggedFrameIndex
         let latestState = engine.live.value as? LabLiveState
-        let resolvedDist = resolveInstantDistanceCm(trueDepthCm: trueDepthCm, frame: frame, intrinsics: intrinsics)
-        datasetDistanceSource = resolvedDist.source
         if recordVideo && destination == .capture && newIndex > prevIndex {
             let face = frame.faces.first
             let lCands = (face?.leftOptical?.reflexCandidates ?? []).map { ($0.point.x, $0.point.y) }
             let rCands = (face?.rightOptical?.reflexCandidates ?? []).map { ($0.point.x, $0.point.y) }
             let lCenter = face?.leftEye?.irisPoints.first
             let rCenter = face?.rightEye?.irisPoints.first
-            let rawDistCm = resolvedDist.cm
             let telemetry = StrabismusLabVideoRecorder.DatasetFrameTelemetry(
                 hostTimeMs: nowMs,
                 sourceTimestampMs: captureMeta.sourceTimestampMs?.int64Value,
                 exposureSec: captureMeta.exposureSec?.doubleValue,
                 exposureLocked: captureMeta.exposureLocked,
-                distanceCm: rawDistCm ?? latestState?.distanceCm ?? 0,
+                distanceCm: rawDistCm ?? 0,
                 rawDistanceCm: rawDistCm,
                 fps: frame.fps,
                 yawDeg: face?.headPose?.yawDeg,
@@ -1270,8 +1228,7 @@ final class StrabismusLabStore: ObservableObject {
                 stimulusIntensity: latestState?.stimulusIntensity ?? renderedIntensity,
                 stimulusCode: latestState?.stimulusCode ?? 0.0,
                 stage: latestState?.stage.name,
-                trueDepthCm: trueDepthCm,
-                distanceSource: resolvedDist.source
+                distanceSource: datasetDistanceSource
             )
             videoRecorder.appendFrame(
                 pixelBuffer,
@@ -1287,7 +1244,7 @@ final class StrabismusLabStore: ObservableObject {
         } else if let state = engine.live.value as? LabLiveState {
             live = state
             if destination == .datasetSetup {
-                datasetLiveDistanceCm = resolvedDist.cm ?? (state.distanceCm > 0 ? state.distanceCm : nil)
+                datasetLiveDistanceCm = rawDistCm
             }
             if destination == .capture {
                 announceTransition(state, nowMs: nowMs)
@@ -1301,14 +1258,10 @@ final class StrabismusLabStore: ObservableObject {
         nowMs: Int64,
         captureMeta: LabFrameCaptureMeta,
         pixelBuffer: CVPixelBuffer,
-        trueDepthCm: Float?,
-        depthSource: String
+        rawDistCm: Float?
     ) {
         let face = frame.faces.first
         let hasBinocularFace = (face?.leftEye != nil && face?.rightEye != nil)
-        let resolvedDist = resolveInstantDistanceCm(trueDepthCm: trueDepthCm, frame: frame, intrinsics: intrinsics)
-        let rawDistCm = resolvedDist.cm
-        datasetDistanceSource = resolvedDist.source
         if intrinsics.isValid {
             datasetLastIntrinsics = intrinsics
             if !captureMeta.intrinsicsSource.isEmpty && captureMeta.intrinsicsSource != "UNKNOWN" {
@@ -1354,10 +1307,6 @@ final class StrabismusLabStore: ObservableObject {
                 datasetLiveDistanceCm = filteredDist
                 datasetDistanceInRange = abs(filteredDist - datasetTargetDistance.cm) <= Self.datasetDistanceToleranceCm
                 datasetDistanceSamples.append(Double(filteredDist))
-                datasetTotalDistanceFrameCount += 1
-                if resolvedDist.source == "TRUEDEPTH" {
-                    datasetTrueDepthFrameCount += 1
-                }
                 if let yaw = face?.headPose?.yawDeg, yaw.isFinite {
                     datasetYawSamples.append(Double(yaw))
                 }
@@ -1400,8 +1349,7 @@ final class StrabismusLabStore: ObservableObject {
                         activeLightSlot: frameSlot,
                         activeLightOffsetXMm: activeOffsetX,
                         activeLightOffsetYMm: activeOffsetY,
-                        trueDepthCm: trueDepthCm,
-                        distanceSource: resolvedDist.source
+                        distanceSource: datasetDistanceSource
                     )
                     videoRecorder.appendFrame(
                         pixelBuffer,
