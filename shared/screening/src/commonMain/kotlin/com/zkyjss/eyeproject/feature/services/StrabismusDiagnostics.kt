@@ -120,6 +120,15 @@ internal class StrabismusDiagnostics(private val platform: ScreeningPlatform) {
             put("warning", state.gazeWarning ?: state.warning ?: state.stabilityReason)
             put("reasons", RecordArray(rejected)); put("left", eye(face?.leftEye, leftMeasurement))
             put("right", eye(face?.rightEye, rightMeasurement))
+            if (state.step == ScreeningStep.COVER && !state.guidePending) {
+                // 录像帧率低于在线分析帧率。保存原始候选，后续可逐帧重放选点与丢点。
+                fun peaks(optical: OpticalEyeMeasurement?) = RecordArray(optical?.reflexCandidates.orEmpty().map {
+                    RecordArray(listOf(it.point.x, it.point.y, it.contrast, it.brightness, it.quality,
+                        it.snr, it.diameterPx, it.shapeScore))
+                })
+                put("leftPeaks", peaks(face?.leftOptical))
+                put("rightPeaks", peaks(face?.rightOptical))
+            }
             put("coverCount", state.coverMarks.size); put("coverHolding", state.coverHolding)
             put("headYaw", pose?.yawDeg); put("headPitch", pose?.pitchDeg); put("headRoll", pose?.rollDeg)
         })

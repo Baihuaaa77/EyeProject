@@ -46,7 +46,7 @@ data class ScreeningAssessment(
 
 object ScreeningAssessmentModel {
     /** 双眼时空验真、恒亮遮盖跟踪和分段拒判。 */
-    const val VERSION = "strabismuslab-sym-v41-vergence"
+    const val VERSION = "strabismuslab-sym-v42-cover-tracking"
 
     /**
      * 老视 rules-3（专家 2026-11-02）：按测前戴镜问卷分 A1 / A2 / B / C 检查路径；只有 A1 / A2 做单眼移近法
@@ -278,7 +278,11 @@ object ScreeningAssessmentModel {
             if (missingZero) add("遮盖时未取得稳定的单眼参考，请重测")
             if (near == null && (!missingZero || nearSym == null)) add(if (nearSym?.bothCodeVerified == true) "看近眼位不稳定" else "看近时没能看清双眼反光")
             if (far == null && (!missingZero || farSym == null)) add(if (farSym?.bothCodeVerified == true) "看远眼位不稳定" else if (m.farDistanceRejectedFrames > 0) "看远时手机距离超出范围" else "看远时没能看清双眼反光")
-            if (near != null && refixMedian == null) add("移开遮盖时没能连续看清双眼")
+            if (near != null && refixMedian == null) add(when (refixations.singleOrNull()?.eye) {
+                VisionEye.RIGHT -> "移开遮盖时没看清左眼"
+                VisionEye.LEFT -> "移开遮盖时没看清右眼"
+                else -> "移开遮盖时没能连续看清双眼"
+            })
         }
         val nearEvidence = alignmentEvidence("alignment", "看近", near)
         val farEvidence = alignmentEvidence("far", "看远", far)
@@ -539,6 +543,19 @@ data class StrabismusMeasures(
             samples: List<EyeMotionSample>, marks: List<CoverMark>, near: SymmetricStageAnalysis?,
         ): List<Refixation> {
             if (near == null || !near.fullyVerified) return emptyList()
+            return releaseTracks(samples, marks, near)
+        }
+
+        /** 采集中只检查反光轨迹是否可用。出报告仍须通过完整标定、双灯和遮盖验码。 */
+        internal fun needsReleaseRetry(
+            samples: List<EyeMotionSample>, mark: CoverMark, near: SymmetricStageAnalysis,
+        ): Boolean = mark.source == "CAMERA" && mark.uncovered != null &&
+            near.bothCodeVerified && near.bothSpatialVerified && near.effectiveFrames >= 12 &&
+            releaseTracks(samples, listOf(mark), near).isEmpty()
+
+        private fun releaseTracks(
+            samples: List<EyeMotionSample>, marks: List<CoverMark>, near: SymmetricStageAnalysis,
+        ): List<Refixation> {
             val cover = samples.filter { it.step == ScreeningStep.COVER }
             val sign = cover.firstNotNullOfOrNull { f ->
                 val l = f.leftReflexX ?: return@firstNotNullOfOrNull null

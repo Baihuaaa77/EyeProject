@@ -157,6 +157,13 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         _state.update { it.copy(warning = "相机错误：${error.message}", trackingStatus = "相机启动失败") }
     }
     internal val codedCover = CodedCover()
+    internal val leftCoverTrack = CoverGlintTrack()
+    internal val rightCoverTrack = CoverGlintTrack()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    internal fun readyNearReference(): SymmetricStageAnalysis? =
+        nearAnalysis?.takeIf { it.isCompleted && !it.isCancelled }?.getCompleted()
+            ?.takeIf { it.bothCodeVerified && it.bothSpatialVerified && it.effectiveFrames >= 12 }
     internal val coverSequence = StrabismusProtocol.COVER_SEQUENCE
 
     internal val presbyopia = PresbyopiaStateMachine(this)

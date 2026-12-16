@@ -571,6 +571,34 @@ class CoverDetectorTest {
         session.engine.close()
     }
 
+    @Test fun missingReleaseRetriesOnlyThatPairOnceAndKeepsNearAndFar() = runTest {
+        val session = readyCoverSession()
+        val engine = session.engine
+        val raw = verifiedStage().copy(horizontalConsistent = false)
+        engine.nearAnalysis = kotlinx.coroutines.CompletableDeferred(raw)
+        engine.farAnalysis = kotlinx.coroutines.CompletableDeferred(raw)
+        for (left in listOf(false, true)) {
+            val count = if (left) 2 else 0
+            val prior = engine.state.value.coverMarks
+            val covered = if (left) face(left = 0f) else face(right = 0f)
+            repeat(2) { attempt ->
+                feedFor(session, covered, 1_800L)
+                feedFor(session, face(), 1_600L)
+                val state = engine.state.value
+                if (attempt == 0) {
+                    assertEquals(ScreeningStep.COVER, state.step)
+                    assertEquals(prior, state.coverMarks)
+                    assertFalse(state.coverHolding)
+                    assertEquals(coverSpokenPrompt(state), StrabismusProtocol.COVER_SEQUENCE[count].label)
+                    assertNotNull(engine.nearAnalysis)
+                    assertNotNull(engine.farAnalysis)
+                } else assertEquals(count + 2, state.coverMarks.size)
+            }
+        }
+        assertEquals(ScreeningStep.RESULT, engine.state.value.step)
+        session.engine.close()
+    }
+
     @Test fun readingHelpDoesNotConsumeTheRecoveryTimeout() = runTest {
         val session = readyCoverSession()
         feedFor(session, face(), 4_000L)

@@ -79,6 +79,25 @@ class VerifiedPositionTest {
         }
     }
 
+    @Test fun releaseChecksUseTheOriginalWindowEvenBeforeCalibration() {
+        val near = verifiedStage().copy(horizontalConsistent = false)
+        val (right, left) = releaseMarks()
+        val good = releaseFrames()
+        assertFalse(StrabismusMeasures.needsReleaseRetry(good, right, near))
+        assertFalse(StrabismusMeasures.needsReleaseRetry(good, left, near))
+        // 手移开后 132 ms 跳到邻近反光。即使很快回到原点，也不能把跳变当成眼动。
+        val jump = (good + good.first().copy(timeMs = right.timeMs + 132,
+            rightNasal = -.126f, rightVertical = -.19f)).sortedBy { it.timeMs }
+        assertTrue(StrabismusMeasures.needsReleaseRetry(jump, right, near))
+        assertFalse(StrabismusMeasures.needsReleaseRetry(jump, left, near))
+        val delayed = good.map { if (it.timeMs >= left.timeMs) it.copy(timeMs = it.timeMs + 501) else it }
+        assertTrue(StrabismusMeasures.needsReleaseRetry(delayed, left, near))
+        assertFalse(StrabismusMeasures.needsReleaseRetry(delayed, left.copy(source = "TIMEOUT"), near))
+        assertFalse(StrabismusMeasures.needsReleaseRetry(delayed, left, near.copy(
+            right = near.right.copy(codeVerified = false))))
+        assertNull(assess(near = near, frames = good).features["cover_refix_median_prism"])
+    }
+
     @Test fun switchedGlintsGapsAndUnconfirmedReleasesNeverBecomeEyeMovement() {
         val cases = listOf(
             releaseFrames().map { if (it.timeMs in 15_150L..15_500L) it.copy(rightNasal = -0.321f) else it },
