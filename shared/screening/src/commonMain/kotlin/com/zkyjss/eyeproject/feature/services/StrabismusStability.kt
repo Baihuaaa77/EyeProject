@@ -23,6 +23,12 @@ internal class StrabismusStability {
     private var badReason: String? = null
     private var recoveredSince: Long? = null
     fun clear() { step = null; anchors.clear(); badSince = null; badReason = null; recoveredSince = null }
+    // 眨眼期间没有距离证据，既不累计越界时间，也不累计恢复时间。
+    fun excludeBlink(durationMs: Long) {
+        badSince = badSince?.plus(durationMs)
+        recoveredSince = recoveredSince?.plus(durationMs)
+    }
+
     fun observe(time: Long, phase: ScreeningStep, positions: List<EyeFramePosition>, distance: Float,
                 poseGood: Boolean, interrupted: Boolean): StabilityReading {
         if (phase !in setOf(ScreeningStep.FIXATION,ScreeningStep.FAR_FIXATION,ScreeningStep.COVER,ScreeningStep.PURSUIT)) {

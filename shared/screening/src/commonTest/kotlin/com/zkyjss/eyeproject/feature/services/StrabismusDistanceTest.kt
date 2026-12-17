@@ -3,6 +3,25 @@ package com.zkyjss.eyeproject.feature.services
 import kotlin.test.*
 
 class StrabismusDistanceTest {
+    @Test fun aBlinkPausesTheReadyClockAndCannotRefreshOldReadings() {
+        val d = StrabismusDistance()
+        for (t in 0L..400L step 100L) d.observe(t, 33f, true)
+        assertEquals(0f, d.observe(600, 42f, true, blinking = true))
+        assertFalse(d.ready(600))
+        d.observe(700, 33f, true)
+        assertEquals(300L, d.resumedAfterMs)
+        assertFalse(d.ready(700))
+        d.observe(900, 33f, true)
+        assertEquals(0L, d.resumedAfterMs)
+        assertTrue(d.ready(900))
+        d.observe(1_200, 20f, true, blinking = true)
+        assertTrue(d.blinkPaused)
+        assertFalse(d.ready(1_251))
+        d.observe(1_300, 20f, true, blinking = true)
+        assertFalse(d.ready(1_300))
+        assertFalse(d.blinkPaused)
+    }
+
     @Test fun medianIgnoresOneSpikeButNotRealMovementAndResetsOnMissingData() {
         val meter = StrabismusDistance()
         for (t in 0L..500L step 100L) meter.observe(t, 33f, true)

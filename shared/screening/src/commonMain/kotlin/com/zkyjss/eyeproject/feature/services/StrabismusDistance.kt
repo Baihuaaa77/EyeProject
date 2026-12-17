@@ -25,19 +25,44 @@ internal class StrabismusDistance {
     private val recent = ArrayDeque<Float>(3)
     private var since: Long? = null
     private var last: Long? = null
+    val blinkGate = IrisBlinkGate()
+    var blinkPaused = false
+        private set
+
+    var resumedAfterMs = 0L
+        private set
 
     fun clear() {
+        blinkGate.clear()
+        resetReadings()
+    }
+
+    private fun resetReadings() {
+        blinkPaused = false
+        resumedAfterMs = 0L
         recent.clear()
         since = null
         last = null
     }
 
-    fun observe(time: Long, distanceCm: Float, bothEyes: Boolean): Float {
-        if (distanceCm !in 10f..100f) {
-            clear()
+    fun observe(time: Long, distanceCm: Float, bothEyes: Boolean, blinking: Boolean = false): Float {
+        // 短眨眼保持界面和已积累的就位时间。本帧没有实测距离，不能用于光学采样。
+        val previous = last
+        resumedAfterMs = 0L
+        if (blinking && previous != null && time - previous in 0L..IrisBlinkGate.MAX_HOLD_MS) {
+            blinkPaused = true
             return 0f
         }
-        if (!fresh(time)) clear()
+        if (blinking || distanceCm !in 10f..100f) {
+            resetReadings()
+            return 0f
+        }
+        if (!fresh(time)) resetReadings()
+        if (blinkPaused && previous != null) {
+            resumedAfterMs = time - previous
+            since = since?.plus(resumedAfterMs)
+            blinkPaused = false
+        }
         if (recent.size == 3) recent.removeFirst()
         recent.addLast(distanceCm)
         val d = when (recent.size) {
@@ -53,6 +78,11 @@ internal class StrabismusDistance {
 
     private fun fresh(time: Long) = last?.let { time - it in 0L..CoverDetector.MAX_FRAME_GAP_MS } == true
 
-    fun ready(time: Long) = fresh(time) &&
-        since?.let { time - it >= StrabismusProtocol.DISTANCE_HOLD_MS } == true
+    fun ready(time: Long): Boolean {
+        val start = since ?: return false
+        val measured = last ?: return false
+        if (!fresh(time) || (blinkPaused && time - measured > IrisBlinkGate.MAX_HOLD_MS)) return false
+        val end = if (blinkPaused) measured else time
+        return end - start >= StrabismusProtocol.DISTANCE_HOLD_MS
+    }
 }

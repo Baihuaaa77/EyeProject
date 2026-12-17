@@ -417,6 +417,55 @@ class CoverDetectorTest {
         )
     }
 
+    @Test fun blinkCannotChangeTheReadingOrCreateAnOpticalSample() = runTest {
+        val session = cameraSession(ScreeningKind.STRABISMUS)
+        val engine = session.engine
+        feedFor(session, face(), 1_300)
+        val before = engine.state.value
+        val n = engine.samples.size
+        assertTrue(before.alignmentDistanceReady)
+        feedFor(session, atDistance(face(closed = true), 8f), 200)
+        assertEquals(before.distanceCm, engine.state.value.distanceCm)
+        assertEquals(n, engine.samples.size)
+        assertTrue(engine.alignmentDistance.blinkPaused)
+        feedFor(session, face(), 300)
+        assertEquals(before.distanceCm, engine.state.value.distanceCm)
+        assertTrue(engine.state.value.alignmentDistanceReady)
+        assertFalse(engine.state.value.stabilityInterrupted)
+        feedFor(session, atDistance(face(), 9f), 1_300)
+        assertTrue(engine.state.value.stabilityInterrupted)
+        assertTrue("过远" in engine.state.value.instruction)
+        engine.close()
+    }
+
+    @Test fun blinkWhileOneEyeIsCoveredDoesNotResetDistanceOrTheAction() = runTest {
+        val session = readyCoverSession()
+        val engine = session.engine
+        // 100 ms 一帧，首末帧相隔至少 700 ms 才确认手遮盖。
+        feedFor(session, face(right = 0f, rightClosed = true), 1_000)
+        val before = engine.state.value
+        assertEquals(VisionEye.RIGHT, before.coverMarks.single().covered)
+        feedFor(session, atDistance(face(right = 0f, closed = true), 24f), 200)
+        assertTrue(engine.alignmentDistance.blinkPaused)
+        assertEquals(before.distanceCm, engine.state.value.distanceCm)
+        feedFor(session, face(right = 0f, rightClosed = true), 400)
+        assertFalse(engine.state.value.stabilityInterrupted)
+        assertEquals(before.coverMarks, engine.state.value.coverMarks)
+        engine.close()
+    }
+
+    @Test fun missingFaceAndSustainedClosureDoNotFreezeAnOldDistance() = runTest {
+        for (lost in listOf(null, face(closed = true))) {
+            val session = cameraSession(ScreeningKind.STRABISMUS)
+            feedFor(session, face(), 900)
+            feedFor(session, lost, 600)
+            assertEquals(0f, session.engine.state.value.distanceCm)
+            assertFalse(session.engine.state.value.alignmentDistanceReady)
+            assertFalse(session.engine.alignmentDistance.blinkPaused)
+            session.engine.close()
+        }
+    }
+
     @Test fun predictedDiameterCanJumpOnTheVisibleSideDuringEitherCoverAction() = runTest {
         val session = readyCoverSession()
         feedFor(session, patchedFace(), 1_000L)
