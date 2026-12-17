@@ -6,6 +6,7 @@ import com.zkyjss.eyeproject.core.model.EyeLandmarks
 import com.zkyjss.eyeproject.core.model.FaceLandmarkFrame
 import com.zkyjss.eyeproject.core.model.FaceMetrics
 import com.zkyjss.eyeproject.core.model.OpticalEyeMeasurement
+import com.zkyjss.eyeproject.core.model.Point2f
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -26,6 +27,49 @@ class LabRgbDistanceTest {
             optics(leftVisible), optics(rightVisible),
         )
         return FaceLandmarkFrame(listOf(face), 1080, 1920, 0L, 1L, 30f)
+    }
+
+    @Test
+    fun blinkIsExcludedFromGuidedDistanceButNeverFillsInAnOpticalSample() {
+        fun input(shut: Boolean): FaceLandmarkFrame {
+            val h = if (shut) 0f else 12f
+            val lid = listOf(Point2f(0f, 0f), Point2f(20f, -h), Point2f(60f, -h),
+                Point2f(80f, 0f), Point2f(60f, h), Point2f(20f, h))
+            val d = if (shut) 28f else 39f
+            val x = frame(d, d)
+            val face = x.faces.single()
+            return x.copy(faces = listOf(face.copy(leftEye = face.leftEye!!.copy(earPoints = lid),
+                rightEye = face.rightEye!!.copy(earPoints = lid))))
+        }
+        engine.startGuidedSession(LabProtocolConfig(targetDistanceCm = 30f, reactionBufferMs = 0), 1_000)
+        engine.confirmStageReady(1_000)
+        fun feed(time: Long, shut: Boolean) { engine.onFrameWithIntrinsics(input(shut), intrinsics, time) }
+        for (time in 1_000L..1_500L step 100) feed(time, false)
+        val stable = engine.live.value.distanceCm
+        assertEquals(true, engine.live.value.distanceOk)
+        feed(1_600, true)
+        feed(1_700, true)
+        assertEquals(stable, engine.live.value.distanceCm)
+        assertEquals(true, engine.live.value.distanceOk)
+        feed(1_800, false)
+        feed(1_900, false)
+        assertEquals(stable, engine.live.value.distanceCm)
+        for (time in 2_000L..2_500L step 100) feed(time, true)
+        assertFalse(engine.live.value.distanceOk)
+        val report = engine.stopAndBuildReport(2_600)
+        assertEquals(true, report.frames.any { it.timestampMs == 1_600L && !it.valid && it.distanceCm == 0f })
+
+        // 独立校验必须保留短闭眼造成的原始偏差。
+        assertEquals(1170f / 28f, engine.instantDistanceCm(input(true), intrinsics), .01f)
+        engine.startGuidedSession(LabProtocolConfig(targetDistanceCm = 30f, autoStartWhenReady = true), 3_000)
+        for (time in 3_000L..3_500L step 100) feed(time, false)
+        feed(3_600, true)
+        feed(3_700, true)
+        feed(3_800, false)
+        feed(3_900, false)
+        assertEquals(true, engine.live.value.stageWaitingConfirm)
+        for (time in 4_000L..4_200L step 100) feed(time, false)
+        assertFalse(engine.live.value.stageWaitingConfirm)
     }
 
     @Test

@@ -6,6 +6,7 @@ import com.zkyjss.eyeproject.core.model.EyeLandmarks
 import com.zkyjss.eyeproject.core.model.FaceLandmarkFrame
 import com.zkyjss.eyeproject.core.model.Point2f
 import com.zkyjss.eyeproject.feature.services.CoverDetector
+import com.zkyjss.eyeproject.feature.services.IrisBlinkGate
 import com.zkyjss.eyeproject.feature.services.ScreeningDistanceTracker
 import com.zkyjss.eyeproject.feature.services.StrabismusProtocol
 import com.zkyjss.eyeproject.feature.services.VisionEye
@@ -85,6 +86,9 @@ class StrabismusLabEngine(
     val live: StateFlow<LabLiveState> = _live.asStateFlow()
 
     private val distanceTracker = ScreeningDistanceTracker()
+    private val distanceBlinkGate = IrisBlinkGate()
+    private var lastDistanceMs: Long? = null
+    private var blinkPaused = false
     private val coverDetector = CoverDetector()
 
     private var config = LabProtocolConfig()
@@ -495,12 +499,31 @@ class StrabismusLabEngine(
         val rightEar = rightEye?.let { BlinkDetector.ear(it.earPoints) }
 
         val stage = _live.value.stage
-        val rawDist = instantDistanceCm(frame, mergedIntrinsics)
-        val distCm = if (rawDist in 10f..100f) {
+        // 只保护常规交互测距。研究数据集与校验仍保留每一帧的原始 RGB 距离。
+        val blinking = guided && distanceBlinkGate.blinking(nowMs, face, stage == LabStage.COVER_TEST && !stageWaiting)
+        val lastDistance = lastDistanceMs
+        val wasPaused = blinkPaused
+        blinkPaused = blinking && lastDistance != null && nowMs - lastDistance in 0L..IrisBlinkGate.MAX_HOLD_MS
+        val rawDist = if (blinking) 0f else instantDistanceCm(frame, mergedIntrinsics)
+        val distCm = if (blinkPaused) {
+            0f
+        } else if (rawDist in 10f..100f) {
+            if (wasPaused && lastDistance != null) {
+                val gap = nowMs - lastDistance
+                if (gap in 1L..CoverDetector.MAX_FRAME_GAP_MS) {
+                    readyHoldStartMs = readyHoldStartMs?.plus(gap)
+                    distanceBadSince = distanceBadSince?.plus(gap)
+                } else {
+                    readyHoldStartMs = null
+                    distanceBadSince = null
+                }
+            }
+            lastDistanceMs = nowMs
             distanceTracker.add(nowMs, rawDist)
             distanceTracker.estimate(nowMs)?.distanceCm ?: rawDist
         } else {
             // 当前帧失距或超出跟踪范围时，不沿用上一次测得的合格距离。
+            lastDistanceMs = null
             distanceTracker.clear()
             rawDist
         }
@@ -516,6 +539,7 @@ class StrabismusLabEngine(
         }
 
         if (stage == LabStage.IDLE || stage == LabStage.COMPLETED) {
+            if (blinkPaused) return null
             _live.value = _live.value.copy(
                 faceDetected = leftEye != null && rightEye != null,
                 distanceCm = distCm,
@@ -541,6 +565,7 @@ class StrabismusLabEngine(
         }
 
         if (stageWaiting) {
+            if (blinkPaused) return null
             val pitchLimitWait = if (stage == LabStage.FAR_FIXATION) 30f else 22f
             val waitPoseOk = pose == null || (abs(pose.yawDeg) <= 20f && abs(pose.pitchDeg) <= pitchLimitWait && abs(pose.rollDeg) <= 18f)
             val canAutoStart = distanceRecovery || (retryPrompt == null && config.autoStartWhenReady && stage != LabStage.FAR_FIXATION)
@@ -646,8 +671,8 @@ class StrabismusLabEngine(
                 prompt = "进入状态中，请保持注视…",
                 warning = null,
                 faceDetected = leftEye != null && rightEye != null,
-                distanceCm = distCm,
-                distanceOk = distOk,
+                distanceCm = if (blinkPaused) _live.value.distanceCm else distCm,
+                distanceOk = if (blinkPaused) _live.value.distanceOk else distOk,
                 fps = frame.fps,
                 yawDeg = pose?.yawDeg,
                 pitchDeg = pose?.pitchDeg,
@@ -690,6 +715,7 @@ class StrabismusLabEngine(
         val hardMinDist = (targetDist - 8f).coerceAtLeast(15f)
         val hardMaxDist = (targetDist + 15f).coerceAtMost(55f)
         val rejection = when {
+            blinkPaused -> "眨眼，暂停测距"
             face == null -> "未检测到人脸"
             stage != LabStage.COVER_TEST && (leftEye == null || rightEye == null) -> "双眼关键点不完整"
             distCm !in hardMinDist..hardMaxDist -> "距离越界（${fmt1(distCm.toDouble())} cm，目标 ${targetDist.toInt()} cm）"
@@ -707,7 +733,7 @@ class StrabismusLabEngine(
         }
 
         // 记录光学观测帧供结束时跑光码解调（编码阶段同步保留 64×64 归一化眼区小块供 PTMF 与 OFF 虹膜缘精修）
-        if (stage.usesOpticalStimulus) {
+        if (stage.usesOpticalStimulus && !blinking) {
             val hostSec = nowMs / 1000.0
             val keepPatch = activeCodingScheme(stage).usesTemporalCode
             if (leftEye != null && leftCenter != null && leftOpt != null) {
@@ -758,7 +784,7 @@ class StrabismusLabEngine(
         // 遮盖阶段：CoverDetector 负责实时稳健状态机；精确毫秒级拐点在 buildReport() 双向回溯锁定
         var stageFinished = false
         if (stage == LabStage.COVER_TEST) {
-            val coverQuality = face != null && poseOk
+            val coverQuality = face != null && poseOk && !blinking
             // 仅在等待动作且允许学习基线时更新正常基线，绝不在保持遮盖期把单眼遮盖状态学成基线
             val learn = !coverHolding && (coverIndex == 0 || coverSteps.getOrNull(coverIndex)?.covered == null)
             val obs = coverDetector.observe(nowMs, face, coverQuality, learn, tolerateSingleFlicker = coverHolding)
@@ -895,8 +921,9 @@ class StrabismusLabEngine(
         }
 
         if (guided && stage.usesOpticalStimulus) {
-            if (distOk) distanceBadSince = null else if (distanceBadSince == null) distanceBadSince = nowMs
-            if (!distOk && (nowMs - (distanceBadSince ?: nowMs) >= 800L || stageFinished)) {
+            if (distOk) distanceBadSince = null
+            else if (!blinkPaused && distanceBadSince == null) distanceBadSince = nowMs
+            if (!blinkPaused && !distOk && (nowMs - (distanceBadSince ?: nowMs) >= 800L || stageFinished)) {
                 requestRetry(stage, nowMs, distanceMessage(distCm, targetDist, false, true), automatic = true)
                 return null
             }
@@ -938,10 +965,10 @@ class StrabismusLabEngine(
                 remainingSec = remSec,
                 stageProgress = progress,
                 prompt = stageRunningPrompt(stage),
-                warning = rejection,
+                warning = if (blinkPaused) null else rejection,
                 faceDetected = leftEye != null && rightEye != null,
-                distanceCm = distCm,
-                distanceOk = distOk,
+                distanceCm = if (blinkPaused) _live.value.distanceCm else distCm,
+                distanceOk = if (blinkPaused) _live.value.distanceOk else distOk,
                 fps = frame.fps,
                 yawDeg = pose?.yawDeg,
                 pitchDeg = pose?.pitchDeg,
@@ -1055,6 +1082,9 @@ class StrabismusLabEngine(
     }
 
     private fun enterStage(stage: LabStage, nowMs: Long) {
+        lastDistanceMs = null
+        distanceBlinkGate.clear()
+        blinkPaused = false
         distanceRecovery = false
         retryPrompt = null
         distanceBadSince = null
