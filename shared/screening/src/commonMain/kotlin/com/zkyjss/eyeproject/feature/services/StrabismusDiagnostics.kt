@@ -49,7 +49,7 @@ internal class StrabismusDiagnostics(private val platform: ScreeningPlatform) {
               leftBlinking: Boolean = false, rightBlinking: Boolean = false,
               effectiveExposureSec: Double = frame.exposureSec ?: platform.latestExposureSec(),
               stageStartMs: Long? = null, focalLengthPx: Float? = null, dualBuffered: Boolean = false,
-              distanceIrisDiameterPx: Float? = null, distanceScale: Float = 1f) {
+              distanceIrisDiameterPx: Float? = null, distanceScale: Float = 1f, blinkPaused: Boolean = false) {
         if (!active || state.kind != ScreeningKind.STRABISMUS) return
         val opticalTime = frame.opticalTimeMs(sessionTime)
         val displayedAt = opticalTime ?: sessionTime
@@ -60,7 +60,8 @@ internal class StrabismusDiagnostics(private val platform: ScreeningPlatform) {
         val rejected = buildList {
             if (face == null) add("未检测到单张人脸")
             if (face?.leftEye == null || face.rightEye == null) add("双眼关键点不完整")
-            if (!state.guidePending && !state.farWaiting && !StrabismusProtocol.cameraDistanceOk(state.distanceCm)) {
+            if (blinkPaused) add("眨眼，暂停测距")
+            else if (!state.guidePending && !state.farWaiting && !StrabismusProtocol.cameraDistanceOk(state.distanceCm)) {
                 val phase = when (state.step) {
                     ScreeningStep.FIXATION -> "看近"
                     ScreeningStep.FAR_FIXATION -> "看远"
@@ -116,6 +117,7 @@ internal class StrabismusDiagnostics(private val platform: ScreeningPlatform) {
             put("valid", valid); put("opticalReady", opticalReady); put("coding", coding)
             put("focalLengthPx", focalLengthPx); put("distanceScale", distanceScale)
             put("distanceIrisDiameterPx", distanceIrisDiameterPx?.takeIf { it > 0f })
+            if (blinkPaused) put("distanceBlinkPaused", true)
             put("distanceCm", state.distanceCm); put("fps", frame.fps)
             put("warning", state.gazeWarning ?: state.warning ?: state.stabilityReason)
             put("reasons", RecordArray(rejected)); put("left", eye(face?.leftEye, leftMeasurement))

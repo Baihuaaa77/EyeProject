@@ -60,7 +60,9 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 cachedGeometry = platform.cameraGeometry(frame.sourceWidth, frame.sourceHeight)
                 cachedFocalPx = cachedGeometry?.focalLengthPx ?: 0f
             }
-            val iris = if (presbyopia.needsCoverCheck(state) && state.visionEye != VisionEye.BOTH && !state.guidePending) {
+            val eyePosition = state.kind == ScreeningKind.STRABISMUS
+            val distanceBlink = eyePosition && alignmentDistance.blinkGate.blinking(time, face, coverActive)
+            val iris = if (distanceBlink) emptyList() else if (presbyopia.needsCoverCheck(state) && state.visionEye != VisionEye.BOTH && !state.guidePending) {
                 val eye = if (state.visionEye == VisionEye.LEFT) face?.leftEye else face?.rightEye
                 val optical = if (state.visionEye == VisionEye.LEFT) face?.leftOptical else face?.rightOptical
                 // 贴近时即使测试眼已经移出画面，模型仍可能输出虹膜坐标和直径。
@@ -77,9 +79,8 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             val focalPx = cachedFocalPx
             val diameterPx = if (iris.isNotEmpty()) iris.average().toFloat() else 0f
             val distance = cachedGeometry?.distanceCm(diameterPx) ?: 0f
-            val eyePosition = state.kind == ScreeningKind.STRABISMUS
             val smoothedDistance = when {
-                eyePosition -> alignmentDistance.observe(time, distance, left != null && right != null && iris.size == 2)
+                eyePosition -> alignmentDistance.observe(time, distance, left != null && right != null && iris.size == 2, distanceBlink)
                 state.step == ScreeningStep.PUSH_UP -> {
                     val current = _state.value
                     val tracking = current.pushStage == PushStage.APPROACH || current.presbyopiaCoverReady
@@ -95,6 +96,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 }
                 else -> 0f
             }
+            val blinkPaused = eyePosition && alignmentDistance.blinkPaused
             val alignmentReady = eyePosition && alignmentDistance.ready(time)
             var dualBuffered = false
             val opticalTime = frame.opticalTimeMs(time)
@@ -133,9 +135,9 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 }
             }
             val coding = reflectionCoding(step, time)
-            if (coding) reflectionCode.observe(step, time, face)
+            if (coding && !distanceBlink) reflectionCode.observe(step, time, face)
             val opticalState = _state.value
-            val applyCode = !coding && opticalState.step == step && !opticalState.guidePending &&
+            val applyCode = !distanceBlink && !coding && opticalState.step == step && !opticalState.guidePending &&
                 !opticalState.farWaiting && !opticalState.stabilityInterrupted && time >= stepStartMs
             val rawLeft = if (applyCode) reflectionCode.measure(step, time, face?.leftEye, face?.leftOptical, true) else face?.leftOptical
             val rawRight = if (applyCode) reflectionCode.measure(step, time, face?.rightEye, face?.rightOptical, false) else face?.rightOptical
@@ -143,7 +145,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             val coverSlot = if (near != null && opticalTime != null)
                 codedCover.position(opticalTime, near.lagMs, exposureSec) else null
             fun track(eye: EyeLandmarks?, raw: OpticalEyeMeasurement?, isLeft: Boolean): OpticalEyeMeasurement? {
-                if (near == null || raw == null) return raw
+                if (distanceBlink || near == null || raw == null) return raw
                 val tracker = if (isLeft) leftCoverTrack else rightCoverTrack
                 val center = eye?.irisPoints?.firstOrNull()
                 if (center == null || (raw.irisVisibilityContrast ?: 0f) < 8f ||
@@ -217,7 +219,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 abs(center.second - baseline.second) <= frame.sourceHeight * 0.08f
             val distanceInRange = !eyePosition || StrabismusProtocol.cameraDistanceOk(smoothedDistance)
             val before = _state.value
-            if (before.kind == ScreeningKind.STRABISMUS && before.step == step && !before.guidePending && !before.farWaiting &&
+            if (!blinkPaused && before.kind == ScreeningKind.STRABISMUS && before.step == step && !before.guidePending && !before.farWaiting &&
                 step in setOf(ScreeningStep.FIXATION,ScreeningStep.FAR_FIXATION,ScreeningStep.COVER,ScreeningStep.PURSUIT)) {
                 if (stabilityStep != step) {
                     stabilityStep = step; stability.clear(); glintWatch.clear()
@@ -232,6 +234,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                                 optical?.irisVisibilityContrast?.let { it < 8f } == true)) null
                         else eyeFramePosition(visibleEye,frame.sourceWidth,frame.sourceHeight)
                     }
+                if (alignmentDistance.resumedAfterMs > 0) stability.excludeBlink(alignmentDistance.resumedAfterMs)
                 val stabilityReading = stability.observe(time, step, positions, smoothedDistance,
                     poseStable && (if (before.stabilityInterrupted) positions.size == 2 else headStable),
                     before.stabilityInterrupted)
@@ -317,7 +320,8 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 coding, time, gazeLeft, gazeRight, leftOptical, rightOptical, leftBlinking, rightBlinking, exposureSec,
                 stageStartMs = stepStartMs.takeIf { !state.guidePending && !state.farWaiting && step == state.step },
                 focalLengthPx = focalPx, dualBuffered = dualBuffered, distanceIrisDiameterPx = diameterPx,
-                distanceScale = cachedGeometry?.distanceScale ?: 1f)
+                distanceScale = cachedGeometry?.distanceScale ?: 1f, blinkPaused = blinkPaused)
+            if (blinkPaused) return
             if (!coding && !_state.value.stabilityInterrupted && !_state.value.guidePending && !_state.value.farWaiting && step == _state.value.step && time >= stepStartMs && step != ScreeningStep.PROFILE && step != ScreeningStep.ENVIRONMENT && step != ScreeningStep.RESULT) {
                 totalFrames++
                 // 看远与追踪单独评估，两者的帧率分别于各自证据中反映。
