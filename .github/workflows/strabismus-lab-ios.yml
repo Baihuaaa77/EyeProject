@@ -1,6 +1,11 @@
 name: 斜视光码科研实验室 iOS IPA
 on:
   workflow_dispatch:
+    inputs:
+      use_intel:
+        description: ARM 构建机排队超时时，改用 Intel Mac 交叉编译 iPhone 真机包
+        type: boolean
+        default: false
   push:
     branches:
       - master
@@ -18,7 +23,7 @@ concurrency:
 jobs:
   unsigned-ipa:
     name: 构建并核验未签名真机 IPA
-    runs-on: macos-26
+    runs-on: ${{ inputs.use_intel && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
