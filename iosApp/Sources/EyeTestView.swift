@@ -360,9 +360,14 @@ struct EyeTestView: View {
             SproutGlassesMascotCardView()
             Text(runtime.string("guideText")).font(EyeStyle.title).multilineTextAlignment(.center)
         case .guide:
-            TestGuideView(motion: .forStep(phase, selfCover: runtime.state["coverSelf"] as? Bool ?? false),
-                          title: runtime.string("stepTitle"),
-                          cue: runtime.string("guideText").isEmpty ? runtime.string("instruction") : runtime.string("guideText"))
+            if hasAlignmentPreview {
+                AlignmentGuide(phase: phase, title: runtime.string("stepTitle"), cue: runtime.string("guideText"))
+                    .id(phase)
+            } else {
+                TestGuideView(motion: .forStep(phase, selfCover: runtime.state["coverSelf"] as? Bool ?? false),
+                              title: runtime.string("stepTitle"),
+                              cue: runtime.string("guideText").isEmpty ? runtime.string("instruction") : runtime.string("guideText"))
+            }
         case .near, .retry, .push:
             Text(runtime.string("presbyopiaCoverHint")).font(EyeStyle.title)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
@@ -384,6 +389,10 @@ struct EyeTestView: View {
             Text(tip.isEmpty ? "轻轻闭眼，倒计时结束再睁眼" : tip)
                 .font(EyeStyle.body).foregroundStyle(EyeStyle.secondary).multilineTextAlignment(.center)
         }
+    }
+
+    private var hasAlignmentPreview: Bool {
+        runtime.kind == "STRABISMUS" && ["FIXATION", "FAR_FIXATION", "COVER"].contains(phase)
     }
 
     private func distanceButton(_ title: String, action: @escaping () -> Void) -> some View {
@@ -426,7 +435,13 @@ struct EyeTestView: View {
         case .glasses:
             Button(runtime.string("glassesButton")) { runtime.act("glassesConfirmed") }.buttonStyle(EyeButtonStyle())
         case .guide:
-            distanceButton("准备好了") { runtime.act("guide") }
+            if hasAlignmentPreview || phase == "PURSUIT" {
+                if let cue = runtime.distanceActionCue { Text(cue).font(EyeStyle.body) }
+                Button("我明白了，现在开始") { runtime.act("guide") }
+                    .buttonStyle(EyeButtonStyle()).disabled(runtime.distanceActionCue != nil)
+            } else {
+                distanceButton("准备好了") { runtime.act("guide") }
+            }
             if phase == "FLIPPER" {
                 Button("跳过，查看结果") { runtime.act("skipFlipper") }.buttonStyle(EyeButtonStyle(role: .secondary))
             }
@@ -769,8 +784,6 @@ private struct GazeTargetView: View {
                 let wingPhase = CGFloat((t.truncatingRemainder(dividingBy: 0.52)) / 0.52)
                 let symChip = runtime.controller.symmetricChip()
                 let symSlot = Int(runtime.controller.symmetricSlot(chip: symChip))
-                let reticleDir = Int(runtime.controller.symmetricReticleDirection())
-                let reticleWarm = runtime.controller.symmetricReticleRed()
                 let symProgress = Double(runtime.controller.symmetricProgress())
                 let pointsPerMm = CGFloat(pixelsPerMm > 0 ? pixelsPerMm : 18) / UIScreen.main.scale
                 let diameter = min(CGFloat(runtime.number("targetDiameterMm")) * pointsPerMm, min(size.width, size.height) / 2.1)
@@ -813,7 +826,7 @@ private struct GazeTargetView: View {
                     }
                     // 看近与动态遮盖环节：中央趣味「星光魔法小萤火虫」向心缩圈固视靶（位于 L1/L2 几何正中）
                     if phase == "FIXATION" || phase == "COVER" {
-                        StarlightFireflyReticleView(direction: reticleDir, warmTone: reticleWarm, progress: symProgress, wingPhase: wingPhase)
+                        StarlightFireflyReticleView(progress: symProgress, wingPhase: wingPhase)
                             .position(fixationPoint)
                     }
                 }
@@ -2568,65 +2581,6 @@ enum MoonlitFireflyRenderer {
             ctx.fill(Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)),
                      with: .color(EyeStyle.Game.Firefly.glowMid.opacity(Double(ratio) * 0.34)))
         }
-    }
-}
-
-/// 游戏版 StrabismusLab 中央趣味「星光魔法小萤火虫」向心缩圈固视靶：
-/// 严格限定在 36 pt 纯黑隔离圆内，向心星光环随 8 秒进度收拢，小萤火虫轻扇翅膀并随节拍四向微探头，
-/// 发光总面积控制在主白点 < 0.6%，兼顾高抓眼趣味性与零角膜映光污染。
-private struct StarlightFireflyReticleView: View {
-    let direction: Int
-    let warmTone: Bool
-    let progress: Double
-    let wingPhase: CGFloat
-
-    var body: some View {
-        let accent = warmTone ? EyeStyle.Game.Firefly.glowCore : EyeStyle.Game.Sprout.leafHighlight
-        let shrink = CGFloat(max(17, 34 - 17 * min(1, max(0, progress))))
-        let flap = Double(sin(wingPhase * 2 * .pi) * 22)
-        let nudge: CGFloat = 1.6
-        let bugOffset: CGSize = {
-            switch direction % 4 {
-            case 0: return CGSize(width: 0, height: -nudge)
-            case 1: return CGSize(width: nudge, height: 0)
-            case 2: return CGSize(width: 0, height: nudge)
-            default: return CGSize(width: -nudge, height: 0)
-            }
-        }()
-
-        ZStack {
-            Circle().fill(EyeStyle.reflectionBackground).frame(width: 36, height: 36)
-            Circle().stroke(accent.opacity(0.72), lineWidth: 1.3).frame(width: shrink, height: shrink)
-            Canvas { ctx, sz in
-                let cx = sz.width / 2, cy = sz.height / 2
-                let r = shrink / 2
-                for i in 0..<4 {
-                    let ang = Double(i) * (.pi / 2) + progress * .pi
-                    let pt = CGPoint(x: cx + cos(ang) * r, y: cy + sin(ang) * r)
-                    ctx.fill(Path(ellipseIn: CGRect(x: pt.x - 1.3, y: pt.y - 1.3, width: 2.6, height: 2.6)), with: .color(accent.opacity(0.85)))
-                }
-            }
-            .frame(width: 36, height: 36)
-
-            // 迷你小萤火虫核心
-            ZStack {
-                Ellipse()
-                    .fill(EyeStyle.Game.Firefly.wing.opacity(0.58))
-                    .frame(width: 6.2, height: 3.2)
-                    .offset(x: -4.2, y: -1)
-                    .rotationEffect(.degrees(-26 - flap))
-                Ellipse()
-                    .fill(EyeStyle.Game.Firefly.wing.opacity(0.58))
-                    .frame(width: 6.2, height: 3.2)
-                    .offset(x: 4.2, y: -1)
-                    .rotationEffect(.degrees(26 + flap))
-                Circle().fill(accent.opacity(0.30)).frame(width: 12, height: 12)
-                Circle().fill(accent).frame(width: 6.4, height: 6.4)
-                Circle().fill(EyeStyle.Game.Firefly.bodyDark).frame(width: 4.4, height: 4.4).offset(y: -3.8)
-            }
-            .offset(bugOffset)
-        }
-        .frame(width: 36, height: 36)
     }
 }
 

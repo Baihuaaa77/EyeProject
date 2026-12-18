@@ -260,6 +260,8 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
             if (!gazeTask && !opticTask) TestNotice(notice.takeIf { !s.guidePending })
             if (s.guidePending && s.glassesCheckPending) {
                 GlassesCheckContent(PresbyopiaIntake.glassesCheck(s.fields))
+            } else if (s.guidePending && s.step.hasAlignmentPreview) {
+                AlignmentGuide(s)
             } else if (s.guidePending) {
                 TestGuide(guideMotion(s.step, s.fields), stepTitle(s.step), screeningGuideText(s))
             } else if (s.resolutionAdvancePending) {
@@ -342,6 +344,12 @@ private fun ScreeningActions(s: ScreeningState, vm: ScreeningTestViewModel, retr
     when {
         s.guidePending && s.glassesCheckPending ->
             TestActions(PresbyopiaIntake.glassesCheck(s.fields).button, vm::confirmGlasses)
+        s.guidePending && (s.step.hasAlignmentPreview || s.step == ScreeningStep.PURSUIT) -> TestActions(
+            "我明白了，现在开始", vm::confirmGuide, enabled = !waitingForDistance,
+        ) {
+            if (waitingForDistance) BaseEyeText(s.alignmentDistanceCue(), style = LocalEyeTypography.current.body,
+                color = LocalEyeColors.current.textPrimary, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
         s.guidePending -> TestActions(
             if (waitingForDistance) s.alignmentDistanceCue() else "准备好了",
             vm::confirmGuide, enabled = !waitingForDistance,

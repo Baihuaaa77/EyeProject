@@ -74,8 +74,8 @@ fun guideCue(step: ScreeningStep) = when (step) {
     ScreeningStep.PUSH_UP -> ScreeningInstructions.pushCue
     ScreeningStep.DISTANCE_CURVE -> ScreeningInstructions.curveCue
     ScreeningStep.FLIPPER -> "在 ${PresbyopiaProtocol.FLIPPER_FAR_CM.toInt()} 和 ${PresbyopiaProtocol.FLIPPER_NEAR_CM.toInt()} cm 间切换，停稳后看 E 选方向。限时 ${PresbyopiaProtocol.FLIPPER_SECONDS} 秒，可跳过。"
-    ScreeningStep.FIXATION -> "手机离眼约 ${StrabismusProtocol.DISTANCE_CM.toInt()} cm，盯住中央萤火虫。灯光闪烁时保持不动。"
-    ScreeningStep.FAR_FIXATION -> "手机离眼约 ${StrabismusProtocol.DISTANCE_CM.toInt()} cm，略低于视线。${ScreeningInstructions.farTarget}，${ScreeningInstructions.farHold}。"
+    ScreeningStep.FIXATION -> "手机离眼约 ${StrabismusProtocol.DISTANCE_CM.toInt()} cm。全程盯住中间的萤火虫，不要跟着上下两盏灯看。"
+    ScreeningStep.FAR_FIXATION -> "手机放在眼前约 ${StrabismusProtocol.DISTANCE_CM.toInt()} cm，顶边略低于视线。${ScreeningInstructions.farTarget}的固定目标，${ScreeningInstructions.farHold}。"
     ScreeningStep.COVER -> ScreeningInstructions.coverCue
     ScreeningStep.PURSUIT -> "手机保持${StrabismusProtocol.DISTANCE_CM.toInt()}cm，只用眼睛跟随圆点"
     else -> "正对屏幕，保持光线均匀"

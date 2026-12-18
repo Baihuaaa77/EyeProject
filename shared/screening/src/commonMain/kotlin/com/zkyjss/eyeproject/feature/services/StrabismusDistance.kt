@@ -5,7 +5,7 @@ val ScreeningState.alignmentDistanceRequired: Boolean
     get() = kind == ScreeningKind.STRABISMUS && when (step) {
         ScreeningStep.ENVIRONMENT -> true
         ScreeningStep.FIXATION, ScreeningStep.COVER, ScreeningStep.PURSUIT -> guidePending
-        ScreeningStep.FAR_FIXATION -> farWaiting && !guidePending
+        ScreeningStep.FAR_FIXATION -> guidePending || farWaiting
         else -> false
     }
 

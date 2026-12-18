@@ -10,12 +10,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
@@ -27,14 +22,11 @@ import com.zkyjss.eyeproject.core.ui.component.*
 import com.zkyjss.eyeproject.core.ui.component.EyeText as BaseEyeText
 import com.zkyjss.eyeproject.strabismuslab.SymmetricDualCodeProtocol
 import kotlinx.coroutines.isActive
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 /**
  * 游戏版 StrabismusLab 上下对称双灯高频编码采集舞台：
  * - 严格保持纯黑光学底与上下对称 Ø32 mm 纯白双灯（L1/L2，Δy = 40 mm，64 码元平衡 m-序列互斥闪烁），保证角膜 3D 反演零干扰；
- * - 看近（8 s）：在 L1/L2 几何正中绘制 36 dp 纯黑底圆内嵌趣味「星光魔法小萤火虫」固视靶（向心收拢星环 + 500 ms 扇动小翅膀 + 四向轻探头，发光面积 < 主白点 0.6%，零映光残留）；
+ * - 看近：萤火虫腹灯保持在两灯中点，仅改变双翼角度和外围短弧。
  * - 看远（8 s）：仅上下对称双灯提供角膜照明，隐藏中央近距萤火虫，引导越过手机看 6 米外目标；
  * - 动态遮盖（4 步）：上下灯分时发光，注视目标始终位于中间。
  */
@@ -57,8 +49,6 @@ internal fun StrabismusDarkSession(
     val ppm = LocalContext.current.resources.displayMetrics.xdpi / 25.4f
     var lightChip by remember { mutableIntStateOf(-1) }
     var lightSlot by remember { mutableIntStateOf(0) }
-    var reticleDir by remember { mutableIntStateOf(0) }
-    var reticleWarm by remember { mutableStateOf(true) }
     var reticleProgress by remember { mutableFloatStateOf(0f) }
     var wingPhase by remember { mutableFloatStateOf(0f) }
 
@@ -74,9 +64,6 @@ internal fun StrabismusDarkSession(
                 val slot = vm.engine.symmetricSlot(chip)
                 lightChip = chip
                 lightSlot = slot
-                val cue = vm.engine.symmetricReticleCue()
-                reticleDir = cue.first
-                reticleWarm = cue.second
                 reticleProgress = vm.engine.symmetricProgress()
                 wingPhase = ((nanos / 1_000_000L) % 520L) / 520f
             }
@@ -129,14 +116,7 @@ internal fun StrabismusDarkSession(
             val fixationTarget = when (s.step) {
                 ScreeningStep.FIXATION, ScreeningStep.COVER -> {
                     val mid = Offset(center.x, (l1Center.y + l2Center.y) * 0.5f)
-                    drawMicroStarlightFireflyTarget(
-                        center = mid,
-                        progress = reticleProgress,
-                        wingPhase = wingPhase,
-                        lookDir = reticleDir,
-                        warmTone = reticleWarm,
-                        blackBg = colors.black,
-                    )
+                    drawAlignmentTarget(mid, colors, reticleProgress, wingPhase)
                     mid
                 }
                 else -> l1Center
@@ -193,78 +173,4 @@ internal fun StrabismusDarkSession(
         }
         if (asking) TestExitDialog(diagnosticSaved = true, onStay = { asking = false }, onExit = { asking = false; onBack() })
     }
-}
-
-/**
- * 游戏版迷你「星光魔法小萤火虫」中央固视靶：
- * 严格限定在 36 dp 纯黑隔离圆内，向心星光环随 8 秒进度收拢，小萤火虫随节拍轻扇翅膀并朝四方向微探头，
- * 发光总面积控制在主光源 < 0.6%，兼顾高抓眼趣味性与 StrabismusLab 零映光污染要求。
- */
-private fun DrawScope.drawMicroStarlightFireflyTarget(
-    center: Offset,
-    progress: Float,
-    wingPhase: Float,
-    lookDir: Int,
-    warmTone: Boolean,
-    blackBg: Color,
-) {
-    val accent = if (warmTone) EyeGamePalette.Firefly.glowCore else EyeGamePalette.Sprout.leafHighlight
-    val outerBg = 18.dp.toPx()
-    drawCircle(blackBg, outerBg, center)
-
-    // 1. 向心收拢星光环（17 dp → 8.5 dp）与 4 颗微小星尘点
-    val shrinkR = (17f - 8.5f * progress.coerceIn(0f, 1f)).dp.toPx()
-    drawCircle(accent.copy(alpha = 0.72f), shrinkR, center, style = Stroke(1.3.dp.toPx()))
-    for (i in 0 until 4) {
-        val ang = (i * 0.5f * PI + progress * PI).toFloat()
-        val sx = center.x + cos(ang) * shrinkR
-        val sy = center.y + sin(ang) * shrinkR
-        drawCircle(accent.copy(alpha = 0.85f), 1.3.dp.toPx(), Offset(sx, sy))
-    }
-
-    // 2. 迷你小萤火虫（随 500 ms 节拍朝四向微偏 1.5 dp + 轻扇小翅膀）
-    val nudge = 1.6.dp.toPx()
-    val bugCenter = when (lookDir % 4) {
-        0 -> Offset(center.x, center.y - nudge)
-        1 -> Offset(center.x + nudge, center.y)
-        2 -> Offset(center.x, center.y + nudge)
-        else -> Offset(center.x - nudge, center.y)
-    }
-    val flapDeg = sin(wingPhase * 2f * PI.toFloat()) * 22f
-    val wingW = 6.2.dp.toPx()
-    val wingH = 3.2.dp.toPx()
-    rotate(degrees = -26f - flapDeg, pivot = bugCenter) {
-        drawOval(
-            color = EyeGamePalette.Firefly.wing.copy(alpha = 0.58f),
-            topLeft = Offset(bugCenter.x - wingW - 1.dp.toPx(), bugCenter.y - wingH * 0.9f),
-            size = Size(wingW, wingH),
-        )
-    }
-    rotate(degrees = 26f + flapDeg, pivot = bugCenter) {
-        drawOval(
-            color = EyeGamePalette.Firefly.wing.copy(alpha = 0.58f),
-            topLeft = Offset(bugCenter.x + 1.dp.toPx(), bugCenter.y - wingH * 0.9f),
-            size = Size(wingW, wingH),
-        )
-    }
-    // 萤火虫微光腹灯核心（小尺寸高抓力）
-    drawCircle(accent.copy(alpha = 0.30f), 6.dp.toPx(), bugCenter)
-    drawCircle(accent, 3.2.dp.toPx(), bugCenter)
-    // 小头部与两根迷你触角
-    val headCenter = Offset(bugCenter.x, bugCenter.y - 3.8.dp.toPx())
-    drawCircle(EyeGamePalette.Firefly.bodyDark, 2.2.dp.toPx(), headCenter)
-    drawLine(
-        accent.copy(alpha = 0.78f),
-        headCenter,
-        Offset(headCenter.x - 2.4.dp.toPx(), headCenter.y - 3.2.dp.toPx()),
-        strokeWidth = 0.9.dp.toPx(),
-        cap = StrokeCap.Round,
-    )
-    drawLine(
-        accent.copy(alpha = 0.78f),
-        headCenter,
-        Offset(headCenter.x + 2.4.dp.toPx(), headCenter.y - 3.2.dp.toPx()),
-        strokeWidth = 0.9.dp.toPx(),
-        cap = StrokeCap.Round,
-    )
 }

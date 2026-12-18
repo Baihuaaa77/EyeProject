@@ -130,7 +130,7 @@ final class ScreenshotCatalogTests: XCTestCase {
             }
 
             try await testShot("70-眼位-注视方法演示", "STRABISMUS", "FIXATION", dark,
-                values: ["guidePending": true, "stepTitle": "看近映光", "guideText": "看着屏幕圆点，头和手机保持不动。"])
+                values: ["guidePending": true, "stepTitle": "看近 · 8 秒", "guideText": "手机离眼约 33 cm。全程盯住中间的萤火虫，不要跟着上下两盏灯看。"])
             try await testShot("74-眼位-正式注视", "STRABISMUS", "FIXATION", dark)
             for (tag, cm) in [("太近了", 20.0), ("太远了", 52.0)] {
                 try await testShot("75-眼位-注视-" + tag, "STRABISMUS", "FIXATION", dark, values: ["distanceCm": cm])
@@ -144,9 +144,9 @@ final class ScreenshotCatalogTests: XCTestCase {
                     values: ["distanceCm": 33, "distanceZone": 0, "stabilityInterrupted": true, "instruction": hint,
                              "alignmentRetryLabel": "重测本环节", "stabilityReady": true])
             }
-            try await testShot("76-眼位-看远准备", "STRABISMUS", "FAR_FIXATION", dark, values: ["farWaiting": true])
+            try await testShot("76-眼位-看远准备", "STRABISMUS", "FAR_FIXATION", dark, values: ["guidePending": true, "stepTitle": "看远 · 8 秒", "guideText": "手机放在眼前约 33 cm，顶边略低于视线。越过手机看 6 米外的固定目标，点开始后保持不动 8 秒。"])
             try await testShot("76a-眼位-看远距离偏远", "STRABISMUS", "FAR_FIXATION", dark,
-                values: ["farWaiting": true, "distanceCm": 38.52])
+                values: ["guidePending": true, "stepTitle": "看远 · 8 秒", "guideText": "手机放在眼前约 33 cm，顶边略低于视线。越过手机看 6 米外的固定目标，点开始后保持不动 8 秒。", "distanceCm": 38.52])
             try await testShot("77-眼位-看远计时", "STRABISMUS", "FAR_FIXATION", dark, values: ["farWaiting": false, "secondsLeft": 7])
             for selfCover in [false, true] {
                 try await testShot("78-眼位-交替遮盖演示-\(selfCover ? "自行遮眼" : "协助者")", "STRABISMUS", "COVER", dark,
@@ -226,7 +226,7 @@ final class ScreenshotCatalogTests: XCTestCase {
         runtime.state.merge(values, uniquingKeysWith: { _, new in new })
         if kind == "STRABISMUS" {
             runtime.state["distanceToleranceCm"] = 2.0
-            let guide = runtime.bool("guidePending") && ["FIXATION", "COVER", "PURSUIT"].contains(phase)
+            let guide = runtime.bool("guidePending") && ["FIXATION", "FAR_FIXATION", "COVER", "PURSUIT"].contains(phase)
             runtime.state["alignmentDistanceRequired"] = phase == "ENVIRONMENT" || guide || runtime.bool("farWaiting")
             let cm = runtime.number("distanceCm")
             let seen = runtime.bool("faceDetected") && cm > 0

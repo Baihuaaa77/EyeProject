@@ -17,6 +17,14 @@ class GuideDemoTest {
         }
     }
 
+    @Test fun onlyOpticalStagesPreviewLampsOrDistantTarget() {
+        assertEquals(setOf(ScreeningStep.FIXATION, ScreeningStep.FAR_FIXATION, ScreeningStep.COVER),
+            ScreeningStep.entries.filter { it.hasAlignmentPreview }.toSet())
+        assertTrue(guideCue(ScreeningStep.FIXATION).contains("中间"))
+        assertTrue(guideCue(ScreeningStep.FAR_FIXATION).contains(ScreeningInstructions.farTarget))
+        assertTrue(guideCue(ScreeningStep.COVER).contains("遮") || guideCue(ScreeningStep.COVER).contains("别压眼球"))
+    }
+
     @Test fun captionsAndCuesUseTheSameInstructionsAsTheTest() {
         assertTrue(guideCue(ScreeningStep.PUSH_UP).contains(ScreeningInstructions.pushReady))
         assertTrue(ScreeningInstructions.practiceCue.contains(ScreeningInstructions.trialWindow))
