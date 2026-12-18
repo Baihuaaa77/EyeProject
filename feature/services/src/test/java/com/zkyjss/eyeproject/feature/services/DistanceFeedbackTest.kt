@@ -40,7 +40,7 @@ class DistanceFeedbackTest {
         assertEquals(DistanceZone.OK, centered.copy(step = ScreeningStep.PURSUIT).screeningDistanceStatus()?.zone)
     }
 
-    @Test fun alignmentChecksGuidesAndFarWaitWithoutBlockingFarIntroduction() {
+    @Test fun alignmentChecksDistanceBeforeEveryStageConfirmation() {
         val guide = ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.FIXATION,
             guidePending = true, distanceCm = 38.5f, faceDetected = true)
         assertEquals(DistanceZone.TOO_FAR, guide.screeningDistanceStatus()?.zone)
@@ -48,7 +48,7 @@ class DistanceFeedbackTest {
         assertEquals(DistanceZone.TOO_FAR, cover.screeningDistanceStatus()?.zone)
         assertEquals(DistanceZone.UNKNOWN, cover.copy(faceDetected = false).screeningDistanceStatus()?.zone)
         val far = guide.copy(step = ScreeningStep.FAR_FIXATION)
-        assertNull(far.screeningDistanceStatus())
+        assertEquals(DistanceZone.TOO_FAR, far.screeningDistanceStatus()?.zone)
         assertEquals(DistanceZone.TOO_FAR, far.copy(guidePending = false, farWaiting = true).screeningDistanceStatus()?.zone)
         assertNull(guide.copy(kind = ScreeningKind.PRESBYOPIA, step = ScreeningStep.NEAR_VISION).screeningDistanceStatus())
     }

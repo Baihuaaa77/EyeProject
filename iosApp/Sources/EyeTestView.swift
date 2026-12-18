@@ -351,9 +351,14 @@ struct EyeTestView: View {
         case .glasses:
             TestStepCue(symbol: "eyeglasses", text: runtime.string("guideText"))
         case .guide:
-            TestGuideView(motion: .forStep(phase, selfCover: runtime.state["coverSelf"] as? Bool ?? false),
-                          title: runtime.string("stepTitle"),
-                          cue: runtime.string("guideText").isEmpty ? runtime.string("instruction") : runtime.string("guideText"))
+            if hasAlignmentPreview {
+                AlignmentGuide(phase: phase, title: runtime.string("stepTitle"), cue: runtime.string("guideText"))
+                    .id(phase)
+            } else {
+                TestGuideView(motion: .forStep(phase, selfCover: runtime.state["coverSelf"] as? Bool ?? false),
+                              title: runtime.string("stepTitle"),
+                              cue: runtime.string("guideText").isEmpty ? runtime.string("instruction") : runtime.string("guideText"))
+            }
             if runtime.kind == "PRESBYOPIA" { answerOptions }
         case .near, .retry, .push:
             Text(runtime.string("presbyopiaCoverHint")).font(EyeStyle.title)
@@ -377,6 +382,10 @@ struct EyeTestView: View {
                 Text(tip).font(EyeStyle.body).foregroundStyle(EyeStyle.secondary).multilineTextAlignment(.center)
             }
         }
+    }
+
+    private var hasAlignmentPreview: Bool {
+        runtime.kind == "STRABISMUS" && ["FIXATION", "FAR_FIXATION", "COVER"].contains(phase)
     }
 
     private func distanceButton(_ title: String, action: @escaping () -> Void) -> some View {
@@ -419,7 +428,13 @@ struct EyeTestView: View {
         case .glasses:
             Button(runtime.string("glassesButton")) { runtime.act("glassesConfirmed") }.buttonStyle(EyeButtonStyle())
         case .guide:
-            distanceButton("准备好了") { runtime.act("guide") }
+            if hasAlignmentPreview || phase == "PURSUIT" {
+                if let cue = runtime.distanceActionCue { Text(cue).font(EyeStyle.body) }
+                Button("我明白了，现在开始") { runtime.act("guide") }
+                    .buttonStyle(EyeButtonStyle()).disabled(runtime.distanceActionCue != nil)
+            } else {
+                distanceButton("准备好了") { runtime.act("guide") }
+            }
             if phase == "FLIPPER" {
                 Button("跳过，查看结果") { runtime.act("skipFlipper") }.buttonStyle(EyeButtonStyle(role: .secondary))
             }
@@ -991,29 +1006,6 @@ struct ColorPlateCanvas: View {
 private struct DarkControlsHeight: PreferenceKey {
     static let defaultValue: CGFloat = 230
     static func reduce(value: inout CGFloat,nextValue: () -> CGFloat) { value = nextValue() }
-}
-
-/// StrabismusLab 中央红绿向心缩圈动态准星靶（位于上下对称双灯正中，发光面积 < 0.6%，零映光残留）。
-private struct SymmetricFovealReticleView: View {
-    let direction: Int
-    let isRed: Bool
-    let progress: Double
-    var body: some View {
-        let color = isRed ? EyeStyle.danger : EyeStyle.success
-        let shrink = CGFloat(max(16, 34 - 18 * min(1, max(0, progress))))
-        ZStack {
-            Circle().fill(EyeStyle.reflectionBackground).frame(width: 36, height: 36)
-            Circle().stroke(color, lineWidth: 1.4).frame(width: shrink, height: shrink)
-            Path { p in
-                p.move(to: CGPoint(x: 6, y: 18)); p.addLine(to: CGPoint(x: 30, y: 18))
-                p.move(to: CGPoint(x: 18, y: 6)); p.addLine(to: CGPoint(x: 18, y: 30))
-            }.stroke(color.opacity(0.72), lineWidth: 1)
-            Image(systemName: "arrowtriangle.up.fill")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(color)
-                .rotationEffect(.degrees(Double(direction % 4) * 90))
-        }.frame(width: 36, height: 36)
-    }
 }
 
 /// 前摄按宽度铺满并居中裁切。以 40 cm 取景为参考，头部约占画面宽度的一半，眼睛落在略高于中线的位置。

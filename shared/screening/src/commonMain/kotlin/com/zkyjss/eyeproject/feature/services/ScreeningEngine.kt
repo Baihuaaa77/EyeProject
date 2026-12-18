@@ -419,6 +419,11 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         flipperMoveStartMs = stepStartMs
         coverStageStartMs = stepStartMs
         faceCenterBaseline = null
+        // 距离已在确认时检查。看远由 beginFarFixation 在光码就绪后一次性切换到采集状态。
+        if (s.step == ScreeningStep.FAR_FIXATION) {
+            strabismus.beginFarFixation()
+            return
+        }
         _state.update { it.copy(guidePending = false) }
         when (s.step) {
             ScreeningStep.NEAR_VISION -> readyForNearEye()
@@ -426,7 +431,6 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
             ScreeningStep.FLIPPER -> { flipperCheckMisses = 0; _state.update { it.copy(flipperCheck = true, trialIndex = 0) } }
             ScreeningStep.FIXATION -> strabismus.beginFixation()
             ScreeningStep.PURSUIT -> runTimedStep(StrabismusProtocol.PURSUIT_SECONDS) { finish() }
-            ScreeningStep.FAR_FIXATION -> _state.update { it.copy(farWaiting = true) }
             ScreeningStep.COVER -> {
                 strabismus.monitorCover()
             }

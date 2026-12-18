@@ -142,7 +142,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
             "当前测六十七厘米，双眼同时观看。如果手臂够不到，可以点击下方跳过，直接测五十和三十三厘米。"
             else "双眼同时观看，不需要遮眼。停稳后视标会自动出现，请选择开口方向。"
         ScreeningStep.FLIPPER -> if (s.flipperCheck) "先确认两个距离都能看清。停稳后视标会自动出现，请选择开口方向。" else "停稳后视标会自动出现，请选择开口方向。"
-        ScreeningStep.FIXATION -> "请看着白点，保持三十三厘米。"
+        ScreeningStep.FIXATION -> "请盯住中央准星，保持三十三厘米。"
         ScreeningStep.FAR_FIXATION -> if (s.farWaiting) FAR_WAIT_PROMPT else "请看六米外的目标，头和手机不动。"
         ScreeningStep.COVER -> coverSpokenPrompt(s)
         ScreeningStep.PURSUIT -> "请只用眼睛跟随圆点，头不要动。"
@@ -260,6 +260,8 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
             if (!gazeTask && !opticTask) TestNotice(notice.takeIf { !s.guidePending })
             if (s.guidePending && s.glassesCheckPending) {
                 GlassesCheckContent(PresbyopiaIntake.glassesCheck(s.fields))
+            } else if (s.guidePending && s.step.hasAlignmentPreview) {
+                AlignmentGuide(s)
             } else if (s.guidePending) {
                 TestGuide(guideMotion(s.step, s.fields), stepTitle(s.step), screeningGuideText(s))
                 if (kind == ScreeningKind.PRESBYOPIA) {
@@ -340,6 +342,12 @@ private fun ScreeningActions(s: ScreeningState, vm: ScreeningTestViewModel, retr
     when {
         s.guidePending && s.glassesCheckPending ->
             TestActions(PresbyopiaIntake.glassesCheck(s.fields).button, vm::confirmGlasses)
+        s.guidePending && (s.step.hasAlignmentPreview || s.step == ScreeningStep.PURSUIT) -> TestActions(
+            "我明白了，现在开始", vm::confirmGuide, enabled = !waitingForDistance,
+        ) {
+            if (waitingForDistance) BaseEyeText(s.alignmentDistanceCue(), style = LocalEyeTypography.current.body,
+                color = LocalEyeColors.current.textPrimary, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
         s.guidePending -> TestActions(
             if (waitingForDistance) s.alignmentDistanceCue() else "准备好了",
             vm::confirmGuide, enabled = !waitingForDistance,

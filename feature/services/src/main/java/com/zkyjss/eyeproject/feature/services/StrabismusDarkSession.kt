@@ -10,8 +10,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -116,32 +114,12 @@ internal fun StrabismusDarkSession(
                 }
             }
 
-            // 中央注视靶：看近与遮盖环节在 L1/L2 正中绘制红绿向心缩圈动态准星（发光面积 < 0.6%，零映光残留）；
+            // 中央注视靶：看近与遮盖环节在 L1/L2 正中绘制红绿向心缩圈动态准星；
             // 看远不绘近距注视靶以免吸引看近。
             val fixationTarget = when (s.step) {
                 ScreeningStep.FIXATION, ScreeningStep.COVER -> {
                     val mid = Offset(center.x, (l1Center.y + l2Center.y) * 0.5f)
-                    val reticleColor = if (reticleRed) colors.danger else colors.success
-                    val outerBg = 18.dp.toPx()
-                    drawCircle(colors.black, outerBg, mid)
-                    val shrinkR = (17f - 9f * reticleProgress.coerceIn(0f, 1f)).dp.toPx()
-                    drawCircle(reticleColor, shrinkR, mid, style = Stroke(1.4.dp.toPx()))
-                    val cross = 11.dp.toPx()
-                    drawLine(reticleColor.copy(alpha = 0.72f), Offset(mid.x - cross, mid.y), Offset(mid.x + cross, mid.y), 1.dp.toPx(), StrokeCap.Round)
-                    drawLine(reticleColor.copy(alpha = 0.72f), Offset(mid.x, mid.y - cross), Offset(mid.x, mid.y + cross), 1.dp.toPx(), StrokeCap.Round)
-                    // 500 ms 异步四向方向箭头
-                    val aLen = 6.dp.toPx()
-                    val aHalf = 3.5.dp.toPx()
-                    val arrow = Path().apply {
-                        when (reticleDir % 4) {
-                            0 -> { moveTo(mid.x, mid.y - aLen); lineTo(mid.x - aHalf, mid.y + aHalf * 0.6f); lineTo(mid.x + aHalf, mid.y + aHalf * 0.6f) }
-                            1 -> { moveTo(mid.x + aLen, mid.y); lineTo(mid.x - aHalf * 0.6f, mid.y - aHalf); lineTo(mid.x - aHalf * 0.6f, mid.y + aHalf) }
-                            2 -> { moveTo(mid.x, mid.y + aLen); lineTo(mid.x - aHalf, mid.y - aHalf * 0.6f); lineTo(mid.x + aHalf, mid.y - aHalf * 0.6f) }
-                            else -> { moveTo(mid.x - aLen, mid.y); lineTo(mid.x + aHalf * 0.6f, mid.y - aHalf); lineTo(mid.x + aHalf * 0.6f, mid.y + aHalf) }
-                        }
-                        close()
-                    }
-                    drawPath(arrow, reticleColor)
+                    drawAlignmentTarget(mid, colors, reticleProgress, reticleDir, reticleRed)
                     mid
                 }
                 else -> l1Center

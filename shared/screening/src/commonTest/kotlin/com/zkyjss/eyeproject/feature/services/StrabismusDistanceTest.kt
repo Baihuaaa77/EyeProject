@@ -64,7 +64,7 @@ class StrabismusDistanceTest {
             val state = ScreeningState(kind = ScreeningKind.STRABISMUS, step = phase, guidePending = true)
             assertTrue("33" in screeningGuideText(state))
             assertFalse("25" in screeningGuideText(state))
-            assertEquals(phase != ScreeningStep.FAR_FIXATION, state.alignmentDistanceRequired)
+            assertTrue(state.alignmentDistanceRequired)
             assertEquals(phase == ScreeningStep.FAR_FIXATION,
                 state.copy(guidePending = false, farWaiting = true).alignmentDistanceRequired)
         }

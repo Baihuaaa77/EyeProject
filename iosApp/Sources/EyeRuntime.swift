@@ -225,7 +225,7 @@ final class EyeRuntime: ObservableObject {
         else if phase == "Setup" || phase == "ENVIRONMENT" {
             base = kind == "STRABISMUS" ? alignmentCue : "请正对屏幕，保持四十厘米。"
         } else if kind == "STRABISMUS" && bool("guidePending") {
-            base = phase == "FAR_FIXATION" ? ScreeningInstructions.shared.farTarget : string("guideText")
+            base = string("guideText")
         } else if bool("stabilityInterrupted") {
             base = string("instruction")
         } else if bool("calibrationPaused") {
