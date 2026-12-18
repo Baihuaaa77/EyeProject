@@ -617,7 +617,7 @@ private fun CaptureStageScreen(
         } else if (!live.stageWaitingConfirm && live.stage != LabStage.IDLE && live.stage != LabStage.COMPLETED) {
             feedback.play(LabAndroidFeedback.Cue.START)
             when (live.stage) {
-                LabStage.NEAR_FIXATION -> feedback.speak("开始看近，盯住白点")
+                LabStage.NEAR_FIXATION -> feedback.speak(if (config.codingScheme == LabCodingScheme.DARK) "保持正视" else "开始看近，盯住灯中央的小点")
                 LabStage.FAR_FIXATION -> feedback.speak("开始看远，盯住远处目标")
                 LabStage.COVER_TEST -> feedback.speak(live.coverInstruction.ifBlank { "开始动态遮盖" })
                 LabStage.PURSUIT -> feedback.speak("跟随橙点，头别动")
@@ -658,6 +658,7 @@ private fun CaptureStageScreen(
 
     // 60Hz 显示帧同步驱动白点明暗，并将真实绘制时间写入 v0.8 显示事件序列
     LaunchedEffect(live.stage, live.stageWaitingConfirm) {
+        if (live.stageWaitingConfirm) return@LaunchedEffect
         while (isActive) {
             withFrameNanos {
                 val (intensity, code) = onDisplayTick()
@@ -688,8 +689,7 @@ private fun CaptureStageScreen(
                 val middle = top + Offset(0f, gap / 2)
                 val lamp = if (lowerLamp) top + Offset(0f, gap) else top
                 drawCircle(LabColors.stimulusWhite, radius, lamp)
-                drawCircle(LabColors.accent.copy(alpha = .65f), fixDiameterDp.toPx() / 2, middle)
-                drawCircle(LabColors.stimulusBlack, 1.5.dp.toPx(), middle)
+                drawCoverFocus(middle, fixDiameterDp.toPx() / 2)
             }
         } else if (live.stage.usesOpticalStimulus && !live.stageWaitingConfirm && !isDarkControl) {
             val lum = renderedIntensity.coerceIn(0f, 1f)
@@ -712,19 +712,7 @@ private fun CaptureStageScreen(
                     if (lum > 0.005f) {
                         drawCircle(color = Color(lum, lum, lum, 1f), radius = dotRadiusPx)
                     }
-                    if (live.stage != LabStage.FAR_FIXATION && fixDiameterDp.value >= 4f) {
-                        val fixRadiusPx = with(density) { (fixDiameterDp / 2f).toPx() }
-                        drawCircle(color = LabColors.stimulusBlack, radius = fixRadiusPx)
-                        drawCircle(
-                            color = LabColors.accent.copy(alpha = 0.65f),
-                            radius = with(density) { 1.25.dp.toPx() },
-                        )
-                    } else if (live.stage != LabStage.FAR_FIXATION) {
-                        drawCircle(
-                            color = LabColors.accent.copy(alpha = 0.55f),
-                            radius = with(density) { 1.25.dp.toPx() },
-                        )
-                    }
+                    if (live.stage != LabStage.FAR_FIXATION) drawNearFocus(fixDiameterDp.toPx() / 2)
                 }
             }
         }
@@ -749,6 +737,8 @@ private fun CaptureStageScreen(
         Column(
             modifier = Modifier
                 .align(if (showingCover) Alignment.TopCenter else Alignment.Center)
+                .then(if (live.stageWaitingConfirm && !live.recoveringDistance)
+                    Modifier.padding(bottom = 142.dp).verticalScroll(rememberScrollState()) else Modifier)
                 .padding(top = if (showingCover) dotDiameterDp + (40 * 6.3 + 12).dp else 0.dp)
                 .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -795,6 +785,7 @@ private fun CaptureStageScreen(
                         ) { Text("重播", style = LabType.caption, color = LabColors.inkSecondary) }
                     }
                     Text(live.stageBriefingTitle.ifBlank { live.stage.title }, style = LabType.title)
+                    androidx.compose.runtime.key(live.stage) { LabStagePreview(live.stage, config.codingScheme) }
                     Text(live.stageBriefingBody.ifBlank { live.prompt }, style = LabType.body, color = LabColors.inkSecondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
@@ -856,8 +847,7 @@ private fun CaptureStageScreen(
                         Text(
                             text = when {
                                 live.autoStartArmed -> "立即开始（手动跳过等待）"
-                                live.stage == LabStage.FAR_FIXATION -> "已找到远目标，开始本环节"
-                                else -> "准备好了，开始本环节"
+                                else -> "我明白了，现在开始"
                             },
                             style = LabType.section,
                             color = if (live.autoStartArmed) LabColors.inkPrimary else LabColors.onAccent,

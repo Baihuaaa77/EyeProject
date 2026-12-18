@@ -374,7 +374,8 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     func onDisplayTick() {
-        guard destination == .capture || (destination == .datasetCapture && datasetPhase == .recording) else { return }
+        guard (destination == .capture && !live.stageWaitingConfirm) ||
+            (destination == .datasetCapture && datasetPhase == .recording) else { return }
         let now = uptimeMs()
         let pair = engine.recordDisplayTick(hostTimeMs: now, screenBrightness: Double(UIScreen.main.brightness))
         let intensity = pair.first?.floatValue ?? 1.0
@@ -420,7 +421,7 @@ final class StrabismusLabStore: ObservableObject {
         switch state.stage {
         case .nearFixation:
             camera.setExposureLocked(true)
-            feedback.speak("开始看近，盯住白点", interrupt: true)
+            feedback.speak(config.codingScheme == .dark ? "保持正视" : "开始看近，盯住灯中央的小点", interrupt: true)
         case .farFixation:
             camera.setExposureLocked(true)
             feedback.speak("开始看远，盯住远处目标", interrupt: true)

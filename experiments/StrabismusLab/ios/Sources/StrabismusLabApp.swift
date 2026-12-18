@@ -401,18 +401,8 @@ struct LabCaptureStageView: View {
                                     .fill(Color(white: lum))
                                     .frame(width: dotPt, height: dotPt)
                                     .transaction { $0.animation = nil }
-                                if store.live.stage != .farFixation && fixPt >= 4 {
-                                    Circle()
-                                        .fill(Color.black)
-                                        .frame(width: fixPt, height: fixPt)
-                                    // 恒定低亮度中央微固视点（ON/OFF/STEADY 全程常亮，避免 8Hz 闪烁混淆固视稳定度；DARK 阴性对照保持全黑）
-                                    Circle()
-                                        .fill(LabPalette.accent.opacity(0.65))
-                                        .frame(width: 2.5, height: 2.5)
-                                } else if store.live.stage != .farFixation {
-                                    Circle()
-                                        .fill(LabPalette.accent.opacity(0.55))
-                                        .frame(width: 2.5, height: 2.5)
+                                if store.live.stage != .farFixation {
+                                    LabNearFocus(diameter: fixPt)
                                 }
                             }
                             .padding(.top, 4)
@@ -432,8 +422,12 @@ struct LabCaptureStageView: View {
                             .font(LabFont.title).foregroundColor(LabPalette.inkPrimary)
                             .multilineTextAlignment(.center)
                     } else if store.live.stageWaitingConfirm {
-                        stageBriefingCard
-                            .padding(.horizontal, 20)
+                        ScrollView {
+                            stageBriefingCard
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 10)
+                        }
+                        .padding(.bottom, 142)
                     } else if store.live.stage == .coverTest {
                         VStack(spacing: 8) {
                             Text(store.live.coverInstruction)
@@ -515,9 +509,7 @@ struct LabCaptureStageView: View {
                     .frame(width: coverDiameter, height: coverDiameter)
                     .offset(y: store.lowerCoverLamp ? coverGap : 0)
                 let fix = CGFloat(min(26, max(4, store.config.fixationDotDiameterMm * 6.05)))
-                Circle().fill(LabPalette.accent.opacity(0.65))
-                    .frame(width: fix, height: fix)
-                    .overlay(Circle().fill(LabPalette.stimulusBlack).frame(width: 3, height: 3))
+                LabCoverFocus(diameter: fix)
                     .offset(y: (coverDiameter + coverGap - fix) / 2)
             }
             .padding(.top, 9)
@@ -574,6 +566,9 @@ struct LabCaptureStageView: View {
                 .font(LabFont.title)
                 .foregroundColor(LabPalette.inkPrimary)
 
+            LabStagePreview(stage: store.live.stage, scheme: store.config.codingScheme)
+                .id(store.live.stage.title)
+
             Text(store.live.stageBriefingBody.isEmpty ? store.live.prompt : store.live.stageBriefingBody)
                 .font(LabFont.body)
                 .foregroundColor(LabPalette.inkSecondary)
@@ -621,7 +616,7 @@ struct LabCaptureStageView: View {
                     Image(systemName: "checkmark.circle.fill")
                     let ctaText = store.live.autoStartArmed
                         ? "立即开始（手动跳过等待）"
-                        : (store.live.stage == .farFixation ? "已找到远目标，开始本环节" : "准备好了，开始本环节")
+                        : "我明白了，现在开始"
                     Text(ctaText).font(LabFont.section)
                 }
                 .frame(maxWidth: .infinity, minHeight: 48)

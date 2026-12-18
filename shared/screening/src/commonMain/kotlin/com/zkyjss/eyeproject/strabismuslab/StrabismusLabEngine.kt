@@ -262,7 +262,7 @@ class StrabismusLabEngine(
     private fun stageRunningPrompt(stage: LabStage): String {
         val distInt = config.targetDistanceCm.coerceIn(18f, 45f).toInt()
         return when (stage) {
-            LabStage.NEAR_FIXATION -> "注视顶部白点中央 · 保持 $distInt cm"
+            LabStage.NEAR_FIXATION -> if (config.codingScheme == LabCodingScheme.DARK) "保持正视" else "盯住灯中央的小点 · 保持 $distInt cm"
             LabStage.FAR_FIXATION -> "越屏注视 6 m 远目标 · 手机稳在 $distInt cm"
             LabStage.COVER_TEST -> coverSteps.getOrNull(coverIndex)?.label ?: "动态遮盖"
             LabStage.PURSUIT -> "头部不动，双眼平滑跟随橙点"
@@ -1105,12 +1105,16 @@ class StrabismusLabEngine(
         val (briefTitle, briefBody, prompt) = when (stage) {
             LabStage.NEAR_FIXATION -> Triple(
                 "看近光码 · ${config.nearDurationSec} 秒",
-                if (canAuto) "保持约 $distInt 厘米，盯住顶部闪烁白点，稳住即自动开始。" else "调整至约 $distInt 厘米，准备好盯住顶部白点后点击「开始本环节」。",
+                when {
+                    config.codingScheme == LabCodingScheme.DARK -> "手机保持在眼前 $distInt 厘米，保持正视。"
+                    canAuto -> "盯住灯中央的小点，保持 $distInt 厘米，稳住即自动开始。"
+                    else -> "手机保持在眼前 $distInt 厘米，全程盯住灯中央的小点。"
+                },
                 if (canAuto) "调整至 $distInt cm，稳住即自动开始" else "调整至 $distInt cm，准备好后点击开始",
             )
             LabStage.FAR_FIXATION -> Triple(
                 "看远越屏 · ${config.farDurationSec} 秒",
-                "手机保持 $distInt 厘米略低于视线，越过屏幕盯住 6 米外固定目标后点击「开始本环节」。",
+                "手机放在眼前 $distInt 厘米，顶边略低于视线。越过手机看 6 米外的固定目标，头和手机不动。",
                 "手机稳在 $distInt cm，找好 6 m 目标后点击开始",
             )
             LabStage.COVER_TEST -> Triple(
@@ -1120,7 +1124,7 @@ class StrabismusLabEngine(
             )
             LabStage.PURSUIT -> Triple(
                 "平滑追踪 · ${config.pursuitDurationSec} 秒",
-                if (canAuto) "保持 $distInt 厘米且头部不动，双眼平滑跟随橙色圆点。" else "保持 $distInt 厘米且头部不动，准备好双眼跟随橙点后点击「开始本环节」。",
+                if (canAuto) "保持 $distInt 厘米且头部不动，双眼平滑跟随橙色圆点。" else "保持 $distInt 厘米且头部不动，眼睛跟着橙点移动。",
                 if (canAuto) "保持 $distInt cm 且头部不动，稳住即开始" else "保持 $distInt cm 且头部不动，准备好后点击开始",
             )
             else -> Triple("", "", "")
