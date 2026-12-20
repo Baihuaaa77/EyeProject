@@ -234,6 +234,231 @@ enum DatasetDualPositionMode: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+/// 台架独立实验模式 · 光源空间布局（严格独立定义光源坐标、中央固视坐标与相机光心，支持单/双灯与同径多方向配对）。
+enum BenchtopLightLayout: String, CaseIterable, Identifiable, Codable {
+    case fixedCenter = "FIXED_CENTER"
+    case fixedUpper = "FIXED_UPPER"
+    case fixedLower = "FIXED_LOWER"
+    case dualVertical = "DUAL_VERTICAL"
+    case dualHorizontal = "DUAL_HORIZONTAL"
+    case dualDiagPos45 = "DUAL_DIAG_POS45"
+    case dualDiagNeg45 = "DUAL_DIAG_NEG45"
+
+    var id: String { rawValue }
+
+    var isDual: Bool {
+        switch self {
+        case .fixedCenter, .fixedUpper, .fixedLower:
+            return false
+        case .dualVertical, .dualHorizontal, .dualDiagPos45, .dualDiagNeg45:
+            return true
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .fixedCenter: return "固定中心"
+        case .fixedUpper: return "固定上灯"
+        case .fixedLower: return "固定下灯"
+        case .dualVertical: return "双灯竖直"
+        case .dualHorizontal: return "双灯水平"
+        case .dualDiagPos45: return "双灯+45°"
+        case .dualDiagNeg45: return "双灯-45°"
+        }
+    }
+
+    var shortCode: String {
+        switch self {
+        case .fixedCenter: return "C"
+        case .fixedUpper: return "A"
+        case .fixedLower: return "B"
+        case .dualVertical: return "V"
+        case .dualHorizontal: return "H"
+        case .dualDiagPos45: return "DP45"
+        case .dualDiagNeg45: return "DN45"
+        }
+    }
+
+    var axisString: String {
+        switch self {
+        case .fixedCenter, .fixedUpper, .fixedLower: return "SINGLE"
+        case .dualVertical: return "VERTICAL"
+        case .dualHorizontal: return "HORIZONTAL"
+        case .dualDiagPos45: return "DIAG_POS45"
+        case .dualDiagNeg45: return "DIAG_NEG45"
+        }
+    }
+}
+
+/// 台架独立实验模式 · 时间编码方案（现行 Phase 0 / 候选低旁峰 Phase 47 / 无编码常亮单帧基线）。
+enum BenchtopCodingSchedule: String, CaseIterable, Identifiable, Codable {
+    case phase0 = "MSEQ_PHASE_0"
+    case phase47 = "MSEQ_PHASE_47"
+    case uncodedSteady = "UNCODED_STEADY_ON"
+
+    var id: String { rawValue }
+
+    var shortLabel: String {
+        switch self {
+        case .phase0: return "现行 P0"
+        case .phase47: return "候选 P47"
+        case .uncodedSteady: return "无编码常亮"
+        }
+    }
+
+    var shortCode: String {
+        switch self {
+        case .phase0: return "p0"
+        case .phase47: return "p47"
+        case .uncodedSteady: return "steady"
+        }
+    }
+
+    /// 63 位 m-序列基序列（+1 / -1），与 KMP `StimulusCodeV8.bits[0..<63]` 逐位一致。
+    static let baseMSeq63Bits: [Int] = {
+        var bits = [Int](repeating: 0, count: 63)
+        var state = 0x3F
+        for i in 0..<63 {
+            bits[i] = (state & 1) == 1 ? 1 : -1
+            let feedback = (state ^ (state >> 1)) & 1
+            state = (state >> 1) | (feedback << 5)
+        }
+        return bits
+    }()
+
+    /// Phase 0（现行码）64 码元逐 ON 交替槽位表：32 灭 + 16 槽1 + 16 槽2，前后半程各 8+8。
+    static let phase0DualSlotMap: [Int] = buildDualSlotMap(rightShift: 0)
+
+    /// Phase 47（候选低旁峰码：前 63 位循环右移 47 后末尾补 0，理想留出最大正旁峰由 0.375 降至 0.252）。
+    static let phase47DualSlotMap: [Int] = buildDualSlotMap(rightShift: 47)
+
+    private static func buildDualSlotMap(rightShift: Int) -> [Int] {
+        let base = baseMSeq63Bits
+        var bits64 = [Int](repeating: -1, count: 64)
+        for i in 0..<63 {
+            let src = ((i - rightShift) % 63 + 63) % 63
+            bits64[i] = base[src]
+        }
+        bits64[63] = -1
+        var slots = [Int](repeating: 0, count: 64)
+        var onCounter = 0
+        for i in 0..<64 {
+            if bits64[i] > 0 {
+                slots[i] = (onCounter % 2 == 0) ? 1 : 2
+                onCounter += 1
+            } else {
+                slots[i] = 0
+            }
+        }
+        return slots
+    }
+
+    /// 返回指定空间布局下的实际 64 码元槽位表：
+    /// - 双灯布局：0=灭，1=pos1，2=pos2（各 16 亮，总 32 亮）；
+    /// - 单灯布局：将全部 32 亮合并至槽位 1，保证与双灯严格等总光量、等总时长；
+    /// - 无编码常亮：64 格全为 1（恒定常亮，供标准单帧 Hirschberg 基线使用）。
+    func slotMap(for layout: BenchtopLightLayout) -> [Int] {
+        switch self {
+        case .uncodedSteady:
+            return [Int](repeating: 1, count: 64)
+        case .phase0:
+            let base = Self.phase0DualSlotMap
+            return layout.isDual ? base : base.map { $0 == 0 ? 0 : 1 }
+        case .phase47:
+            let base = Self.phase47DualSlotMap
+            return layout.isDual ? base : base.map { $0 == 0 ? 0 : 1 }
+        }
+    }
+
+    func activeSlot(forChip chip: Int, layout: BenchtopLightLayout) -> Int {
+        let idx = ((chip % 64) + 64) % 64
+        return slotMap(for: layout)[idx]
+    }
+}
+
+/// 台架独立实验模式 · 孔径与基线预设（支持同径等基线 Ø24/39 mm 四向公平比较与满孔径 Ø32/40 mm 主配置）。
+enum BenchtopAperturePreset: String, CaseIterable, Identifiable, Codable {
+    case d24_b39 = "D24_B39"
+    case d24_b40 = "D24_B40"
+    case d32_b40 = "D32_B40"
+
+    var id: String { rawValue }
+
+    var diameterMm: Double {
+        switch self {
+        case .d24_b39, .d24_b40: return 24.0
+        case .d32_b40: return 32.0
+        }
+    }
+
+    var baselineMm: Double {
+        switch self {
+        case .d24_b39: return 39.0
+        case .d24_b40, .d32_b40: return 40.0
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .d24_b39: return "Ø24·39mm"
+        case .d24_b40: return "Ø24·40mm"
+        case .d32_b40: return "Ø32·40mm"
+        }
+    }
+}
+
+/// 台架采集目标类型（区分物理模型眼与真实受试者，供离线脚本选择 `phantom_nbk7` 或 `human` 光学常数）。
+enum BenchtopTargetType: String, CaseIterable, Identifiable, Codable {
+    case phantomBinocular = "PHANTOM_BINOCULAR"
+    case phantomLeft = "PHANTOM_LEFT"
+    case phantomRight = "PHANTOM_RIGHT"
+    case humanSubject = "HUMAN_SUBJECT"
+
+    var id: String { rawValue }
+
+    var isPhantom: Bool { self != .humanSubject }
+
+    var label: String {
+        switch self {
+        case .phantomBinocular: return "双模型眼"
+        case .phantomLeft: return "左模型眼"
+        case .phantomRight: return "右模型眼"
+        case .humanSubject: return "真人对照"
+        }
+    }
+
+    var shortCode: String {
+        switch self {
+        case .phantomBinocular: return "phBin"
+        case .phantomLeft: return "phL"
+        case .phantomRight: return "phR"
+        case .humanSubject: return "human"
+        }
+    }
+}
+
+/// 台架眼裂遮挡与环境反光分层标签（对应验证方案 S0–S3 分层）。
+enum BenchtopStressStratum: String, CaseIterable, Identifiable, Codable {
+    case s0Clean = "S0_CLEAN"
+    case s1GlassesGlare = "S1_GLASSES_GLARE"
+    case s2GhostOverlap = "S2_GHOST_OVERLAP"
+    case s3OcclusionFrame = "S3_OCCLUSION_FRAME"
+
+    var id: String { rawValue }
+
+    var shortLabel: String {
+        switch self {
+        case .s0Clean: return "S0 干净"
+        case .s1GlassesGlare: return "S1 戴镜反光"
+        case .s2GhostOverlap: return "S2 鬼影侵入"
+        case .s3OcclusionFrame: return "S3 遮挡截断"
+        }
+    }
+}
+
+/// 台架常用机械转角档位（度，对应精密旋转台 -25° ~ +25°）。
+let benchtopMechanicalAnglePresetsDeg: [Int] = [-25, -20, -15, -10, -5, 0, 5, 10, 15, 20, 25]
+
 /// 快捷采集单次样本元数据（写入 `dataset_meta.json`，供电脑端离线批量评测使用）。
 struct DatasetSampleMeta: Codable {
     struct CameraIntrinsicsMeta: Codable {
@@ -299,6 +524,46 @@ struct DatasetSampleMeta: Codable {
         let maxAbsYawDeg: Double?
     }
 
+    /// 可选台架独立实验元数据（v1.1.0，记录固定单灯/双灯多方向/Phase 47/无编码常亮/独立三坐标系与模型眼参数；旧归档缺省 nil）。
+    struct BenchtopExperimentMeta: Codable {
+        let enabled: Bool
+        let protocolVersion: String
+        let layout: String
+        let isDualPosition: Bool
+        let codingSchedule: String
+        let aperturePreset: String
+        let diameterMm: Double
+        let requestedBaselineMm: Double
+        let actualBaselineMm: Double
+        let equalFluxScaledToD24: Bool
+        let equalFluxLinearGain: Double
+        let renderedPeakWhite: Double
+        let totalOnChips: Int
+        let chipSlotMap: [Int]
+        let cameraOffsetXMm: Double
+        let pos1OffsetXMm: Double
+        let pos1OffsetYMm: Double
+        let pos2OffsetXMm: Double
+        let pos2OffsetYMm: Double
+        let fixationOffsetXMm: Double
+        let fixationOffsetYMm: Double
+        let screenWidthPt: Double
+        let screenHeightPt: Double
+        let ptPerMm: Double
+        let allowNoFace: Bool
+        let targetType: String
+        let opticalProfile: String
+        let stressStratum: String
+        let mechanicalDistanceCm: Double
+        let mechanicalAngleDeg: Double
+        let repeatIndex: Int
+        let showFixationReticle: Bool
+        let faceDetectedFrameCount: Int
+        let totalRecordedFrameCount: Int
+        let recordingStartHostTimeMs: Int64
+        let recordingEndHostTimeMs: Int64
+    }
+
     let schemaVersion: String
     let sampleId: String
     let subjectId: String
@@ -329,6 +594,16 @@ struct DatasetSampleMeta: Codable {
     let dualPositionPilot: DualPositionPilotMeta?
     let distanceSource: String?
     let eccentricRuler: EccentricRulerMeta?
+    let benchtopExperiment: BenchtopExperimentMeta?
+    var internalCapture: InternalCaptureMeta? = nil
+
+    var benchtopShortTag: String? {
+        guard let b = benchtopExperiment, b.enabled else { return nil }
+        let layoutCode = BenchtopLightLayout(rawValue: b.layout)?.shortCode ?? b.layout
+        let schedCode = BenchtopCodingSchedule(rawValue: b.codingSchedule)?.shortCode ?? b.codingSchedule
+        let deg = Int(b.mechanicalAngleDeg.rounded())
+        return "台架 \(layoutCode)·\(schedCode)·\(deg)°"
+    }
 
     var rulerShortTag: String? {
         guard let r = eccentricRuler, r.enabled else { return nil }
@@ -342,6 +617,7 @@ struct DatasetSampleMeta: Codable {
     }
 
     var dualPositionShortTag: String? {
+        if let trial = internalCapture?.trial { return trial.label }
         guard let dp = dualPositionPilot, dp.enabled else { return nil }
         if dp.mode == DatasetDualPositionMode.symHorizontal.rawValue || dp.axis == "HORIZONTAL" {
             let dx = Int(abs(dp.deltaXMm ?? 39.0).rounded())

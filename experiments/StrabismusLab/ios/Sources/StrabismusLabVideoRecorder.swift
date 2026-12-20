@@ -111,6 +111,12 @@ final class StrabismusLabVideoRecorder {
     private var sessionId = ""
     private var highQualityDatasetMode = false
     private var sessionDirectory: URL?
+    private let filePrefix: String
+
+    init(filePrefix: String = "") {
+        self.filePrefix = filePrefix
+    }
+
     private var outputURL: URL?
     private var writer: AVAssetWriter?
     private var input: AVAssetWriterInput?
@@ -137,7 +143,7 @@ final class StrabismusLabVideoRecorder {
 
     func startSession(sessionId: String, directory: URL, highQualityDatasetMode: Bool = false) {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = directory.appendingPathComponent("original.mp4")
+        let url = directory.appendingPathComponent(filePrefix + "original.mp4")
         lock.lock()
         self.active = true
         self.sessionId = sessionId
@@ -343,6 +349,8 @@ final class StrabismusLabVideoRecorder {
                 self.encodeFrame(lastPending)
             }
             guard let rawURL = self.outputURL, let w = self.writer, let inp = self.input else {
+                self.outputURL = nil
+                self.sessionDirectory = nil
                 DispatchQueue.main.async { completion(nil, 0, 0, 0) }
                 return
             }
@@ -375,7 +383,7 @@ final class StrabismusLabVideoRecorder {
                 sourceHeight: srcH,
                 videoWidth: vidW,
                 videoHeight: vidH,
-                to: directory.appendingPathComponent("video_frames.jsonl")
+                to: directory.appendingPathComponent(self.filePrefix + "video_frames.jsonl")
             )
             DispatchQueue.main.async {
                 completion(rawURL, capturedStamps.count, vidW, vidH)

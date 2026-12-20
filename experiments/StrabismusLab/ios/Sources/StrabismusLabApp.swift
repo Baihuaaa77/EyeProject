@@ -6,12 +6,19 @@ import UIKit
 @main
 struct StrabismusLabApp: App {
     @StateObject private var store = StrabismusLabStore()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             LabRootView()
                 .environmentObject(store)
                 .preferredColorScheme(.dark)
+                .onChange(of: scenePhase) { phase in
+                    if phase == .active && !store.cameraAuthorized { store.checkPermission() }
+                    if phase == .background && store.destination == .datasetCapture {
+                        store.cancelDatasetCapture()
+                    }
+                }
         }
     }
 }
@@ -21,6 +28,12 @@ struct LabRootView: View {
 
     var body: some View {
         switch store.destination {
+        case .home:
+            LabHome()
+        case .inventory:
+            LabDatasetSetupView()
+        case .clinical:
+            ClinicalSetup()
         case .console:
             LabConsoleView()
         case .capture:
@@ -63,35 +76,13 @@ struct LabConsoleView: View {
             LabPalette.canvas.ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    // 顶栏
                     HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("StrabismusLab").font(LabFont.title).foregroundColor(LabPalette.inkPrimary)
-                            Text("PTMF 3D CORNEAL LAB · v1.0.9").font(LabFont.microMono).foregroundColor(LabPalette.accent)
-                        }
+                        Button(action: store.backToConsole) {
+                            Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                        }.accessibilityLabel("回到首页")
+                        Text("自定义协议").font(LabFont.title).foregroundColor(LabPalette.inkPrimary)
                         Spacer()
-                        HStack(spacing: 8) {
-                            Button(action: store.openDatasetSetup) {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "tray.and.arrow.down.fill")
-                                    Text("数据集 \(store.datasetSamples.count)").font(LabFont.caption)
-                                }
-                                .foregroundColor(LabPalette.accent)
-                                .padding(.horizontal, 10).padding(.vertical, 8)
-                                .background(LabPalette.accentSoft)
-                                .clipShape(Capsule())
-                                .overlay(Capsule().stroke(LabPalette.accent, lineWidth: 1))
-                            }
-                            Button(action: store.openHistory) {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "list.bullet")
-                                    Text("记录 \(store.history.count)").font(LabFont.caption)
-                                }
-                                .foregroundColor(LabPalette.inkPrimary)
-                                .padding(.horizontal, 10).padding(.vertical, 8)
-                                .overlay(Capsule().stroke(LabPalette.hairlineStrong, lineWidth: 1))
-                            }
-                        }
+                        Button("测量报告", action: store.openHistory).frame(minHeight: 44)
                     }
 
                     Button { checkingDepth = true } label: {

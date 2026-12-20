@@ -2,95 +2,102 @@ import EyeScreening
 import SwiftUI
 import UIKit
 
-/// 快捷数据集采集控制台与样本管理页：
-/// 严格仅保留「受试者 ID」「距离（25 cm / 33 cm）」「戴镜（裸眼 / 戴镜）」三项最小标签，
-/// 采集数据直接落盘至 `Documents/StrabismusDataset/`，支持 USB 文件共享直拷与一键整包 ZIP 导出。
+/// 样本管理独立于采集，台架配置不与人体对照同屏。
 struct LabDatasetSetupView: View {
     @EnvironmentObject var store: StrabismusLabStore
     @State private var shareURL: URL?
+    @State private var deleteId: String?
+    @State private var preview = false
+
+    private var inventory: Bool { store.destination == .inventory }
+    private var title: String {
+        inventory ? "样本与导出" : (store.datasetBenchtopModeEnabled ? "台架实验" : "内部采集")
+    }
+    private var actionLabel: String {
+        if store.datasetBenchtopModeEnabled { return "进入台架取景" }
+        switch store.internalMode {
+        case .paired: return "开始配对  ·  2 × 10 秒"
+        case .probe: return "预检并录制  ·  10 秒"
+        case .quick: return "开始录制  ·  8 秒"
+        case .ruler: return store.datasetRulerTapeConfirmed ? "开始标尺采集" : "对齐标尺纸条"
+        }
+    }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            LabPalette.canvas.ignoresSafeArea()
-            VStack(spacing: 0) {
-                // 顶栏
-                HStack {
-                    Button(action: store.backToConsole) {
-                        Image(systemName: "chevron.left")
-                            .foregroundColor(LabPalette.inkPrimary)
-                            .frame(width: 44, height: 44)
+        VStack(spacing: 0) {
+            HStack {
+                Button(action: store.backToConsole) {
+                    Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                }.accessibilityLabel("回到首页")
+                Text(title).font(LabFont.title).foregroundColor(LabPalette.inkPrimary)
+                Spacer()
+                if !inventory {
+                    Button(action: store.openInventory) {
+                        Label("样本 \(store.datasetSamples.count)", systemImage: "tray.full")
+                            .font(LabFont.body).frame(minHeight: 44)
                     }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("快捷数据集采集").font(LabFont.title).foregroundColor(LabPalette.inkPrimary)
-                        Text("8s · 64 码元 · ±2 cm · Ø\(Int(store.datasetStimulusDiameterMm))mm").font(LabFont.microMono).foregroundColor(LabPalette.accent)
-                    }
-                    Spacer()
-                    Text("\(store.datasetSamples.count) 条")
-                        .font(LabFont.metricMono)
-                        .foregroundColor(LabPalette.verified)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(LabPalette.verified.opacity(0.14))
-                        .clipShape(Capsule())
                 }
-                .padding(.horizontal, 12).padding(.vertical, 6)
-
-                Divider().background(LabPalette.hairline)
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        // 实时预览与对距预览窗
-                        previewCard
-
-                        // 最小必要采集标签（无环境标签、无偏角真值标签）
-                        configCard
-
-                        // 已采集数据集管理与迁移导出
+            }.padding(.horizontal, 12).padding(.vertical, 6)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if inventory {
                         datasetInventoryCard
+                    } else {
+                        if !store.cameraAuthorized || store.cameraError != nil { LabCameraNotice() }
+                        if !store.datasetBenchtopModeEnabled { modeCard }
+                        configCard
+                        DisclosureGroup("实时取景与头位", isExpanded: $preview) {
+                            if preview { previewCard.padding(.top, 10) }
+                        }.font(LabFont.section).dsCard()
+                        LabFeedbackControlBar(feedback: store.feedback).dsCard()
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
-                    .padding(.bottom, 100)
-                }
+                }.padding(16)
+            }.scrollDismissesKeyboard(.interactively)
+            if !inventory {
+                let ready = store.cameraAuthorized && !store.datasetSubjectId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                Button(action: store.beginDatasetPlan) {
+                    Label(actionLabel, systemImage: "viewfinder").font(LabFont.section)
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .background(ready ? LabPalette.accent : LabPalette.surfaceElevated)
+                        .foregroundColor(ready ? LabPalette.onAccent : LabPalette.inkSecondary)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                }.disabled(!ready).padding(.horizontal, 16).padding(.vertical, 12)
             }
+        }
+        .tint(LabPalette.accent).background(LabPalette.canvas.ignoresSafeArea())
+        .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { shareURL = nil } })) {
+            if let url = shareURL { LabShareSheet(items: [url]) }
+        }
+        .alert("删除本机样本？", isPresented: Binding(get: { deleteId != nil }, set: { if !$0 { deleteId = nil } }),
+               presenting: deleteId) { id in
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) { store.deleteDatasetSample(id) }
+        } message: { id in Text("将删除 \(id) 的视频和记录。") }
+    }
 
-            // 底部主 CTA
-            VStack(spacing: 0) {
-                Divider().background(LabPalette.hairline)
-                Button(action: store.startDatasetArming) {
-                    HStack(spacing: 8) {
-                        Image(systemName: store.datasetRulerModeEnabled ? "ruler.fill" : "record.circle.fill")
-                        if store.datasetRulerModeEnabled {
-                            let stepHint = store.datasetRulerTapeConfirmed
-                                ? "开始标尺采集（\(store.datasetRulerTarget.shortLabel) · \(store.datasetGlasses.label)）"
-                                : "贴纸条对齐并开始 9 档采集（\(store.datasetGlasses.label)）"
-                            Text(stepHint)
-                                .font(LabFont.section)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.82)
-                        } else {
-                            let prismSuffix = store.datasetPrismSummaryTag.map { " · \($0)" } ?? ""
-                            let dpSuffix = store.datasetDualPositionMode.shortTag.map { " · \($0)" } ?? ""
-                            Text("开始 8 秒快捷采集（\(store.datasetTargetDistance.label) · \(store.datasetGlasses.label)\(prismSuffix)\(dpSuffix)）")
-                                .font(LabFont.section)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.82)
+    private var modeCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("采集模式", selection: Binding(get: { store.internalMode }, set: store.selectInternalMode)) {
+                ForEach(InternalMode.allCases) { mode in Text(mode.title).tag(mode) }
+            }.pickerStyle(.segmented)
+            Text(store.internalMode.subtitle).font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if store.internalMode.usesProbe {
+                HStack(spacing: 8) {
+                    ForEach(InternalLamp.allCases.filter { store.internalMode == .probe || $0 != .alternating }) { lamp in
+                        dsChoiceButton(lamp.title, active: store.internalLamp == lamp) {
+                            store.feedback.toggle()
+                            store.internalLamp = lamp
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .background(store.cameraAuthorized ? LabPalette.accent : LabPalette.surfaceElevated)
-                    .foregroundColor(store.cameraAuthorized ? LabPalette.onAccent : LabPalette.inkTertiary)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
-                .disabled(!store.cameraAuthorized)
-                .padding(.horizontal, 16).padding(.vertical, 12)
+                if store.internalMode == .paired {
+                    Text("随机先后 · 每遍预检 2 秒，再录 8 秒").font(LabFont.caption).foregroundColor(LabPalette.accent)
+                }
+                Label("始终看中央小箭头，忽略上下白光", systemImage: "eye")
+                    .font(LabFont.body).foregroundColor(LabPalette.inkPrimary)
             }
-            .background(LabPalette.canvas.opacity(0.95))
-        }
-        .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { shareURL = nil } })) {
-            if let url = shareURL {
-                LabShareSheet(items: [url])
-            }
-        }
+        }.dsCard()
     }
 
     private var previewCard: some View {
@@ -130,7 +137,7 @@ struct LabDatasetSetupView: View {
             } else {
                 VStack(spacing: 10) {
                     Text("需要前置相机权限").font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
-                    Button("授权相机", action: store.checkPermission)
+                    Button("检查相机权限", action: store.checkPermission)
                         .padding(.horizontal, 16).padding(.vertical, 10)
                         .background(LabPalette.accent)
                         .foregroundColor(LabPalette.onAccent)
@@ -148,8 +155,9 @@ struct LabDatasetSetupView: View {
         VStack(alignment: .leading, spacing: 12) {
             // 受试者编号
             HStack(spacing: 8) {
-                Text("受试者").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 52, alignment: .leading)
-                TextField("SUBJ-001", text: $store.datasetSubjectId)
+                Text(store.datasetBenchtopModeEnabled ? "编号" : "受试者").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 52, alignment: .leading)
+                TextField("匿名编号", text: $store.datasetSubjectId)
+                    .autocorrectionDisabled().submitLabel(.done)
                     .font(LabFont.metricMono)
                     .foregroundColor(LabPalette.inkPrimary)
                     .textFieldStyle(.plain)
@@ -161,31 +169,22 @@ struct LabDatasetSetupView: View {
                     Text("+1")
                         .font(LabFont.metricMono)
                         .foregroundColor(LabPalette.accent)
-                        .frame(minWidth: 44, minHeight: 38)
+                        .frame(minWidth: 44, minHeight: 44)
                         .background(LabPalette.accentSoft)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                         .overlay(RoundedRectangle(cornerRadius: 10).stroke(LabPalette.accent, lineWidth: 1))
                 }
             }
 
-            // 采集模式切换（常规 / 横置标尺纸条 9 档偏心注视）
-            HStack(spacing: 8) {
-                Text("模式").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 52, alignment: .leading)
-                dsChoiceButton("常规 / 棱镜", active: !store.datasetRulerModeEnabled) {
-                    store.setDatasetRulerMode(false)
-                }
-                dsChoiceButton("横置标尺 9 档", active: store.datasetRulerModeEnabled) {
-                    store.setDatasetRulerMode(true)
-                }
-            }
-
-            // 目标距离（标尺模式下锁定 33 cm · Ø32 mm；常规模式可选 25 / 33 cm）
+            // 目标距离（标尺模式下锁定 33 cm；常规与台架模式可选 25 / 33 cm）
             if !store.datasetRulerModeEnabled {
                 HStack(spacing: 8) {
                     Text("距离").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 52, alignment: .leading)
                     ForEach(DatasetTargetDistance.allCases) { opt in
-                        let diam = Int(StrabismusLabStore.recommendedStimulusDiameterMm(forDistanceCm: opt.cm))
-                        dsChoiceButton("\(opt.label) · Ø\(diam)", active: store.datasetTargetDistance == opt) {
+                        let diam = store.datasetBenchtopModeEnabled
+                            ? Int(store.benchtopAperture.diameterMm)
+                            : Int(StrabismusLabStore.recommendedStimulusDiameterMm(forDistanceCm: opt.cm))
+                        dsChoiceButton(store.datasetBenchtopModeEnabled ? "\(opt.label) · Ø\(diam)" : opt.label, active: store.datasetTargetDistance == opt) {
                             store.feedback.toggle()
                             store.datasetTargetDistance = opt
                         }
@@ -204,7 +203,9 @@ struct LabDatasetSetupView: View {
                 }
             }
 
-            if store.datasetRulerModeEnabled {
+            if store.datasetBenchtopModeEnabled {
+                benchtopConfigSection
+            } else if store.datasetRulerModeEnabled {
                 // 横置标尺纸条 9 档偏心注视配置区（1 cm 纸条贴屏幕正面虚线带，33 cm 对称上下 40 mm）
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -249,6 +250,22 @@ struct LabDatasetSetupView: View {
                 .background(LabPalette.surfaceElevated.opacity(0.65))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(LabPalette.accent.opacity(0.4), lineWidth: 1))
+            } else if store.internalMode.usesProbe {
+                Divider().overlay(LabPalette.hairline)
+                HStack {
+                    Text("光线").font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
+                    Spacer()
+                    Picker("光线", selection: $store.internalLighting) {
+                        ForEach(InternalLighting.allCases) { value in Text(value.rawValue).tag(value) }
+                    }.labelsHidden().frame(minHeight: 44)
+                }
+                HStack {
+                    Text("反光位置").font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
+                    Spacer()
+                    Picker("反光位置", selection: $store.reflectionSite) {
+                        ForEach(ReflectionSite.allCases) { value in Text(value.rawValue).tag(value) }
+                    }.labelsHidden().frame(minHeight: 44)
+                }
             } else {
                 // 可选三棱镜诱导真值标签（默认无；开启后选基底与度数）
                 HStack(spacing: 8) {
@@ -308,8 +325,6 @@ struct LabDatasetSetupView: View {
                 }
             }
 
-            Divider().background(LabPalette.hairline)
-            LabFeedbackControlBar(feedback: store.feedback)
         }
         .dsCard()
     }
@@ -380,10 +395,13 @@ struct LabDatasetSetupView: View {
                                         let color = state == true ? LabPalette.verified : (state == false ? LabPalette.danger : LabPalette.caution)
                                         dsTag("\(pTag)\(suffix)", color)
                                     }
+                                    if let btTag = sample.meta.benchtopShortTag {
+                                        dsTag(btTag, LabPalette.accent)
+                                    }
                                     if let rTag = sample.meta.rulerShortTag {
                                         dsTag(rTag, LabPalette.caution)
                                     }
-                                    if let dpTag = sample.meta.dualPositionShortTag {
+                                    if sample.meta.benchtopShortTag == nil, let dpTag = sample.meta.dualPositionShortTag {
                                         dsTag(dpTag, LabPalette.accent)
                                     }
                                     if sample.meta.distanceSource == "TRUEDEPTH" {
@@ -409,14 +427,14 @@ struct LabDatasetSetupView: View {
                             } label: {
                                 Image(systemName: "square.and.arrow.up")
                                     .foregroundColor(LabPalette.accent)
-                                    .frame(width: 36, height: 36)
+                                    .frame(width: 44, height: 44)
                             }
                             Button {
-                                store.deleteDatasetSample(sample.id)
+                                deleteId = sample.id
                             } label: {
                                 Image(systemName: "trash")
                                     .foregroundColor(LabPalette.danger.opacity(0.85))
-                                    .frame(width: 36, height: 36)
+                                    .frame(width: 44, height: 44)
                             }
                         }
                         .padding(10)
@@ -428,6 +446,161 @@ struct LabDatasetSetupView: View {
             }
         }
         .dsCard()
+    }
+
+    private var benchtopConfigSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("台架实验配置 · 独立三坐标")
+                    .font(LabFont.caption)
+                    .foregroundColor(LabPalette.accent)
+                Spacer()
+                Text(store.benchtopTargetType.isPhantom ? "phantom_nbk7" : "human_eye")
+                    .font(LabFont.microMono)
+                    .foregroundColor(LabPalette.inkTertiary)
+            }
+
+            // 目标类型（模型眼 / 真人对照）
+            HStack(spacing: 6) {
+                Text("对象").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 44, alignment: .leading)
+                ForEach(BenchtopTargetType.allCases) { target in
+                    dsChoiceButton(target.label, active: store.benchtopTargetType == target) {
+                        store.setBenchtopTargetType(target)
+                    }
+                }
+            }
+
+            // 光源空间布局（固定上/下/中心单灯 + 竖直/水平/±45° 双灯）
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    Text("单灯").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 44, alignment: .leading)
+                    ForEach([BenchtopLightLayout.fixedCenter, .fixedUpper, .fixedLower]) { layout in
+                        dsChoiceButton(layout.shortLabel, active: store.benchtopLayout == layout) {
+                            store.feedback.toggle()
+                            store.benchtopLayout = layout
+                        }
+                    }
+                }
+                HStack(spacing: 6) {
+                    Text("双灯").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 44, alignment: .leading)
+                    ForEach([BenchtopLightLayout.dualVertical, .dualHorizontal, .dualDiagPos45, .dualDiagNeg45]) { layout in
+                        dsChoiceButton(layout.shortLabel, active: store.benchtopLayout == layout) {
+                            store.feedback.toggle()
+                            store.benchtopLayout = layout
+                        }
+                    }
+                }
+            }
+
+            // 时间编码序列（Phase 0 / Phase 47 / 无编码常亮）
+            HStack(spacing: 6) {
+                Text("编码").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 44, alignment: .leading)
+                ForEach(BenchtopCodingSchedule.allCases) { sched in
+                    dsChoiceButton(sched.shortLabel, active: store.benchtopSchedule == sched) {
+                        store.feedback.toggle()
+                        store.benchtopSchedule = sched
+                    }
+                }
+            }
+
+            // 孔径与基线预设 + 等总光量开关
+            HStack(spacing: 6) {
+                Text("孔径").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 44, alignment: .leading)
+                ForEach(BenchtopAperturePreset.allCases) { preset in
+                    dsChoiceButton(preset.shortLabel, active: store.benchtopAperture == preset) {
+                        store.feedback.toggle()
+                        store.benchtopAperture = preset
+                    }
+                }
+            }
+
+            if store.benchtopAperture == .d32_b40 {
+                Toggle(isOn: $store.benchtopEqualFluxToD24) {
+                    Text(String(format: "匹配 Ø24 总光量（线性 %.2f× · 屏值 %.2f）", store.benchtopEqualFluxLinearGain, store.benchtopRenderedPeakWhite))
+                        .font(LabFont.microMono)
+                        .foregroundColor(LabPalette.inkPrimary)
+                }
+                .tint(LabPalette.accent)
+            }
+
+            // 压力分层标签（S0–S3）
+            HStack(spacing: 6) {
+                Text("分层").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 44, alignment: .leading)
+                ForEach(BenchtopStressStratum.allCases) { stratum in
+                    dsChoiceButton(stratum.shortLabel, active: store.benchtopStressStratum == stratum) {
+                        store.feedback.toggle()
+                        store.benchtopStressStratum = stratum
+                    }
+                }
+            }
+
+            // 机械转角与重复编号
+            HStack(spacing: 6) {
+                Text("转角").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 44, alignment: .leading)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(benchtopMechanicalAnglePresetsDeg, id: \.self) { deg in
+                            let active = store.benchtopMechanicalAngleDeg == deg
+                            Button {
+                                store.feedback.toggle()
+                                store.benchtopMechanicalAngleDeg = deg
+                            } label: {
+                                Text("\(deg)°")
+                                    .font(LabFont.metricMono)
+                                    .frame(minWidth: 44, minHeight: 40)
+                                    .foregroundColor(active ? LabPalette.onAccent : LabPalette.inkSecondary)
+                                    .background(active ? LabPalette.rightEye : LabPalette.surface)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(active ? LabPalette.rightEye : LabPalette.hairline, lineWidth: 1))
+                            }
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                Text("重复").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary).frame(width: 44, alignment: .leading)
+                Button {
+                    store.feedback.toggle()
+                    store.benchtopRepeatIndex = max(1, store.benchtopRepeatIndex - 1)
+                } label: {
+                    Image(systemName: "minus")
+                        .frame(width: 40, height: 36)
+                        .foregroundColor(LabPalette.inkPrimary)
+                        .background(LabPalette.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(LabPalette.hairline, lineWidth: 1))
+                }
+                Text("R\(store.benchtopRepeatIndex)")
+                    .font(LabFont.metricMono)
+                    .foregroundColor(LabPalette.accent)
+                    .frame(minWidth: 38)
+                Button {
+                    store.feedback.toggle()
+                    store.benchtopRepeatIndex += 1
+                } label: {
+                    Image(systemName: "plus")
+                        .frame(width: 40, height: 36)
+                        .foregroundColor(LabPalette.inkPrimary)
+                        .background(LabPalette.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(LabPalette.hairline, lineWidth: 1))
+                }
+                Spacer()
+                Toggle("无脸录制", isOn: $store.benchtopAllowNoFace)
+                    .labelsHidden()
+                    .tint(LabPalette.verified)
+                Text("无脸").font(LabFont.microMono).foregroundColor(LabPalette.inkSecondary)
+                Toggle("固视靶", isOn: $store.benchtopShowFixationReticle)
+                    .labelsHidden()
+                    .tint(LabPalette.accent)
+                Text("固视").font(LabFont.microMono).foregroundColor(LabPalette.inkSecondary)
+            }
+        }
+        .padding(10)
+        .background(LabPalette.surfaceElevated.opacity(0.65))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(LabPalette.accent.opacity(0.45), lineWidth: 1))
     }
 
     private func rulerTargetRow(_ targets: [DatasetRulerTarget]) -> some View {
@@ -463,10 +636,7 @@ struct LabDatasetSetupView: View {
     }
 }
 
-/// 纯黑 #000000 8 秒严格距离监督采集舞台：
-/// - `.arming`：未到位绝不开录，距离进入 `target ± 2 cm` 并连续稳定 0.6s 自动启动 8 秒录制；
-/// - `.recording`：顶部 60Hz 纯白 m-序列编码白点闪烁；任何时候距离偏差 > 2 cm 自动中止丢弃脏数据并回到 `.arming` 重来；
-/// - `.completed`：展示本条采集校验结果，一键继续下一条或返回导出。
+/// 配对时从对距开始就显示固定靶，预检和正式采集共用一套坐标。
 struct LabDatasetCaptureView: View {
     @EnvironmentObject var store: StrabismusLabStore
 
@@ -481,7 +651,10 @@ struct LabDatasetCaptureView: View {
                 // - 关闭：单位置顶部白点（25 cm → Ø22 mm / 33 cm → Ø32 mm）；
                 // - 对称上下：围绕恒定中央蓝点（下移 20 mm）以 40 mm 基线逐 ON 码元高频对称交替；
                 // - 对称左右：围绕顶部中央蓝点以 39 mm 基线（Ø24/22 mm）逐 ON 码元高频对称交替。
-                if store.datasetPhase == .recording {
+                if store.datasetPhase == .recording || store.datasetPhase == .probing {
+                    if store.datasetBenchtopModeEnabled {
+                        benchtopStimulusLayer
+                    } else {
                     GeometryReader { geo in
                         let lum = Double(min(1, max(0, store.renderedIntensity)))
                         let ptPerMm = CGFloat(StrabismusLabStore.datasetPtPerMm)
@@ -583,6 +756,7 @@ struct LabDatasetCaptureView: View {
                             Spacer()
                         }
                     }
+                    }
                 }
 
                 // 中央状态主卡
@@ -591,7 +765,12 @@ struct LabDatasetCaptureView: View {
                     case .tapeGuide:
                         tapeGuideOverlay
                     case .arming:
-                        if store.datasetRulerModeEnabled {
+                        if let trial = store.trial {
+                            trialAlignment(trial)
+                        } else if store.datasetBenchtopModeEnabled {
+                            benchtopArmingCard
+                                .padding(.horizontal, 16)
+                        } else if store.datasetRulerModeEnabled {
                             // 纸条贴在 L1/L2 正中（顶部下方约 197–257 pt），对距卡片下移避开纸条遮挡
                             VStack {
                                 Spacer().frame(height: 266)
@@ -603,7 +782,7 @@ struct LabDatasetCaptureView: View {
                             armingCenterCard
                                 .padding(.horizontal, 20)
                         }
-                    case .recording:
+                    case .probing, .recording:
                         EmptyView()
                     case .saving:
                         VStack(spacing: 12) {
@@ -612,7 +791,9 @@ struct LabDatasetCaptureView: View {
                                 .font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
                         }
                     case .completed:
-                        if store.datasetRulerModeEnabled {
+                        if let trial = store.trial {
+                            trialReceipt(trial)
+                        } else if store.datasetRulerModeEnabled {
                             VStack {
                                 Spacer().frame(height: 266)
                                 ScrollView {
@@ -622,17 +803,28 @@ struct LabDatasetCaptureView: View {
                                 }
                             }
                         } else {
-                            completedCenterCard
-                                .padding(.horizontal, 20)
+                            ScrollView { completedCenterCard.padding(20) }
                         }
                     }
                 }
 
                 // 底部紧凑距离监督遥测条
-                if store.datasetPhase == .arming || store.datasetPhase == .recording {
+                if store.datasetPhase == .arming || store.datasetPhase == .recording || store.datasetPhase == .probing {
                     VStack {
                         Spacer()
-                        bottomTelemetryBar
+                        if store.trial != nil {
+                            HStack {
+                                Text(store.datasetPhase == .arming ? "对准后自动开始" :
+                                     (store.datasetPhase == .probing ? "预检中" : "正在录制"))
+                                    .font(LabFont.caption)
+                                Spacer()
+                                Button(action: store.cancelDatasetCapture) {
+                                    Label("退出", systemImage: "xmark").font(LabFont.body).frame(minWidth: 68, minHeight: 48)
+                                }
+                            }.padding(.horizontal, 20).foregroundColor(LabPalette.inkSecondary)
+                        } else {
+                            bottomTelemetryBar
+                        }
                     }
                 }
             }
@@ -640,6 +832,77 @@ struct LabDatasetCaptureView: View {
     }
 
     /// 1.0 cm 横置标尺纸条贴合双虚线引导层：
+    private func trialAlignment(_ trial: InternalTrial) -> some View {
+        let centerPt = CGFloat((store.datasetStimulusDiameterMm * 0.5 + StrabismusLabStore.datasetDualPositionDeltaYMm * 0.5)
+                               * StrabismusLabStore.datasetPtPerMm + 9)
+        return GeometryReader { geo in
+            activeFovealReticle(cueIndex: 0, progress: 0)
+                .position(x: geo.size.width / 2, y: centerPt)
+            VStack(spacing: 13) {
+                Text(trial.label).font(LabFont.section).foregroundColor(LabPalette.accent)
+                Text(store.datasetLiveDistanceCm.map { String(format: "%.1f cm", $0) } ?? "— cm")
+                    .font(LabFont.metricHero).foregroundColor(store.datasetDistanceInRange ? LabPalette.verified : LabPalette.inkPrimary)
+                Text(store.datasetHint).font(LabFont.section).foregroundColor(LabPalette.inkPrimary)
+                ProgressView(value: store.datasetHoldProgress).tint(LabPalette.verified)
+                Text("盯住小箭头，忽略白光").font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
+                if let reason = store.datasetLastAbortReason {
+                    Text(reason).font(LabFont.caption).foregroundColor(LabPalette.caution)
+                }
+            }.multilineTextAlignment(.center).padding(.horizontal, 32)
+                .frame(maxWidth: .infinity)
+                .position(x: geo.size.width / 2, y: (geo.size.height + centerPt) / 2 - 14)
+        }
+    }
+
+    private func trialReceipt(_ trial: InternalTrial) -> some View {
+        let saved = store.archiveWarning == nil
+        let color = saved ? LabPalette.verified : LabPalette.caution
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Label(saved ? "文件已保存" : "记录不完整", systemImage: saved ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(LabFont.title).foregroundColor(color)
+                Text(trial.label).font(LabFont.section).foregroundColor(LabPalette.inkPrimary)
+                HStack(spacing: 8) {
+                    ForEach(trial.order.indices, id: \.self) { index in
+                        Capsule().fill(index < trial.index || (index == trial.index && saved) ? color : LabPalette.surfaceElevated)
+                            .frame(height: 5)
+                    }
+                }
+                if let sample = store.datasetCompletedSample, let info = sample.meta.internalCapture {
+                    VStack(spacing: 14) {
+                        dsInfoRow("编号", "\(sample.meta.subjectId) · \(sample.meta.glassesLabel)")
+                        dsInfoRow("预检", "\(info.probeFrameCount) 帧 · \(info.probeObservedSteps.count) / 8 时段")
+                        dsInfoRow("正式录制", "\(sample.meta.videoFrameCount) 帧 · \(sample.meta.displayEventCount) 次显示")
+                        dsInfoRow("平均距离", String(format: "%.1f cm", sample.meta.distanceStats.meanCm))
+                        dsInfoRow("组号", String(trial.groupId.prefix(8)) + " · 第 \(trial.attempt) 次")
+                    }.dsCard()
+                }
+                if let warning = store.archiveWarning {
+                    Text(warning).font(LabFont.body).foregroundColor(LabPalette.caution)
+                } else if trial.hasNext {
+                    Text("可眨眼休息。请保持眼镜、光线和手机位置不变，下一遍拍摄\(trial.order[trial.index + 1].title)。")
+                        .font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
+                } else {
+                    Text("本组已录完，测量质量待离线分析。").font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
+                }
+                if saved {
+                    Button(action: trial.hasNext ? store.advanceTrial : store.finishDatasetAndReturnToSetup) {
+                        Text(trial.hasNext ? "准备下一遍" : "完成并返回").font(LabFont.section)
+                            .foregroundColor(LabPalette.onAccent).frame(maxWidth: .infinity, minHeight: 52)
+                            .background(LabPalette.accent, in: RoundedRectangle(cornerRadius: 14))
+                    }
+                }
+                HStack {
+                    Button("保留本条并重拍", action: store.repeatTrial).frame(minHeight: 48)
+                    Spacer()
+                    if trial.hasNext || !saved {
+                        Button("结束本组", action: store.finishDatasetAndReturnToSetup).frame(minHeight: 48)
+                    }
+                }.font(LabFont.body).foregroundColor(LabPalette.accent)
+            }.padding(22).padding(.top, 24)
+        }.background(LabPalette.canvas.ignoresSafeArea())
+    }
+
     /// 坐标公式与 `.recording` 对称上下灯完全共享（ptPerMm = 6.05，L1/L2 间距 40 mm，中心位于 L1/L2 正中），
     /// 保证用户按两条青色虚线贴好 1.0 cm 纸条后，L1 上灯与 L2 下灯无遮挡且 0 刻度严格居中。
     private var tapeGuideOverlay: some View {
@@ -857,12 +1120,12 @@ struct LabDatasetCaptureView: View {
                         .font(LabFont.caption)
                         .foregroundColor(LabPalette.caution)
                 } else if !store.datasetRulerModeEnabled && store.datasetDualPositionMode == .symVertical {
-                    Text("盯死中间红绿缩圈准星，默念箭头方向，忽略上下闪光")
+                    Text("看中央小箭头，忽略上下闪光")
                         .font(LabFont.caption)
                         .foregroundColor(LabPalette.accent)
                         .multilineTextAlignment(.center)
                 } else if !store.datasetRulerModeEnabled && store.datasetDualPositionMode == .symHorizontal {
-                    Text("盯死顶部红绿缩圈准星，默念箭头方向，忽略左右闪光")
+                    Text("看顶部小箭头，忽略左右闪光")
                         .font(LabFont.caption)
                         .foregroundColor(LabPalette.accent)
                         .multilineTextAlignment(.center)
@@ -903,10 +1166,10 @@ struct LabDatasetCaptureView: View {
     private var completedCenterCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 24))
-                    .foregroundColor(LabPalette.verified)
-                Text("样本采集完成")
+                Image(systemName: store.archiveWarning == nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(LabFont.title)
+                    .foregroundColor(store.archiveWarning == nil ? LabPalette.verified : LabPalette.caution)
+                Text(store.archiveWarning ?? "样本已保存")
                     .font(LabFont.title)
                     .foregroundColor(LabPalette.inkPrimary)
                 Spacer()
@@ -924,6 +1187,14 @@ struct LabDatasetCaptureView: View {
                         "全程实测距离",
                         String(format: "%.1f – %.1f cm (最大偏差 %.1f cm)", sample.meta.distanceStats.minCm, sample.meta.distanceStats.maxCm, sample.meta.distanceStats.maxAbsErrorCm)
                     )
+                    if let bt = sample.meta.benchtopExperiment, bt.enabled {
+                        let layoutLbl = BenchtopLightLayout(rawValue: bt.layout)?.shortLabel ?? bt.layout
+                        let schedLbl = BenchtopCodingSchedule(rawValue: bt.codingSchedule)?.shortLabel ?? bt.codingSchedule
+                        dsInfoRow("台架配置", "\(layoutLbl) · \(schedLbl)")
+                        dsInfoRow("孔径 / 实测基线", String(format: "Ø%.0f mm · %.1f mm · 白电平 %.2f", bt.diameterMm, bt.actualBaselineMm, bt.renderedPeakWhite))
+                        dsInfoRow("目标 / 转角 / 重复", String(format: "%@ · %.0f° · R%d", bt.opticalProfile, bt.mechanicalAngleDeg, bt.repeatIndex))
+                        dsInfoRow("有脸帧 / 总帧数", "\(bt.faceDetectedFrameCount) / \(bt.totalRecordedFrameCount) 帧")
+                    }
                     if let ruler = sample.meta.eccentricRuler, ruler.enabled {
                         dsInfoRow("标尺刻度", "\(ruler.targetId) (\(ruler.nominalPd)Δ · \(String(format: "%+.1f", ruler.offsetXCm)) cm)")
                         if let meanYaw = ruler.meanYawDeg, let maxYaw = ruler.maxAbsYawDeg {
@@ -995,7 +1266,7 @@ struct LabDatasetCaptureView: View {
 
             HStack(spacing: 10) {
                 Button(action: store.finishDatasetAndReturnToSetup) {
-                    Text("返回数据集")
+                    Text("返回设置")
                         .font(LabFont.section)
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background(LabPalette.surfaceElevated)
@@ -1059,43 +1330,74 @@ struct LabDatasetCaptureView: View {
                         .fill(store.datasetPhase == .recording ? LabPalette.danger : LabPalette.caution)
                         .frame(width: 8, height: 8)
                     Text(store.datasetPhase == .recording
-                        ? (store.datasetRulerModeEnabled
-                            ? "采集中 · 盯住 \(store.datasetRulerTarget.shortLabel)"
-                            : (store.datasetDualPositionEnabled ? "采集中 · 紧盯红绿缩圈" : "采集中 · 注视顶部白点"))
-                        : "对距就绪")
+                        ? (store.datasetBenchtopModeEnabled
+                            ? "台架录制 · \(store.benchtopLayout.shortCode) · \(store.benchtopSchedule.shortCode)"
+                            : (store.datasetRulerModeEnabled
+                                ? "采集中 · 盯住 \(store.datasetRulerTarget.shortLabel)"
+                                : (store.datasetDualPositionEnabled ? "采集中 · 看中央小箭头" : "采集中 · 注视顶部白点")))
+                        : (store.datasetBenchtopModeEnabled ? "台架就绪" : "对距就绪"))
                         .font(LabFont.section)
                         .foregroundColor(LabPalette.inkPrimary)
                 }
                 Spacer()
                 if store.datasetPhase == .recording {
-                    Text("\(max(1, store.live.remainingSec))s")
+                    let remSec = store.datasetBenchtopModeEnabled ? store.benchtopRemainingSec : Int(store.live.remainingSec)
+                    Text("\(max(1, remSec))s")
                         .font(LabFont.metricHero)
                         .foregroundColor(LabPalette.accent)
                 }
             }
 
             if store.datasetPhase == .recording {
+                let prog = store.datasetBenchtopModeEnabled ? store.benchtopStageProgress : Double(store.live.stageProgress)
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
                         Capsule().fill(LabPalette.surfaceElevated)
                         Capsule()
                             .fill(LabPalette.accent)
-                            .frame(width: g.size.width * CGFloat(min(1, max(0, store.live.stageProgress))))
+                            .frame(width: g.size.width * CGFloat(min(1, max(0, prog))))
                     }
                 }
                 .frame(height: 4)
             }
 
             HStack {
-                Text(
-                    dist.map { String(format: "%@ %.1f cm (目标 %d±2) · %.0f fps%@", srcTag, $0, Int(target), store.live.fps, yawSuffix) }
-                    ?? String(format: "%@ --.- cm (目标 %d±2) · %.0f fps%@", srcTag, Int(target), store.live.fps, yawSuffix)
-                )
-                .font(LabFont.microMono)
-                .foregroundColor(inRange ? LabPalette.verified : LabPalette.danger)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                if store.datasetBenchtopModeEnabled {
+                    let expStr = store.benchtopLiveExposureSec.map { String(format: "%.1fms", $0 * 1000.0) } ?? "--ms"
+                    Text(String(
+                        format: "%d 帧 · %.0f fps · 曝光 %@ · %@ · %d°",
+                        store.benchtopRecordedFrameCount,
+                        store.benchtopLiveFps,
+                        expStr,
+                        store.benchtopLiveFaceDetected ? "有脸" : "无脸放行",
+                        store.benchtopMechanicalAngleDeg
+                    ))
+                    .font(LabFont.microMono)
+                    .foregroundColor(LabPalette.verified)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                } else {
+                    Text(
+                        dist.map { String(format: "%@ %.1f cm (目标 %d±2) · %.0f fps%@", srcTag, $0, Int(target), store.live.fps, yawSuffix) }
+                        ?? String(format: "%@ --.- cm (目标 %d±2) · %.0f fps%@", srcTag, Int(target), store.live.fps, yawSuffix)
+                    )
+                    .font(LabFont.microMono)
+                    .foregroundColor(inRange ? LabPalette.verified : LabPalette.danger)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                }
                 Spacer()
+                if store.datasetBenchtopModeEnabled && store.datasetPhase == .recording {
+                    Button(action: store.stopBenchtopRecordingEarly) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "stop.fill")
+                            Text("停止").font(LabFont.caption)
+                        }
+                        .foregroundColor(LabPalette.caution)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .overlay(Capsule().stroke(LabPalette.caution, lineWidth: 1))
+                    }
+                }
                 Button(action: store.cancelDatasetCapture) {
                     HStack(spacing: 4) {
                         Image(systemName: "xmark")
@@ -1110,6 +1412,173 @@ struct LabDatasetCaptureView: View {
         .padding(14)
         .background(LabPalette.surface.opacity(0.92))
         .overlay(Rectangle().stroke(LabPalette.hairline, lineWidth: 1))
+    }
+
+    /// 台架独立实验模式 · 严格物理坐标刺激渲染层（与 `benchtopGeometry` 1:1 对齐，支持单灯/双灯多方向/无编码常亮/等光量缩放）。
+    private var benchtopStimulusLayer: some View {
+        GeometryReader { geo in
+            let ptPerMm = CGFloat(StrabismusLabStore.datasetPtPerMm)
+            let dotPt = CGFloat(min(220, max(28, store.benchtopAperture.diameterMm * StrabismusLabStore.datasetPtPerMm)))
+            let lum = Double(min(1, max(0, store.renderedIntensity)))
+            let slot = store.datasetActiveLightSlot
+            let layout = store.benchtopLayout
+            let geom = store.benchtopGeometry(screenWidthPt: geo.size.width)
+            let cx = geo.size.width * 0.5
+            // 与标准 V40 中央固视锚点完全同高度（fixY = 47.0 mm）
+            let fixCenterYPt: CGFloat = 4.0 + (CGFloat(32.0 * StrabismusLabStore.datasetPtPerMm) + 10.0) * 0.5 + CGFloat(20.0 * StrabismusLabStore.datasetPtPerMm)
+            let p1X = cx - CGFloat(geom.pos1X - geom.fixX) * ptPerMm
+            let p1Y = fixCenterYPt + CGFloat(geom.pos1Y - geom.fixY) * ptPerMm
+            let p2X = cx - CGFloat(geom.pos2X - geom.fixX) * ptPerMm
+            let p2Y = fixCenterYPt + CGFloat(geom.pos2Y - geom.fixY) * ptPerMm
+            let lum1 = (slot == 1) ? lum : 0.0
+            let lum2 = (layout.isDual && slot == 2) ? lum : 0.0
+
+            ZStack {
+                // 光源 1（单灯唯一光源 / 双灯 pos1）
+                ZStack {
+                    Circle()
+                        .stroke(LabPalette.accent.opacity(lum1 > 0.1 ? 0.35 : 0.10), lineWidth: 1.0)
+                        .frame(width: dotPt + 6, height: dotPt + 6)
+                    Circle()
+                        .fill(Color(white: lum1))
+                        .frame(width: dotPt, height: dotPt)
+                        .transaction { $0.animation = nil }
+                }
+                .position(x: p1X, y: p1Y)
+
+                // 光源 2（仅双灯模式渲染）
+                if layout.isDual {
+                    ZStack {
+                        Circle()
+                            .stroke(LabPalette.rightEye.opacity(lum2 > 0.1 ? 0.35 : 0.10), lineWidth: 1.0)
+                            .frame(width: dotPt + 6, height: dotPt + 6)
+                        Circle()
+                            .fill(Color(white: lum2))
+                            .frame(width: dotPt, height: dotPt)
+                            .transaction { $0.animation = nil }
+                    }
+                    .position(x: p2X, y: p2Y)
+                }
+
+                // 独立固视锚点（位于独立中心 fixX, fixY；模型眼模式默认关闭以防杂散红绿光）
+                if store.benchtopShowFixationReticle {
+                    if layout == .fixedCenter {
+                        ZStack {
+                            Circle().fill(Color.black).frame(width: 14, height: 14)
+                            Circle().fill(LabPalette.accent.opacity(0.85)).frame(width: 3, height: 3)
+                        }
+                        .position(x: cx, y: fixCenterYPt)
+                    } else {
+                        activeFovealReticle(
+                            cueIndex: store.datasetFixationCueIndex,
+                            progress: store.benchtopStageProgress
+                        )
+                        .position(x: cx, y: fixCenterYPt)
+                    }
+                }
+            }
+            .animation(nil, value: lum)
+            .animation(nil, value: slot)
+        }
+    }
+
+    /// 台架独立实验模式准备卡（带光学十字准星取景窗 + 免人脸阻塞手动/3秒倒计时触发）。
+    private var benchtopArmingCard: some View {
+        let expStr = store.benchtopLiveExposureSec.map { String(format: "%.1f ms", $0 * 1000.0) } ?? "-- ms"
+        let geom = store.benchtopGeometry()
+        let actualB = hypot(geom.deltaX, geom.deltaY)
+
+        return VStack(spacing: 12) {
+            HStack(spacing: 6) {
+                dsTag(store.benchtopLayout.shortLabel, LabPalette.accent)
+                dsTag(store.benchtopSchedule.shortLabel, LabPalette.verified)
+                dsTag(store.benchtopAperture.shortLabel, LabPalette.rightEye)
+                dsTag("\(store.benchtopMechanicalAngleDeg)° · R\(store.benchtopRepeatIndex)", LabPalette.caution)
+                Spacer()
+            }
+
+            // 紧凑实时取景窗（带光学十字中心线，便于精调模型眼对准）
+            ZStack {
+                LabCameraPreviewView(previewLayer: store.camera.sharedPreviewLayer)
+                GeometryReader { g in
+                    Path { p in
+                        p.move(to: CGPoint(x: g.size.width * 0.5, y: 0))
+                        p.addLine(to: CGPoint(x: g.size.width * 0.5, y: g.size.height))
+                        p.move(to: CGPoint(x: 0, y: g.size.height * 0.5))
+                        p.addLine(to: CGPoint(x: g.size.width, y: g.size.height * 0.5))
+                    }
+                    .stroke(LabPalette.accent.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                }
+                VStack {
+                    HStack {
+                        dsPill(store.benchtopLiveFaceDetected ? "检出人脸" : "无脸放行", store.benchtopLiveFaceDetected ? LabPalette.verified : LabPalette.accent)
+                        Spacer()
+                        dsPill(String(format: "%.0f fps · %@", store.benchtopLiveFps, expStr), LabPalette.inkPrimary)
+                    }
+                    Spacer()
+                }
+                .padding(8)
+            }
+            .aspectRatio(4.0 / 3.0, contentMode: .fit)
+            .background(Color.black)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(LabPalette.hairlineStrong, lineWidth: 1))
+
+            VStack(alignment: .leading, spacing: 4) {
+                dsInfoRow("实测基线 / 峰值白电平", String(format: "%.1f mm · %.2f (%.2f×)", actualB, store.benchtopRenderedPeakWhite, store.benchtopEqualFluxLinearGain))
+                dsInfoRow("光源1 / 光源2 (mm)", String(format: "(%.1f, %.1f) / (%.1f, %.1f)", geom.pos1X, geom.pos1Y, geom.pos2X, geom.pos2Y))
+                dsInfoRow("独立固视锚点 (mm)", String(format: "(%.1f, %.1f) · %@", geom.fixX, geom.fixY, store.benchtopShowFixationReticle ? "显示" : "关闭"))
+            }
+            .padding(10)
+            .background(LabPalette.surfaceElevated)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            if let countdown = store.benchtopCountdownRemainingSec {
+                VStack(spacing: 8) {
+                    Text("\(countdown)")
+                        .font(.system(size: 48, weight: .bold, design: .monospaced))
+                        .foregroundColor(LabPalette.accent)
+                    Button(action: store.cancelBenchtopCountdown) {
+                        Text("取消倒计时")
+                            .font(LabFont.section)
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .background(LabPalette.danger.opacity(0.2))
+                            .foregroundColor(LabPalette.danger)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(LabPalette.danger, lineWidth: 1))
+                    }
+                }
+            } else {
+                HStack(spacing: 10) {
+                    Button {
+                        store.startBenchtopCountdownAndRecord(seconds: 3)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "timer")
+                            Text("3 秒倒计时开录").font(LabFont.section)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(LabPalette.accent)
+                        .foregroundColor(LabPalette.onAccent)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    Button(action: store.startBenchtopRecordingNow) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "record.circle.fill")
+                            Text("立即开录").font(LabFont.section)
+                        }
+                        .frame(minWidth: 112, minHeight: 48)
+                        .background(LabPalette.verified)
+                        .foregroundColor(LabPalette.onAccent)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(LabPalette.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(LabPalette.accent.opacity(0.65), lineWidth: 1.5))
     }
 
     private func distanceGauge(currentCm: Float?, targetCm: Float, toleranceCm: Float) -> some View {

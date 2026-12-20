@@ -3,6 +3,43 @@ import XCTest
 @testable import StrabismusLab
 
 final class StrabismusLabSmokeTests: XCTestCase {
+    func testMatchedProbeAndFixedVsAlternating() throws {
+        XCTAssertEqual(ProbeSchedule.durationMs, 2000)
+        XCTAssertNil(ProbeSchedule.step(at: -1))
+        XCTAssertNil(ProbeSchedule.step(at: 2000))
+        XCTAssertEqual((0..<8).compactMap { ProbeSchedule.step(at: Int64($0 * 250)) }, Array(0..<8))
+        XCTAssertEqual(ProbeSchedule.slots, [0, 1, 0, 2, 0, 2, 0, 1])
+        for lamp in InternalLamp.allCases {
+            let table = lamp.slotMap
+            XCTAssertEqual(table.count, 64)
+            XCTAssertEqual(table.filter { $0 != 0 }.count, 32)
+            XCTAssertEqual(table.map { $0 != 0 }, DatasetDualPositionMode.perOnChipSlotMap.map { $0 != 0 })
+            XCTAssertEqual(table.filter { $0 == 1 }.count, lamp == .upper ? 32 : (lamp == .lower ? 0 : 16))
+        }
+        for first in [true, false] {
+            var trial = InternalTrial(mode: .paired, lamp: .lower, fixedFirst: first)
+            let group = trial.groupId
+            XCTAssertEqual(trial.lamp, first ? .lower : .alternating)
+            trial.attempt += 1
+            XCTAssertTrue(trial.hasNext)
+            trial.advance()
+            XCTAssertFalse(trial.hasNext)
+            XCTAssertEqual(trial.attempt, 1)
+            XCTAssertEqual(trial.groupId, group)
+            XCTAssertEqual(trial.lamp, first ? .alternating : .lower)
+            XCTAssertEqual(try JSONDecoder().decode(InternalTrial.self, from: JSONEncoder().encode(trial)), trial)
+        }
+    }
+
+    func testDistancePromptsSuppressJitterAndRepeats() {
+        var voice = DistancePrompter()
+        XCTAssertNil(voice.prompt(distance: 25, target: 33, inRange: false, nowMs: 2900))
+        XCTAssertNil(voice.prompt(distance: 42, target: 33, inRange: false, nowMs: 3200))
+        XCTAssertEqual(voice.prompt(distance: 40, target: 33, inRange: false, nowMs: 3800), "手机靠近一点")
+        XCTAssertNil(voice.prompt(distance: 41, target: 33, inRange: false, nowMs: 4000))
+        XCTAssertNil(voice.prompt(distance: 33, target: 33, inRange: true, nowMs: 8000))
+    }
+
     func testResearchRadiusDefaultIs080() {
         XCTAssertEqual(ScreenPointOptics.shared.RESEARCH_SEARCH_RADIUS, 0.80, accuracy: 0.0001)
         let cfg = LabProtocolConfig(
@@ -158,5 +195,117 @@ final class StrabismusLabSmokeTests: XCTestCase {
         XCTAssertEqual(decoded.nominalPd, -20)
         XCTAssertEqual(decoded.stripWidthMm, 10.0, accuracy: 0.001)
         XCTAssertEqual(decoded.depthExtraCm, 0.0, accuracy: 0.001)
+    }
+
+    func testBenchtopPhase0AndPhase47SlotMapsAndEqualEnergySingleLamp() throws {
+        // 1) 现行 Phase 0 与 EXP-037 候选 Phase 47 必须逐位精确匹配冻结规范
+        let p0Str = BenchtopCodingSchedule.phase0DualSlotMap.map(String.init).joined()
+        let p47Str = BenchtopCodingSchedule.phase47DualSlotMap.map(String.init).joined()
+        XCTAssertEqual(p0Str, "1212120000010000210002010021210200012100200102102120120012010200")
+        XCTAssertEqual(p47Str, "1200010200121201000212001002012012102100210201021212100000200000")
+
+        // 2) Phase 0 与 Phase 47 均满足前后半程严格 8+8 均衡、局部计数界 <= 1
+        for slots in [BenchtopCodingSchedule.phase0DualSlotMap, BenchtopCodingSchedule.phase47DualSlotMap] {
+            XCTAssertEqual(slots.count, 64)
+            XCTAssertEqual(slots.filter { $0 == 0 }.count, 32)
+            XCTAssertEqual(slots.filter { $0 == 1 }.count, 16)
+            XCTAssertEqual(slots.filter { $0 == 2 }.count, 16)
+            XCTAssertEqual(slots.prefix(32).filter { $0 == 1 }.count, 8)
+            XCTAssertEqual(slots.prefix(32).filter { $0 == 2 }.count, 8)
+            XCTAssertEqual(slots.suffix(32).filter { $0 == 1 }.count, 8)
+            XCTAssertEqual(slots.suffix(32).filter { $0 == 2 }.count, 8)
+            var runSum = 0
+            var minPref = 0
+            var maxPref = 0
+            for s in slots {
+                if s == 1 { runSum += 1 }
+                else if s == 2 { runSum -= 1 }
+                minPref = min(minPref, runSum)
+                maxPref = max(maxPref, runSum)
+            }
+            XCTAssertLessThanOrEqual(maxPref - minPref, 1)
+        }
+
+        // 3) 单灯布局与双灯布局严格等总光量（均为 32 ON 码元），无编码常亮为 64 格全亮
+        let singleP47 = BenchtopCodingSchedule.phase47.slotMap(for: .fixedCenter)
+        XCTAssertEqual(singleP47.filter { $0 == 1 }.count, 32)
+        XCTAssertEqual(singleP47.filter { $0 == 2 }.count, 0)
+        let steady = BenchtopCodingSchedule.uncodedSteady.slotMap(for: .fixedCenter)
+        XCTAssertEqual(steady.filter { $0 == 1 }.count, 64)
+    }
+
+    func testBenchtopIndependentCoordinatesAndMetaRoundTrip() throws {
+        // 独立固视锚点始终固定在 (cameraOffsetXMm, 47.0 mm)，不随固定上/下/中心或双灯方向偏移（纯静态函数零相机副作用）
+        let expectedFixX = 7.3
+        let expectedFixY = StrabismusLabStore.benchtopFixationCenterYMm
+        for layout in BenchtopLightLayout.allCases {
+            let g = StrabismusLabStore.computeBenchtopGeometry(
+                layout: layout,
+                aperture: .d24_b39,
+                cameraOffsetXMm: expectedFixX,
+                screenWidthPt: 393.0
+            )
+            XCTAssertEqual(g.fixX, expectedFixX, accuracy: 1e-6)
+            XCTAssertEqual(g.fixY, expectedFixY, accuracy: 1e-6)
+            if layout.isDual {
+                let baseline = hypot(g.deltaX, g.deltaY)
+                XCTAssertEqual(baseline, 39.0, accuracy: 0.05, "Ø24/39mm 下 \(layout.rawValue) 应无裁切达到严格 39mm 等基线")
+            } else {
+                XCTAssertEqual(g.pos1X, g.pos2X, accuracy: 1e-6)
+                XCTAssertEqual(g.pos1Y, g.pos2Y, accuracy: 1e-6)
+            }
+        }
+
+        // 等光量亮度缩放验证：Ø32 匹配 Ø24 -> 线性增益 (24/32)^2 = 0.5625
+        let flux = StrabismusLabStore.computeBenchtopEqualFlux(diameterMm: 32.0, equalFluxToD24: true)
+        XCTAssertEqual(flux.linearGain, 0.5625, accuracy: 1e-6)
+        XCTAssertEqual(flux.peakWhite, pow(0.5625, 1.0 / 2.2), accuracy: 1e-5)
+
+        // BenchtopExperimentMeta JSON 往返与旧归档可选字段兼容
+        let btMeta = DatasetSampleMeta.BenchtopExperimentMeta(
+            enabled: true,
+            protocolVersion: "benchtop-v1.1.0",
+            layout: BenchtopLightLayout.dualDiagPos45.rawValue,
+            isDualPosition: true,
+            codingSchedule: BenchtopCodingSchedule.phase47.rawValue,
+            aperturePreset: BenchtopAperturePreset.d24_b39.rawValue,
+            diameterMm: 24.0,
+            requestedBaselineMm: 39.0,
+            actualBaselineMm: 39.0,
+            equalFluxScaledToD24: false,
+            equalFluxLinearGain: 1.0,
+            renderedPeakWhite: 1.0,
+            totalOnChips: 32,
+            chipSlotMap: BenchtopCodingSchedule.phase47DualSlotMap,
+            cameraOffsetXMm: 7.3,
+            pos1OffsetXMm: 21.089,
+            pos1OffsetYMm: 33.211,
+            pos2OffsetXMm: -6.489,
+            pos2OffsetYMm: 60.789,
+            fixationOffsetXMm: 7.3,
+            fixationOffsetYMm: 47.0,
+            screenWidthPt: 393.0,
+            screenHeightPt: 852.0,
+            ptPerMm: 6.05,
+            allowNoFace: true,
+            targetType: BenchtopTargetType.phantomBinocular.rawValue,
+            opticalProfile: "phantom_nbk7",
+            stressStratum: BenchtopStressStratum.s2GhostOverlap.rawValue,
+            mechanicalDistanceCm: 33.0,
+            mechanicalAngleDeg: 15.0,
+            repeatIndex: 1,
+            showFixationReticle: false,
+            faceDetectedFrameCount: 0,
+            totalRecordedFrameCount: 240,
+            recordingStartHostTimeMs: 1000,
+            recordingEndHostTimeMs: 9000
+        )
+        let data = try JSONEncoder().encode(btMeta)
+        let decoded = try JSONDecoder().decode(DatasetSampleMeta.BenchtopExperimentMeta.self, from: data)
+        XCTAssertTrue(decoded.enabled)
+        XCTAssertEqual(decoded.layout, "DUAL_DIAG_POS45")
+        XCTAssertEqual(decoded.codingSchedule, "MSEQ_PHASE_47")
+        XCTAssertEqual(decoded.opticalProfile, "phantom_nbk7")
+        XCTAssertEqual(decoded.chipSlotMap.count, 64)
     }
 }
