@@ -166,7 +166,7 @@ struct LabDatasetSetupView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(LabPalette.hairline, lineWidth: 1))
                 Button(action: store.incrementDatasetSubjectId) {
-                    Text("+1")
+                    Text("+1").accessibilityLabel("编号加一")
                         .font(LabFont.metricMono)
                         .foregroundColor(LabPalette.accent)
                         .frame(minWidth: 44, minHeight: 44)
@@ -350,6 +350,11 @@ struct LabDatasetSetupView: View {
                 dsStatBox("裸眼", "\(store.datasetSamples.count - countGlasses)")
             }
 
+            if !store.interruptedDirectories.isEmpty {
+                Text("另有 \(store.interruptedDirectories.count) 条中断记录，整包导出时一并保留。")
+                    .font(LabFont.body).foregroundColor(LabPalette.caution)
+            }
+
             Button {
                 store.exportAllDatasetZip { url in
                     if let url = url { shareURL = url }
@@ -361,15 +366,15 @@ struct LabDatasetSetupView: View {
                         Text("正在打包 ZIP…").font(LabFont.section)
                     } else {
                         Image(systemName: "shippingbox.fill")
-                        Text("打包导出全部数据集 (.zip)").font(LabFont.section)
+                        Text("导出全部样本与中断记录").font(LabFont.section)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 46)
-                .background(!store.datasetSamples.isEmpty && !store.datasetExportingZip ? LabPalette.verified : LabPalette.surfaceElevated)
-                .foregroundColor(!store.datasetSamples.isEmpty && !store.datasetExportingZip ? LabPalette.onAccent : LabPalette.inkTertiary)
+                .background(store.hasDatasetFiles && !store.datasetExportingZip ? LabPalette.verified : LabPalette.surfaceElevated)
+                .foregroundColor(store.hasDatasetFiles && !store.datasetExportingZip ? LabPalette.onAccent : LabPalette.inkTertiary)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
-            .disabled(store.datasetSamples.isEmpty || store.datasetExportingZip)
+            .disabled(!store.hasDatasetFiles || store.datasetExportingZip)
 
             if let err = store.datasetExportError {
                 Text(err).font(LabFont.caption).foregroundColor(LabPalette.danger)
@@ -401,12 +406,16 @@ struct LabDatasetSetupView: View {
                                     if let rTag = sample.meta.rulerShortTag {
                                         dsTag(rTag, LabPalette.caution)
                                     }
-                                    if sample.meta.benchtopShortTag == nil, let dpTag = sample.meta.dualPositionShortTag {
+                                    if sample.meta.internalCapture == nil, sample.meta.benchtopShortTag == nil, let dpTag = sample.meta.dualPositionShortTag {
                                         dsTag(dpTag, LabPalette.accent)
                                     }
                                     if sample.meta.distanceSource == "TRUEDEPTH" {
                                         dsTag("TD", LabPalette.verified)
                                     }
+                                }
+                                if let info = sample.meta.internalCapture {
+                                    Text("\(info.trial.label) · \(String(info.trial.groupId.prefix(8)))")
+                                        .font(LabFont.caption).foregroundColor(LabPalette.accent)
                                 }
                                 Text(String(
                                     format: "%d 帧 · %.1f–%.1f cm (最大偏差 %.1f) · %.1f MB",
@@ -420,22 +429,14 @@ struct LabDatasetSetupView: View {
                                 .foregroundColor(LabPalette.inkSecondary)
                             }
                             Spacer()
-                            Button {
-                                store.exportSingleDatasetZip(sample) { url in
-                                    if let url = url { shareURL = url }
-                                }
-                            } label: {
-                                Image(systemName: "square.and.arrow.up")
-                                    .foregroundColor(LabPalette.accent)
-                                    .frame(width: 44, height: 44)
-                            }
+                            exportMenu(sample)
                             Button {
                                 deleteId = sample.id
                             } label: {
                                 Image(systemName: "trash")
                                     .foregroundColor(LabPalette.danger.opacity(0.85))
                                     .frame(width: 44, height: 44)
-                            }
+                            }.accessibilityLabel("删除样本").disabled(store.datasetExportingZip)
                         }
                         .padding(10)
                         .background(LabPalette.surfaceElevated)
@@ -446,6 +447,20 @@ struct LabDatasetSetupView: View {
             }
         }
         .dsCard()
+    }
+
+    private func exportMenu(_ sample: StoredDatasetSample) -> some View {
+        Menu {
+            if let trial = sample.meta.internalCapture?.trial, trial.mode == .paired {
+                Button("导出整组（含重拍与中断）") {
+                    store.exportAllDatasetZip(groupId: trial.groupId) { shareURL = $0 }
+                }
+            }
+            Button("仅导出本条") { store.exportSingleDatasetZip(sample) { shareURL = $0 } }
+        } label: {
+            Image(systemName: "square.and.arrow.up")
+                .foregroundColor(LabPalette.accent).frame(width: 44, height: 44)
+        }.accessibilityLabel("导出样本").disabled(store.datasetExportingZip)
     }
 
     private var benchtopConfigSection: some View {
@@ -565,7 +580,7 @@ struct LabDatasetSetupView: View {
                     store.benchtopRepeatIndex = max(1, store.benchtopRepeatIndex - 1)
                 } label: {
                     Image(systemName: "minus")
-                        .frame(width: 40, height: 36)
+                        .frame(width: 44, height: 44)
                         .foregroundColor(LabPalette.inkPrimary)
                         .background(LabPalette.surface)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -580,7 +595,7 @@ struct LabDatasetSetupView: View {
                     store.benchtopRepeatIndex += 1
                 } label: {
                     Image(systemName: "plus")
-                        .frame(width: 40, height: 36)
+                        .frame(width: 44, height: 44)
                         .foregroundColor(LabPalette.inkPrimary)
                         .background(LabPalette.surface)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -692,7 +707,7 @@ struct LabDatasetCaptureView: View {
                                     // L1（顶部，offset 0）与 L2（下移 40 mm）互斥闪烁；恒定固视蓝点位于正中（下移 20 mm）
                                     ZStack {
                                         Circle()
-                                            .stroke(LabPalette.accent.opacity(lum1 > 0.5 ? 0.45 : 0.14), lineWidth: 1.2)
+                                            .stroke(LabPalette.accent.opacity(store.trial == nil ? (lum1 > 0.5 ? 0.45 : 0.14) : 0), lineWidth: 1.2)
                                             .frame(width: dotPt + 10, height: dotPt + 10)
                                         Circle()
                                             .fill(Color(white: lum1))
@@ -701,7 +716,7 @@ struct LabDatasetCaptureView: View {
                                     }
                                     ZStack {
                                         Circle()
-                                            .stroke(LabPalette.accent.opacity(lum2 > 0.5 ? 0.45 : 0.14), lineWidth: 1.2)
+                                            .stroke(LabPalette.accent.opacity(store.trial == nil ? (lum2 > 0.5 ? 0.45 : 0.14) : 0), lineWidth: 1.2)
                                             .frame(width: dotPt + 10, height: dotPt + 10)
                                         Circle()
                                             .fill(Color(white: lum2))
@@ -872,6 +887,7 @@ struct LabDatasetCaptureView: View {
                     VStack(spacing: 14) {
                         dsInfoRow("编号", "\(sample.meta.subjectId) · \(sample.meta.glassesLabel)")
                         dsInfoRow("预检", "\(info.probeFrameCount) 帧 · \(info.probeObservedSteps.count) / 8 时段")
+                        dsInfoRow("预检曝光已锁", "\(info.probeExposureLockedFrames) / \(info.probeFrameCount) 帧")
                         dsInfoRow("正式录制", "\(sample.meta.videoFrameCount) 帧 · \(sample.meta.displayEventCount) 次显示")
                         dsInfoRow("平均距离", String(format: "%.1f cm", sample.meta.distanceStats.meanCm))
                         dsInfoRow("组号", String(trial.groupId.prefix(8)) + " · 第 \(trial.attempt) 次")
@@ -1700,6 +1716,7 @@ private func dsTag(_ text: String, _ color: Color) -> some View {
 private func dsChoiceButton(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
     Button(action: action) {
         Text(title)
+            .accessibilityAddTraits(active ? .isSelected : [])
             .font(LabFont.section)
             .lineLimit(1)
             .minimumScaleFactor(0.85)

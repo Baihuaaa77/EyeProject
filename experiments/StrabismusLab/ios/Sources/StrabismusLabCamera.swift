@@ -106,8 +106,7 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
     /// 退出采集或切入下一阶段准备页时恢复连续自动测光。
     func setExposureLocked(_ locked: Bool) {
         queue.async {
-            if self.exposureLockedFlag == locked { return }
-            self.exposureLockedFlag = locked
+            if locked && self.exposureLockedFlag && self.device?.exposureMode == .locked { return }
             guard let dev = self.device else { return }
             do {
                 try dev.lockForConfiguration()
@@ -128,8 +127,9 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
                     }
                 }
             } catch {
-                // 个别机型锁配置瞬时失败不中断采集流程
+                // 不能把请求锁定误记成设备已实际锁定。
             }
+            self.exposureLockedFlag = (dev.exposureMode == .locked)
         }
     }
 
@@ -158,8 +158,8 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
     func stop() {
         queue.async {
             self.active = false
-            if let dev = self.device {
-                try? dev.lockForConfiguration()
+            self.exposureLockedFlag = false
+            if let dev = self.device, (try? dev.lockForConfiguration()) != nil {
                 if dev.isExposureModeSupported(.continuousAutoExposure) {
                     dev.exposureMode = .continuousAutoExposure
                 }
@@ -478,7 +478,7 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
                 intrinsicsSource: intrinsicsSource,
                 mirrored: false,
                 cropNote: "\(activePresetTag)_\(gray.width)x\(gray.height)",
-                exposureLocked: exposureLockedFlag,
+                exposureLocked: device?.exposureMode == .locked,
                 droppedSincePrev: dropped
             )
             let face: FaceMetrics? = points.isEmpty ? nil : ScreenPointOptics.shared.face(

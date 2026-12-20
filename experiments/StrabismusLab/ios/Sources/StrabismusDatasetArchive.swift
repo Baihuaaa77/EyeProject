@@ -806,6 +806,16 @@ enum StrabismusDatasetArchive {
 
     /// 将多个相对路径文件流式写入标准 ZIP 文件（`entries` 为 `(zip内部相对路径, 本地文件URL)`）。
     static func writeZip(entries: [(relativePath: String, fileURL: URL)], to outputURL: URL) throws {
+        // 现有流式格式是 ZIP32。整包偏大时引导按组导出或 USB 迁移，避免截断文件偏移。
+        var bytes: UInt64 = 22
+        for entry in entries {
+            let size = try entry.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            bytes += UInt64(size + 76 + 2 * entry.relativePath.utf8.count)
+        }
+        guard !entries.isEmpty, bytes < UInt64(UInt32.max), entries.count < Int(UInt16.max) else {
+            let message = entries.isEmpty ? "没有可打包文件" : "超过 ZIP32 上限，请按组导出或使用 USB 迁移"
+            throw NSError(domain: "StrabismusLab.Archive", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+        }
         let fm = FileManager.default
         if fm.fileExists(atPath: outputURL.path) {
             try fm.removeItem(at: outputURL)
@@ -845,7 +855,7 @@ enum StrabismusDatasetArchive {
             localHeader.appendLE(UInt16(0))           // Extra length
             localHeader.append(nameData)
 
-            out.write(localHeader)
+            try out.write(contentsOf: localHeader)
             offset += UInt64(localHeader.count)
 
             let reader = try FileHandle(forReadingFrom: entry.fileURL)
@@ -853,7 +863,7 @@ enum StrabismusDatasetArchive {
             while true {
                 let chunk = autoreleasepool { reader.readData(ofLength: 256 * 1024) }
                 if chunk.isEmpty { break }
-                out.write(chunk)
+                try out.write(contentsOf: chunk)
                 offset += UInt64(chunk.count)
             }
 
@@ -882,7 +892,7 @@ enum StrabismusDatasetArchive {
             centralData.appendLE(item.localHeaderOffset)
             centralData.append(item.nameData)
         }
-        out.write(centralData)
+        try out.write(contentsOf: centralData)
 
         var eocd = Data()
         eocd.appendLE(UInt32(0x0605_4B50))            // End of central directory signature
@@ -893,7 +903,7 @@ enum StrabismusDatasetArchive {
         eocd.appendLE(UInt32(centralData.count))      // Central directory size
         eocd.appendLE(centralStartOffset)             // Central directory offset
         eocd.appendLE(UInt16(0))                      // Comment length
-        out.write(eocd)
+        try out.write(contentsOf: eocd)
     }
 
     /// 递归收集一个或多个样本目录内的全部文件，生成用于打包的相对路径列表。

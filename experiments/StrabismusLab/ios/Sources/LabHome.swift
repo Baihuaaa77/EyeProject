@@ -20,7 +20,7 @@ struct LabHome: View {
                             .background(LabPalette.surface, in: Circle())
                     }.accessibilityLabel("语音与辅助设置")
                 }
-                if !store.cameraAuthorized || store.cameraError != nil { LabCameraNotice() }
+                if store.cameraError != nil { LabCameraNotice() }
 
                 Button { store.openDatasetSetup() } label: {
                     VStack(alignment: .leading, spacing: 14) {

@@ -14,7 +14,7 @@ struct StrabismusLabApp: App {
                 .environmentObject(store)
                 .preferredColorScheme(.dark)
                 .onChange(of: scenePhase) { phase in
-                    if phase == .active && !store.cameraAuthorized { store.checkPermission() }
+                    if phase == .active && store.destination.needsCamera && !store.cameraAuthorized { store.checkPermission() }
                     if phase == .background && store.destination == .datasetCapture {
                         store.cancelDatasetCapture()
                     }
@@ -718,6 +718,31 @@ struct LabDashboardView: View {
         }
     }
 
+    private func alignmentCard(_ title: String, _ metrics: LabAlignmentMetrics?, _ color: Color) -> some View {
+        let horizontal = metrics?.hde3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "未输出"
+        let vertical = metrics?.vde3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "未输出"
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(title).font(LabFont.section).foregroundColor(color)
+                Spacer()
+                Text("\(metrics?.validBinocularFrames ?? 0) 帧双眼有效")
+                    .font(LabFont.microMono).foregroundColor(LabPalette.inkSecondary)
+            }
+            HStack(spacing: 12) {
+                axisValue("水平 HDE", horizontal)
+                Divider().overlay(LabPalette.hairline)
+                axisValue("垂直 VDE", vertical)
+            }
+        }.labCard()
+    }
+
+    private func axisValue(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+            Text(value).font(value == "未输出" ? LabFont.body : LabFont.metricHero).foregroundColor(LabPalette.inkPrimary)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var overviewContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
@@ -735,52 +760,33 @@ struct LabDashboardView: View {
                 if let cls = report.coverClassification {
                     Text("遮盖分型：\(cls)").font(LabFont.caption).foregroundColor(LabPalette.verified)
                 }
-                ForEach(report.summaryNotes, id: \.self) { note in
-                    Text("· \(note)").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+                if !report.summaryNotes.isEmpty {
+                    DisclosureGroup("查看判读说明") {
+                        ForEach(report.summaryNotes, id: \.self) { note in
+                            Text(note).font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+                        }
+                    }.font(LabFont.body).tint(LabPalette.accent)
                 }
             }
             .labCard()
 
-            HStack(spacing: 10) {
-                let nearH3d = report.nearMetrics?.hde3dPrism
-                let nearV3d = report.nearMetrics?.vde3dPrism ?? report.nearMetrics?.vdePrism
-                let nearLin = report.nearMetrics?.hdePrism
-                metricBox(
-                    "看近 3D HDE",
-                    nearH3d.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—",
-                    "V \(nearV3d.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—") · 线性 \(nearLin.map { String(format: "%+.1f", $0.doubleValue) } ?? "—")",
-                    LabPalette.accent
-                )
-                let farH3d = report.farMetrics?.hde3dPrism
-                metricBox(
-                    "看远 3D HDE",
-                    farH3d.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—",
-                    "\(report.farMetrics?.validBinocularFrames ?? 0) 帧\(report.farMetrics?.stableOnOnly == true ? " · ON" : "")",
-                    LabPalette.rightEye
-                )
+            if report.config.includeNear {
+                alignmentCard("近距 · \(Int(report.config.targetDistanceCm)) cm", report.nearMetrics, LabPalette.accent)
             }
-            HStack(spacing: 10) {
-                metricBox(
-                    "遮盖 显斜/隐斜",
-                    report.coverPhoriaMedianPrism.map { String(format: "%.1fΔ", $0.doubleValue) } ?? (report.coverTropiaMedianPrism.map { String(format: "%.1fΔ", $0.doubleValue) } ?? "—"),
-                    "对侧 \(report.coverTropiaMedianPrism.map { String(format: "%.1fΔ", $0.doubleValue) } ?? "—") · 噪声 \(report.coverNoiseFloorPrism.map { String(format: "%.1fΔ", $0.doubleValue) } ?? "—")",
-                    LabPalette.verified
-                )
-                let lVer = report.nearLeftCode?.codeVerified == true
-                let rVer = report.nearRightCode?.codeVerified == true
-                let lMar = (report.nearLeftCode?.codeMargin).map { String(format: "%+.2f", $0.doubleValue) } ?? "—"
-                let rMar = (report.nearRightCode?.codeMargin).map { String(format: "%+.2f", $0.doubleValue) } ?? "—"
-                metricBox(
-                    "光码验真 (L/R)",
-                    "\(lVer ? "PASS" : "FAIL") / \(rVer ? "PASS" : "FAIL")",
-                    "Margin \(lMar) / \(rMar) · Ø\(Int(report.config.stimulusDiameterMm))mm",
-                    (lVer && rVer) ? LabPalette.verified : LabPalette.caution
-                )
+            if report.config.includeFar {
+                alignmentCard("远距 · 6 m", report.farMetrics, LabPalette.rightEye)
+            }
+            if report.config.includeCover {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("遮盖与去遮盖").font(LabFont.section).foregroundColor(LabPalette.inkPrimary)
+                    auditRow("显斜", report.coverTropiaMedianPrism.map { String(format: "%.1fΔ", $0.doubleValue) } ?? "未输出")
+                    auditRow("隐斜", report.coverPhoriaMedianPrism.map { String(format: "%.1fΔ", $0.doubleValue) } ?? "未输出")
+                }.labCard()
             }
 
             if let nm = report.nearMetrics, nm.hdeVergence3dPrism != nil {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("3D 球面光学消融对照（vs 线性 175.5）").font(LabFont.section).foregroundColor(LabPalette.inkPrimary)
+                DisclosureGroup("查看几何与线性对照") {
                     auditRow("水平眼位 / 原始聚散", "\(nm.hde3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—") / \(nm.hdeVergence3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—")")
                     auditRow("线性 175.5 HDE / 3D SD", "\(nm.hdePrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—") / ±\(nm.hde3dSdPrism.map { String(format: "%.1fΔ", $0.doubleValue) } ?? "—")")
                     if let sg = nm.sigmaGeomHdePrism?.doubleValue {
@@ -792,7 +798,7 @@ struct LabDashboardView: View {
                     if let intr = report.cameraIntrinsics {
                         auditRow("相机内参 fx/fy · 离轴 Δx/Δy", "\(String(format: "%.0f/%.0f px", intr.fx, intr.fy)) · \(String(format: "%+.1f/%.0f mm", intr.lightOffsetXMm, intr.lightOffsetYMm))")
                     }
-                }
+                }.font(LabFont.body).tint(LabPalette.accent)
                 .labCard()
             }
 

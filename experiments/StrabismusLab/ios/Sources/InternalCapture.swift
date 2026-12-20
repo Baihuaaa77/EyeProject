@@ -154,12 +154,35 @@ struct DistancePrompter {
     }
 }
 
+/// 以写入视频的帧为准，避免把编码队列丢掉的帧计入某个试亮时段。
+struct ProbeCoverage {
+    private struct Frame: Decodable {
+        let hostTimeMs: Int64
+        let exposureLocked: Bool
+    }
+    var count = 0
+    var locked = 0
+    var steps = Set<Int>()
+
+    init(directory: URL, startMs: Int64) {
+        let url = directory.appendingPathComponent("probe_video_frames.jsonl")
+        guard let body = try? String(contentsOf: url, encoding: .utf8) else { return }
+        let decoder = JSONDecoder()
+        for line in body.split(separator: "\n") {
+            guard let frame = try? decoder.decode(Frame.self, from: Data(line.utf8)) else { continue }
+            count += 1
+            if frame.exposureLocked { locked += 1 }
+            if let step = ProbeSchedule.step(at: frame.hostTimeMs - startMs) { steps.insert(step) }
+        }
+    }
+}
+
 /// 文件核验与临床判读分开。只检查写入和预检阶段覆盖，不推断测量是否成功。
 enum CaptureArchiveCheck {
     static func warning(directory: URL, meta: DatasetSampleMeta) -> String? {
         var files = ["original.mp4", "video_frames.jsonl", "display_events.jsonl", "dataset_meta.json"]
         if meta.benchtopExperiment == nil {
-            files += ["session_summary.json", "frames.jsonl"]
+            files += ["session_summary.json", "frames.jsonl", "frames.csv"]
         }
         if meta.internalCapture != nil {
             files += ["probe_original.mp4", "probe_video_frames.jsonl", "probe_display_events.jsonl"]
