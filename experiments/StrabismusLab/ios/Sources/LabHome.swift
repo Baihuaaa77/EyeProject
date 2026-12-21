@@ -31,7 +31,7 @@ struct LabHome: View {
                         }.foregroundColor(LabPalette.accent)
                         VStack(alignment: .leading, spacing: 7) {
                             Text("内部采集").font(LabFont.title)
-                            Text("配对比较灯位、预检反光，或单独录一遍").font(LabFont.body)
+                            Text("多位置探索、配对对照与反光预检").font(LabFont.body)
                                 .foregroundColor(LabPalette.inkSecondary)
                         }
                         HStack {

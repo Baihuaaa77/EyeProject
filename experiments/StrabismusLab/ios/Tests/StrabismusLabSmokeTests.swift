@@ -9,7 +9,7 @@ final class StrabismusLabSmokeTests: XCTestCase {
         XCTAssertNil(ProbeSchedule.step(at: 2000))
         XCTAssertEqual((0..<8).compactMap { ProbeSchedule.step(at: Int64($0 * 250)) }, Array(0..<8))
         XCTAssertEqual(ProbeSchedule.slots, [0, 1, 0, 2, 0, 2, 0, 1])
-        for lamp in InternalLamp.allCases {
+        for lamp in InternalLamp.allCases where lamp != .spatial {
             let table = lamp.slotMap
             XCTAssertEqual(table.count, 64)
             XCTAssertEqual(table.filter { $0 != 0 }.count, 32)

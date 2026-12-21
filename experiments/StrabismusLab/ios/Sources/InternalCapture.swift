@@ -2,11 +2,12 @@ import Foundation
 
 /// 人体配对采集只改变亮码元所在的灯位，时间码仍由共享引擎产生。
 enum InternalMode: String, CaseIterable, Identifiable, Codable {
-    case paired, probe, quick, ruler
+    case paired, spatial, probe, quick, ruler
     var id: String { rawValue }
     var title: String {
         switch self {
         case .paired: return "配对对照"
+        case .spatial: return "多位置"
         case .probe: return "单次预检"
         case .quick: return "快速录制"
         case .ruler: return "标尺"
@@ -15,31 +16,35 @@ enum InternalMode: String, CaseIterable, Identifiable, Codable {
     var subtitle: String {
         switch self {
         case .paired: return "两遍各 10 秒，比较固定单灯与上下交替。保持眼镜、光线和手机位置不变。"
+        case .spatial: return "试亮 2 秒，再录 8 秒。始终看中央小箭头，忽略周围白光。"
         case .probe: return "先试亮 2 秒，再录 8 秒。只记录反光，不拦截。"
         case .quick: return "直接录 8 秒，沿用原采集方式，可加棱镜标签。"
         case .ruler: return "33 cm 纸条对齐，依次完成 9 个刻度。"
         }
     }
-    var usesProbe: Bool { self == .paired || self == .probe }
+    var usesProbe: Bool { self == .paired || self == .probe || self == .spatial }
 }
 
 enum InternalLamp: String, CaseIterable, Codable, Identifiable {
-    case lower, upper, alternating
+    case lower, upper, alternating, spatial
     var id: String { rawValue }
     var title: String {
         switch self {
         case .lower: return "固定下灯"
         case .upper: return "固定上灯"
         case .alternating: return "上下交替"
+        case .spatial: return "多位置"
         }
     }
     var slotMap: [Int] {
-        DatasetDualPositionMode.perOnChipSlotMap.map { slot in
+        guard self != .spatial else { return [] } // 多位置只读冻结的 SpatialPlan
+        return DatasetDualPositionMode.perOnChipSlotMap.map { slot in
             guard slot != 0 else { return 0 }
             switch self {
             case .lower: return 2
             case .upper: return 1
             case .alternating: return slot
+            case .spatial: return 0
             }
         }
     }
@@ -59,11 +64,12 @@ struct InternalTrial: Codable, Equatable {
     let groupId: String
     let mode: InternalMode
     let order: [InternalLamp]
+    var spatialLabel: String? = nil
     var index: Int = 0
     var attempt: Int = 1
     var lamp: InternalLamp { order[index] }
     var hasNext: Bool { index + 1 < order.count }
-    var label: String { "第 \(index + 1) / \(order.count) 遍 · \(lamp.title)" }
+    var label: String { "第 \(index + 1) / \(order.count) 遍 · \(spatialLabel ?? lamp.title)" }
 
     init(mode: InternalMode, lamp: InternalLamp, fixedFirst: Bool) {
         groupId = UUID().uuidString
@@ -71,7 +77,7 @@ struct InternalTrial: Codable, Equatable {
         let fixed: InternalLamp = lamp == .upper ? .upper : .lower
         order = mode == .paired
             ? (fixedFirst ? [fixed, .alternating] : [.alternating, fixed])
-            : [lamp]
+            : [mode == .spatial ? .spatial : lamp]
     }
 
     mutating func advance() {
@@ -113,6 +119,7 @@ struct InterruptedTrial: Codable {
     let reflection: ReflectionSite
     let probeStartMs: Int64
     let formalStartMs: Int64?
+    var spatialPlan: SpatialPlan? = nil
 }
 
 struct InternalCaptureMeta: Codable {
@@ -164,7 +171,7 @@ struct ProbeCoverage {
     var locked = 0
     var steps = Set<Int>()
 
-    init(directory: URL, startMs: Int64) {
+    init(directory: URL, startMs: Int64, stepMs: Int64 = ProbeSchedule.stepMs) {
         let url = directory.appendingPathComponent("probe_video_frames.jsonl")
         guard let body = try? String(contentsOf: url, encoding: .utf8) else { return }
         let decoder = JSONDecoder()
@@ -172,7 +179,8 @@ struct ProbeCoverage {
             guard let frame = try? decoder.decode(Frame.self, from: Data(line.utf8)) else { continue }
             count += 1
             if frame.exposureLocked { locked += 1 }
-            if let step = ProbeSchedule.step(at: frame.hostTimeMs - startMs) { steps.insert(step) }
+            let ms = frame.hostTimeMs - startMs
+            if ms >= 0, ms < ProbeSchedule.durationMs { steps.insert(Int(ms / stepMs)) }
         }
     }
 }
@@ -181,9 +189,7 @@ struct ProbeCoverage {
 enum CaptureArchiveCheck {
     static func warning(directory: URL, meta: DatasetSampleMeta) -> String? {
         var files = ["original.mp4", "video_frames.jsonl", "display_events.jsonl", "dataset_meta.json"]
-        if meta.benchtopExperiment == nil {
-            files += ["session_summary.json", "frames.jsonl", "frames.csv"]
-        }
+        files += ["session_summary.json", "frames.jsonl", "frames.csv"]
         if meta.internalCapture != nil {
             files += ["probe_original.mp4", "probe_video_frames.jsonl", "probe_display_events.jsonl"]
         }
@@ -195,8 +201,11 @@ enum CaptureArchiveCheck {
         }
         guard meta.videoFrameCount > 0, meta.displayEventCount > 0 else { return "视频或显示记录为空，请重拍。" }
         if let info = meta.internalCapture {
-            guard info.probeFrameCount > 0, info.probeObservedSteps.count == ProbeSchedule.slots.count,
-                  info.probeEventCount >= ProbeSchedule.slots.count else { return "预检记录不完整，请保留本条并重拍。" }
+            guard info.probeFrameCount > 0, info.probeObservedSteps.count == info.probeSlots.count,
+                  info.probeEventCount >= info.probeSlots.count else { return "预检记录不完整，请保留本条并重拍。" }
+        }
+        if let plan = meta.spatialPlan {
+            return plan.recordingWarning(directory: directory)
         }
         return nil
     }

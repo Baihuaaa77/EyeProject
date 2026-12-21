@@ -126,6 +126,41 @@ final class StrabismusLabStore: ObservableObject {
 
     // MARK: - 快捷数据集采集状态（受试者 ID / 25cm·33cm / 裸眼·戴镜 / 可选三棱镜诱导真值）
     @Published var internalMode: InternalMode = .paired
+    @Published var benchSpatial = false
+    @Published var spatialSettings = SpatialSettings()
+    @Published var benchSpatialSettings = SpatialSettings()
+    @Published private(set) var activePlan: SpatialPlan?
+    @Published var displayWidthMm: Double = UserDefaults.standard.double(forKey: "lab.activeWidthMm") {
+        didSet { UserDefaults.standard.set(displayWidthMm, forKey: "lab.activeWidthMm") }
+    }
+    var usesSpatial: Bool { datasetBenchtopModeEnabled ? benchSpatial : internalMode == .spatial }
+    var spatialChoice: SpatialSettings {
+        get { datasetBenchtopModeEnabled ? benchSpatialSettings : spatialSettings }
+        set {
+            if datasetBenchtopModeEnabled { benchSpatialSettings = newValue }
+            else { spatialSettings = newValue }
+        }
+    }
+
+    // 仅在设置页和开始时求解。录制期间使用同一份快照，避免每次相机回调重算。
+    func makeSpatialPlan(offset: Int = 0) -> SpatialPlan? {
+        let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }.first(where: { $0.isKeyWindow })
+        let bounds = window?.bounds ?? UIScreen.main.bounds
+        let inset = window?.safeAreaInsets ?? .zero
+        let width = Double(bounds.width - inset.left - inset.right)
+        let height = Double(bounds.height - inset.top - inset.bottom)
+        let measured = displayWidthMm > 0
+        return SpatialPlan.make(settings: spatialChoice, width: width, height: height,
+                                scale: measured ? width / displayWidthMm : Self.datasetPtPerMm,
+                                cameraX: config.lightOffsetXMm, offset: offset,
+                                p0: DatasetDualPositionMode.perOnChipSlotMap,
+                                hasProbe: !datasetBenchtopModeEnabled, measuredWidth: measured)
+    }
+
+    private var probeSlots: [Int] { activePlan?.probeSlots ?? ProbeSchedule.slots }
+    private var probeStepMs: Int64 { activePlan == nil ? ProbeSchedule.stepMs : 125 }
+
     @Published var internalLamp: InternalLamp = .lower
     @Published var internalLighting: InternalLighting = .room
     @Published var reflectionSite: ReflectionSite = .unknown
@@ -194,6 +229,7 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     var datasetStimulusDiameterMm: Double {
+        if usesSpatial { return spatialChoice.diameter }
         if datasetBenchtopModeEnabled {
             return benchtopAperture.diameterMm
         }
@@ -221,7 +257,8 @@ final class StrabismusLabStore: ObservableObject {
 
     /// 台架模式实际 sRGB 峰值白电平（按 gamma=2.2 映射线性光通量增益，确保 Ø32 与 Ø24 总光量严格一致）。
     var benchtopRenderedPeakWhite: Double {
-        Self.computeBenchtopEqualFlux(diameterMm: benchtopAperture.diameterMm, equalFluxToD24: benchtopEqualFluxToD24).peakWhite
+        if usesSpatial { return 1 }
+        return Self.computeBenchtopEqualFlux(diameterMm: benchtopAperture.diameterMm, equalFluxToD24: benchtopEqualFluxToD24).peakWhite
     }
 
     /// 纯函数计算台架模式独立三坐标系几何（非镜像相机物理坐标系，单位 mm）：
@@ -352,7 +389,7 @@ final class StrabismusLabStore: ObservableObject {
     /// 统一在非镜像相机物理坐标系（+x 指向相机右侧即屏幕左侧，+y 指向屏幕下方，单位 mm）返回双光源与固视锚点坐标。
     func datasetDualPositionGeometry(screenWidthPt: CGFloat? = nil) -> DualPositionGeometry {
         let baseX = config.lightOffsetXMm
-        let baseY = datasetLightOffsetYMm
+        let baseY = usesSpatial ? 27.0 : datasetLightOffsetYMm
         switch datasetDualPositionMode {
         case .off:
             return DualPositionGeometry(
@@ -384,6 +421,7 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     func resolveDatasetLightSlot(elapsedMs: Int64, intensity: Float) -> Int {
+        if let plan = activePlan { return plan.slot(at: elapsedMs) }
         guard intensity > 0.5 else { return 0 }
         if let lamp = trial?.lamp, lamp != .alternating { return lamp == .upper ? 1 : 2 }
         let chip = Int(max(0, elapsedMs) / Self.datasetChipDurationMs)
@@ -458,7 +496,8 @@ final class StrabismusLabStore: ObservableObject {
     private let platformDescription: String
 
     // 台架独立实验模式内部运行时状态（不耦合 KMP Phase 0 引擎与人脸门控）
-    private struct BenchtopDisplayEventRecord {
+    private struct BenchtopDisplayEventRecord: Encodable {
+        var stage = "BENCHTOP_CAPTURE"
         let hostTimeSec: Double
         let callbackHostTimeSec: Double
         let intensity: Double
@@ -606,6 +645,18 @@ final class StrabismusLabStore: ObservableObject {
         if destination == .datasetCapture && datasetPhase == .recording {
             let elapsedMs = max(0, now - datasetRecordingStartMs)
             datasetActiveLightSlot = resolveDatasetLightSlot(elapsedMs: elapsedMs, intensity: intensity)
+            if let plan = activePlan {
+                let slot = datasetActiveLightSlot
+                let light = plan.light(slot)
+                let host = Double(now) / 1000
+                renderedIntensity = slot > 0 ? 1 : 0
+                benchtopDisplayEvents.append(BenchtopDisplayEventRecord(
+                    stage: "NEAR_FIXATION", hostTimeSec: host, callbackHostTimeSec: host,
+                    intensity: Double(renderedIntensity), code: slot > 0 ? 1 : -1,
+                    chip: Int(elapsedMs / Self.datasetChipDurationMs), elapsedSec: Double(elapsedMs) / 1000,
+                    screenBrightness: Double(UIScreen.main.brightness), activeLightSlot: slot,
+                    activeLightOffsetXMm: light?.xMm, activeLightOffsetYMm: light?.yMm))
+            }
             if datasetDualPositionMode.isEnabled {
                 let step = Int(elapsedMs / Self.datasetFixationCueIntervalMs)
                 if step != datasetFixationCueStep {
@@ -749,6 +800,8 @@ final class StrabismusLabStore: ObservableObject {
     func selectInternalMode(_ mode: InternalMode) {
         trial = nil
         internalMode = mode
+        activePlan = nil
+        datasetTargetDistance = .cm33
         setDatasetRulerMode(mode == .ruler)
         if mode.usesProbe {
             datasetDualPositionMode = .symVertical
@@ -761,6 +814,16 @@ final class StrabismusLabStore: ObservableObject {
         guard destination == .datasetSetup, cameraAuthorized,
               !datasetSubjectId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         trial = nil
+        activePlan = nil
+        if usesSpatial {
+            datasetTargetDistance = .cm33
+            let key = "lab.spatial.offset." + spatialChoice.layout.rawValue
+            let defaults = UserDefaults.standard
+            let offset = datasetBenchtopModeEnabled ? max(0, benchtopRepeatIndex - 1) : defaults.integer(forKey: key)
+            guard let plan = makeSpatialPlan(offset: offset) else { return }
+            activePlan = plan
+            if !datasetBenchtopModeEnabled { defaults.set((offset + 1) % plan.lights.count, forKey: key) }
+        }
         if !datasetBenchtopModeEnabled && internalMode.usesProbe {
             datasetDualPositionMode = .symVertical
             datasetPrismEye = .none
@@ -774,6 +837,7 @@ final class StrabismusLabStore: ObservableObject {
                 else { prefs.removeObject(forKey: key) }
             }
             trial = InternalTrial(mode: internalMode, lamp: internalLamp, fixedFirst: fixedFirst)
+            trial?.spatialLabel = activePlan?.label
         }
         startDatasetArming()
     }
@@ -792,6 +856,7 @@ final class StrabismusLabStore: ObservableObject {
 
     func openDatasetSetup(bench: Bool = false) {
         trial = nil
+        activePlan = nil
         if datasetBenchtopModeEnabled != bench {
             if bench {
                 internalSubject = datasetSubjectId
@@ -962,7 +1027,7 @@ final class StrabismusLabStore: ObservableObject {
         datasetDistanceInRange = false
         datasetHoldProgress = 0.0
         if datasetBenchtopModeEnabled {
-            datasetHint = "台架就绪（\(benchtopLayout.shortLabel) · \(benchtopSchedule.shortLabel) · \(benchtopMechanicalAngleDeg)°）"
+            datasetHint = activePlan?.label ?? "台架就绪（\(benchtopLayout.shortLabel) · \(benchtopSchedule.shortLabel) · \(benchtopMechanicalAngleDeg)°）"
             benchtopRemainingSec = Int(Self.datasetDurationSec)
             benchtopStageProgress = 0.0
             benchtopRecordedFrameCount = 0
@@ -1208,7 +1273,7 @@ final class StrabismusLabStore: ObservableObject {
             ? "_p\(datasetPrismEye.shortCode)\(datasetPrismBase.rawValue)\(datasetPrismPowerPd)"
             : ""
         let rulerSlug = datasetRulerModeEnabled ? datasetRulerTarget.folderSlug : ""
-        let dpSlug = trial.map { "_\($0.lamp.rawValue)_\($0.groupId.prefix(8))_\($0.index + 1)_r\($0.attempt)" }
+        let dpSlug = trial.map { "_\(activePlan?.code ?? $0.lamp.rawValue)_\($0.groupId.prefix(8))_\($0.index + 1)_r\($0.attempt)" }
             ?? datasetDualPositionMode.folderSlug
         let sampleId = "\(sanitize(cleanSubject))_\(datasetTargetDistance.folderTag)_\(datasetGlasses.rawValue)\(prismSlug)\(rulerSlug)\(dpSlug)_\(Self.fileTimestampSlug())"
         let dir = datasetRoot().appendingPathComponent(sampleId, isDirectory: true)
@@ -1237,20 +1302,21 @@ final class StrabismusLabStore: ObservableObject {
 
     private func recordProbeDisplayTick(nowMs: Int64) {
         guard let dir = datasetActiveSampleDir, let geom = datasetCapturedGeometry else { return }
-        guard let step = ProbeSchedule.step(at: nowMs - probeStartMs) else {
+        let step = Int(max(0, nowMs - probeStartMs) / probeStepMs)
+        guard step < probeSlots.count else {
             finishProbe(dir: dir)
             beginDatasetRecording(nowMs: nowMs)
             onDisplayTick()
             return
         }
-        let slot = ProbeSchedule.slots[step]
+        let slot = probeSlots[step]
+        let point = lightOffsets(slot, geom)
         datasetActiveLightSlot = slot
         renderedIntensity = slot == 0 ? 0 : 1
-        datasetFixationCueIndex = step / 2
+        datasetFixationCueIndex = Int((nowMs - probeStartMs) / Self.datasetFixationCueIntervalMs) % 4
         probeEvents.append(ProbeDisplayEvent(
             hostTimeMs: nowMs, step: step, activeLightSlot: slot, screenBrightness: Double(UIScreen.main.brightness),
-            activeLightOffsetXMm: slot == 1 ? geom.pos1X : (slot == 2 ? geom.pos2X : nil),
-            activeLightOffsetYMm: slot == 1 ? geom.pos1Y : (slot == 2 ? geom.pos2Y : nil)
+            activeLightOffsetXMm: point.x, activeLightOffsetYMm: point.y
         ))
     }
 
@@ -1280,7 +1346,15 @@ final class StrabismusLabStore: ObservableObject {
 
     private func closeIncompleteRecording(reason: String) {
         guard let trial, let dir = datasetActiveSampleDir else {
-            videoRecorder.cancelSession(removeDirectoryIfIncomplete: true)
+            if datasetBenchtopModeEnabled, datasetPhase == .recording, let plan = activePlan,
+               let dir = datasetActiveSampleDir {
+                let encoder = JSONEncoder()
+                try? encoder.encode(plan).write(to: dir.appendingPathComponent("interrupted_spatial_plan.json"))
+                writeDisplayTrace(to: dir)
+                videoRecorder.finishRawDataset(directory: dir) { _, _, _, _ in }
+            } else {
+                videoRecorder.cancelSession(removeDirectoryIfIncomplete: true)
+            }
             return
         }
         if datasetPhase == .probing { finishProbe(dir: dir) }
@@ -1293,11 +1367,13 @@ final class StrabismusLabStore: ObservableObject {
                 try? partial.toJson(pretty: true).write(to: dir.appendingPathComponent("session_summary.json"), atomically: true, encoding: .utf8)
             }
         }
+        if activePlan != nil, datasetPhase == .recording { writeDisplayTrace(to: dir) }
         // 中断目录保留在 USB 数据根下，避免混入完整的 8 秒样本。
         let info = InterruptedTrial(trial: trial, reason: reason, subjectId: datasetSubjectId,
                                     targetDistanceCm: datasetTargetDistance.rawValue, glasses: datasetGlasses,
                                     lighting: internalLighting, reflection: reflectionSite,
-                                    probeStartMs: probeStartMs, formalStartMs: datasetPhase == .recording ? datasetRecordingStartMs : nil)
+                                    probeStartMs: probeStartMs, formalStartMs: datasetPhase == .recording ? datasetRecordingStartMs : nil,
+                                    spatialPlan: activePlan)
         if let data = try? JSONEncoder().encode(info) {
             try? data.write(to: dir.appendingPathComponent("interrupted_trial.json"), options: .atomic)
         }
@@ -1313,7 +1389,8 @@ final class StrabismusLabStore: ObservableObject {
         var noteParts: [String] = []
         if !datasetRulerModeEnabled, let pTag = datasetPrismSummaryTag { noteParts.append("PRISM:\(pTag)") }
         if datasetRulerModeEnabled { noteParts.append("RULER:\(datasetRulerTarget.rawValue)(\(datasetRulerTarget.nominalPd)PD)") }
-        if let trial { noteParts.append("INTERNAL:\(trial.lamp.rawValue)") }
+        if let plan = activePlan { noteParts.append("SPATIAL_RAW:" + plan.code) }
+        else if let trial { noteParts.append("INTERNAL:\(trial.lamp.rawValue)") }
         else if datasetDualPositionMode.isEnabled { noteParts.append("DUAL_POS:\(datasetDualPositionMode.rawValue)") }
         let dsConfig = LabProtocolConfig(
             subjectId: cleanSubject,
@@ -1344,6 +1421,7 @@ final class StrabismusLabStore: ObservableObject {
         datasetYawSamples.removeAll(keepingCapacity: true)
         datasetLastAbortReason = nil
         datasetRecordingStartMs = nowMs
+        benchtopDisplayEvents.removeAll(keepingCapacity: true)
         datasetFixationCueStep = 0
         datasetFixationCueIndex = trial == nil ? Int.random(in: 0..<4) : 0
         datasetActiveLightSlot = resolveDatasetLightSlot(elapsedMs: 0, intensity: 1.0)
@@ -1429,7 +1507,8 @@ final class StrabismusLabStore: ObservableObject {
             : nil
         let resolvedDistSource = datasetDistanceSource
         let geom = datasetCapturedGeometry ?? datasetDualPositionGeometry()
-        let dualPosMeta: DatasetSampleMeta.DualPositionPilotMeta? = datasetDualPositionMode.isEnabled
+        let plan = activePlan
+        let dualPosMeta: DatasetSampleMeta.DualPositionPilotMeta? = plan == nil && datasetDualPositionMode.isEnabled
             ? DatasetSampleMeta.DualPositionPilotMeta(
                 enabled: trial == nil || trial?.lamp == .alternating,
                 axis: datasetDualPositionMode.axisString,
@@ -1465,7 +1544,7 @@ final class StrabismusLabStore: ObservableObject {
             : datasetLastIntrinsicsSource
         let srcW = report.sourceWidth > 0 ? Int(report.sourceWidth) : datasetLastSourceSize.0
         let srcH = report.sourceHeight > 0 ? Int(report.sourceHeight) : datasetLastSourceSize.1
-        let displayCount = report.displayEvents.count
+        let displayCount = plan == nil ? report.displayEvents.count : benchtopDisplayEvents.count
         let hwModel = hardwareModelId
         let plat = platformDescription
 
@@ -1473,7 +1552,11 @@ final class StrabismusLabStore: ObservableObject {
         try? report.toJson(pretty: true).write(to: dir.appendingPathComponent("session_summary.json"), atomically: true, encoding: .utf8)
         try? report.toFramesJsonl().write(to: dir.appendingPathComponent("frames.jsonl"), atomically: true, encoding: .utf8)
         try? report.toFramesCsv().write(to: dir.appendingPathComponent("frames.csv"), atomically: true, encoding: .utf8)
-        try? report.toDisplayEventsJsonl().write(to: dir.appendingPathComponent("display_events.jsonl"), atomically: true, encoding: .utf8)
+        if plan != nil {
+            writeDisplayTrace(to: dir)
+        } else {
+            try? report.toDisplayEventsJsonl().write(to: dir.appendingPathComponent("display_events.jsonl"), atomically: true, encoding: .utf8)
+        }
 
         videoRecorder.finishRawDataset(directory: dir) { [weak self] rawURL, videoFrameCount, videoWidth, videoHeight in
             Task { @MainActor [weak self] in
@@ -1487,7 +1570,7 @@ final class StrabismusLabStore: ObservableObject {
                 let iso = ISO8601DateFormatter().string(from: Date())
 
                 let meta = DatasetSampleMeta(
-                    schemaVersion: "dataset-v1",
+                    schemaVersion: plan == nil ? "dataset-v1" : "dataset-v1.3",
                     sampleId: sampleId,
                     subjectId: subjectId,
                     targetDistanceCm: targetDist.rawValue,
@@ -1532,17 +1615,17 @@ final class StrabismusLabStore: ObservableObject {
                     eccentricRuler: rulerMeta,
                     benchtopExperiment: nil,
                     internalCapture: self.trial.map { trial in
-                        let coverage = ProbeCoverage(directory: dir, startMs: self.probeStartMs)
+                        let coverage = ProbeCoverage(directory: dir, startMs: self.probeStartMs, stepMs: self.probeStepMs)
                         return InternalCaptureMeta(
                             trial: trial, lighting: self.internalLighting, reflection: self.reflectionSite,
                             probeStartMs: self.probeStartMs, formalStartMs: self.datasetRecordingStartMs,
-                            probeStepMs: ProbeSchedule.stepMs, probeSlots: ProbeSchedule.slots,
+                            probeStepMs: self.probeStepMs, probeSlots: self.probeSlots,
                             probeFrameCount: coverage.count == self.probeSavedFrames ? coverage.count : 0,
                             probeEventCount: self.probeEvents.count,
                             probeObservedSteps: coverage.steps.sorted(), probeExposureLockedFrames: coverage.locked,
-                            chipSlotMap: trial.lamp.slotMap
+                            chipSlotMap: plan?.chipSlotMap ?? trial.lamp.slotMap
                         )
-                    }
+                    }, spatialPlan: plan
                 )
 
                 let encoder = JSONEncoder()
@@ -1807,20 +1890,51 @@ final class StrabismusLabStore: ObservableObject {
 
     // MARK: - 台架独立实验录制管线（允许无脸模型眼 + 动态 64 码表 + 完整回调时间线导出）
 
+    // 下发的灯位和逐帧标注共用一张表。主时钟回调只是显示指令，实际曝光窗由离线工具对齐。
+    private func lightOffsets(_ slot: Int, _ geom: DualPositionGeometry) -> (x: Double?, y: Double?) {
+        if let plan = activePlan {
+            let light = plan.light(slot)
+            return (light?.xMm, light?.yMm)
+        }
+        if slot == 1 { return (geom.pos1X, geom.pos1Y) }
+        if slot == 2 { return (geom.pos2X, geom.pos2Y) }
+        return (nil, nil)
+    }
+
+    private func writeDisplayTrace(to directory: URL) {
+        let encoder = JSONEncoder()
+        do {
+            var data = Data()
+            for event in benchtopDisplayEvents {
+                data.append(try encoder.encode(event))
+                data.append(0x0A)
+            }
+            try data.write(to: directory.appendingPathComponent("display_events.jsonl"), options: .atomic)
+        } catch {
+            NSLog("显示回调导出失败 %@", error.localizedDescription)
+        }
+    }
+
+    private func lastDisplayedSlot(_ ms: Int64) -> Int {
+        let time = Double(ms) / 1000.0
+        return benchtopDisplayEvents.last(where: { $0.hostTimeSec <= time })?.activeLightSlot ?? 0
+    }
+
     private func beginBenchtopRecording(nowMs: Int64) {
         let cleanSubject = datasetSubjectId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? (benchtopTargetType.isPhantom ? "PHANTOM-01" : "SUBJ-001")
             : datasetSubjectId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let aperture = activePlan.map { $0.diameterMm == 32 ? BenchtopAperturePreset.d32_b40 : .d24_b40 } ?? benchtopAperture
         let angleSlug = benchtopMechanicalAngleDeg >= 0
             ? "p\(benchtopMechanicalAngleDeg)deg"
             : "m\(abs(benchtopMechanicalAngleDeg))deg"
-        let fluxSlug = benchtopEqualFluxToD24 && benchtopAperture.diameterMm > 24.1 ? "_eqFlux" : ""
-        let sampleId = "\(sanitize(cleanSubject))_\(datasetTargetDistance.folderTag)_\(datasetGlasses.rawValue)_bt_\(benchtopTargetType.shortCode)_\(benchtopLayout.shortCode)_\(benchtopSchedule.shortCode)_d\(Int(benchtopAperture.diameterMm))b\(Int(benchtopAperture.baselineMm))\(fluxSlug)_\(angleSlug)_r\(benchtopRepeatIndex)_\(Self.fileTimestampSlug())"
+        let fluxSlug = activePlan == nil && benchtopEqualFluxToD24 && aperture.diameterMm > 24.1 ? "_eqFlux" : ""
+        let sampleId = "\(sanitize(cleanSubject))_\(datasetTargetDistance.folderTag)_\(datasetGlasses.rawValue)_bt_\(benchtopTargetType.shortCode)_\(activePlan?.code ?? benchtopLayout.shortCode)_\(activePlan == nil ? benchtopSchedule.shortCode : "P0")_d\(Int(aperture.diameterMm))\(activePlan == nil ? "b" + String(Int(aperture.baselineMm)) : "")\(fluxSlug)_\(angleSlug)_r\(benchtopRepeatIndex)_\(Self.fileTimestampSlug())"
         let dir = datasetRoot().appendingPathComponent(sampleId, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
         let geom = benchtopGeometry()
-        let slots = benchtopSchedule.slotMap(for: benchtopLayout)
+        let slots = activePlan?.chipSlotMap ?? benchtopSchedule.slotMap(for: benchtopLayout)
         datasetCapturedGeometry = geom
         benchtopActiveSlotMap = slots
         benchtopFrameCounter = 0
@@ -1880,8 +1994,7 @@ final class StrabismusLabStore: ObservableObject {
             }
         }
         let geom = datasetCapturedGeometry ?? benchtopGeometry()
-        let activeX: Double? = slot == 1 ? geom.pos1X : (slot == 2 ? geom.pos2X : nil)
-        let activeY: Double? = slot == 1 ? geom.pos1Y : (slot == 2 ? geom.pos2Y : nil)
+        let (activeX, activeY) = lightOffsets(slot, geom)
         let hostSec = Double(nowMs) / 1000.0
         benchtopDisplayEvents.append(BenchtopDisplayEventRecord(
             hostTimeSec: hostSec,
@@ -1947,14 +2060,12 @@ final class StrabismusLabStore: ObservableObject {
                 datasetYawSamples.append(Double(yaw))
             }
 
-            let chip = min(63, Int(elapsedMs / Self.datasetChipDurationMs))
-            let slot = chip < benchtopActiveSlotMap.count ? benchtopActiveSlotMap[chip] : 0
+            let slot = lastDisplayedSlot(nowMs)
             let peak = Float(benchtopRenderedPeakWhite)
             let frameIntensity: Float = slot == 0 ? 0.0 : peak
             let frameCode: Double = slot == 0 ? -1.0 : 1.0
             let geom = datasetCapturedGeometry ?? benchtopGeometry()
-            let activeOffsetX: Double? = slot == 1 ? geom.pos1X : (slot == 2 ? geom.pos2X : nil)
-            let activeOffsetY: Double? = slot == 1 ? geom.pos1Y : (slot == 2 ? geom.pos2Y : nil)
+            let (activeOffsetX, activeOffsetY) = lightOffsets(slot, geom)
             let lCands = (face?.leftOptical?.reflexCandidates ?? []).map { ($0.point.x, $0.point.y) }
             let rCands = (face?.rightOptical?.reflexCandidates ?? []).map { ($0.point.x, $0.point.y) }
             let lCenter = face?.leftEye?.irisPoints.first
@@ -2013,10 +2124,11 @@ final class StrabismusLabStore: ObservableObject {
         let targetDist = datasetTargetDistance
         let glassesOpt = datasetGlasses
         let layout = benchtopLayout
-        let schedule = benchtopSchedule
-        let aperture = benchtopAperture
-        let equalFluxScaled = benchtopEqualFluxToD24 && aperture.diameterMm > 24.1
-        let linearGain = benchtopEqualFluxLinearGain
+        let plan = activePlan
+        let schedule = plan == nil ? benchtopSchedule : .phase0
+        let aperture = plan.map { $0.diameterMm == 32 ? BenchtopAperturePreset.d32_b40 : .d24_b40 } ?? benchtopAperture
+        let equalFluxScaled = plan == nil && benchtopEqualFluxToD24 && aperture.diameterMm > 24.1
+        let linearGain = plan == nil ? benchtopEqualFluxLinearGain : 1.0
         let peakWhite = benchtopRenderedPeakWhite
         let targetType = benchtopTargetType
         let stratum = benchtopStressStratum
@@ -2045,24 +2157,9 @@ final class StrabismusLabStore: ObservableObject {
         let plat = platformDescription
         let screenBounds = UIScreen.main.bounds
 
-        // 写出与 KMP 100% 兼容且携带槽位/光源坐标的 display_events.jsonl
-        var deLines: [String] = []
-        deLines.reserveCapacity(events.count)
-        for ev in events {
-            let xPart = ev.activeLightOffsetXMm.map { String(format: ",\"activeLightOffsetXMm\":%.3f", $0) } ?? ""
-            let yPart = ev.activeLightOffsetYMm.map { String(format: ",\"activeLightOffsetYMm\":%.3f", $0) } ?? ""
-            deLines.append(String(
-                format: "{\"stage\":\"BENCHTOP_CAPTURE\",\"hostTimeSec\":%.3f,\"callbackHostTimeSec\":%.3f,\"intensity\":%.4f,\"code\":%.1f,\"chip\":%d,\"elapsedSec\":%.3f,\"screenBrightness\":%.3f,\"activeLightSlot\":%d%@%@}",
-                ev.hostTimeSec, ev.callbackHostTimeSec, ev.intensity, ev.code, ev.chip, ev.elapsedSec, ev.screenBrightness, ev.activeLightSlot, xPart, yPart
-            ))
-        }
-        try? (deLines.joined(separator: "\n") + "\n").write(
-            to: dir.appendingPathComponent("display_events.jsonl"),
-            atomically: true,
-            encoding: .utf8
-        )
+        writeDisplayTrace(to: dir)
 
-        let dualPosMeta: DatasetSampleMeta.DualPositionPilotMeta? = layout.isDual
+        let dualPosMeta: DatasetSampleMeta.DualPositionPilotMeta? = plan == nil && layout.isDual
             ? DatasetSampleMeta.DualPositionPilotMeta(
                 enabled: true,
                 axis: layout.axisString,
@@ -2087,29 +2184,29 @@ final class StrabismusLabStore: ObservableObject {
 
         let benchtopMeta = DatasetSampleMeta.BenchtopExperimentMeta(
             enabled: true,
-            protocolVersion: "benchtop-v1.1.0",
-            layout: layout.rawValue,
-            isDualPosition: layout.isDual,
+            protocolVersion: plan == nil ? "benchtop-v1.1.0" : "benchtop-spatial-v1.3",
+            layout: plan?.code ?? layout.rawValue,
+            isDualPosition: plan == nil && layout.isDual,
             codingSchedule: schedule.rawValue,
-            aperturePreset: aperture.rawValue,
+            aperturePreset: plan.map { "SPATIAL_D" + String(Int($0.diameterMm)) } ?? aperture.rawValue,
             diameterMm: aperture.diameterMm,
-            requestedBaselineMm: aperture.baselineMm,
-            actualBaselineMm: actualBaseline,
+            requestedBaselineMm: plan == nil ? aperture.baselineMm : 0,
+            actualBaselineMm: plan == nil ? actualBaseline : 0,
             equalFluxScaledToD24: equalFluxScaled,
             equalFluxLinearGain: linearGain,
             renderedPeakWhite: peakWhite,
             totalOnChips: slots.filter { $0 > 0 }.count,
             chipSlotMap: slots,
             cameraOffsetXMm: config.lightOffsetXMm,
-            pos1OffsetXMm: geom.pos1X,
-            pos1OffsetYMm: geom.pos1Y,
-            pos2OffsetXMm: geom.pos2X,
-            pos2OffsetYMm: geom.pos2Y,
+            pos1OffsetXMm: plan?.lights.first?.xMm ?? geom.pos1X,
+            pos1OffsetYMm: plan?.lights.first?.yMm ?? geom.pos1Y,
+            pos2OffsetXMm: plan?.light(2)?.xMm ?? geom.pos2X,
+            pos2OffsetYMm: plan?.light(2)?.yMm ?? geom.pos2Y,
             fixationOffsetXMm: geom.fixX,
             fixationOffsetYMm: geom.fixY,
             screenWidthPt: Double(screenBounds.width),
             screenHeightPt: Double(screenBounds.height),
-            ptPerMm: Self.datasetPtPerMm,
+            ptPerMm: plan?.ptPerMm ?? Self.datasetPtPerMm,
             allowNoFace: allowNoFace,
             targetType: targetType.rawValue,
             opticalProfile: targetType.isPhantom ? "phantom_nbk7" : "human_eye",
@@ -2140,7 +2237,7 @@ final class StrabismusLabStore: ObservableObject {
                 let iso = ISO8601DateFormatter().string(from: Date())
 
                 let meta = DatasetSampleMeta(
-                    schemaVersion: "dataset-v1.1",
+                    schemaVersion: plan == nil ? "dataset-v1.1" : "dataset-v1.3",
                     sampleId: sampleId,
                     subjectId: cleanSubject,
                     targetDistanceCm: targetDist.rawValue,
@@ -2164,8 +2261,8 @@ final class StrabismusLabStore: ObservableObject {
                         fy: intr.fy,
                         cx: intr.cx,
                         cy: intr.cy,
-                        lightOffsetXMm: geom.pos1X,
-                        lightOffsetYMm: geom.pos1Y,
+                        lightOffsetXMm: plan?.fixationOffsetXMm ?? geom.pos1X,
+                        lightOffsetYMm: plan?.fixationOffsetYMm ?? geom.pos1Y,
                         source: intrSource
                     ),
                     distanceStats: .init(
@@ -2183,8 +2280,13 @@ final class StrabismusLabStore: ObservableObject {
                     dualPositionPilot: dualPosMeta,
                     distanceSource: resolvedDistSource,
                     eccentricRuler: nil,
-                    benchtopExperiment: benchtopMeta
+                    benchtopExperiment: benchtopMeta, spatialPlan: plan
                 )
+                do {
+                    try BenchRawArchive.export(directory: dir, metadata: meta)
+                } catch {
+                    NSLog("台架帧表导出失败 %@", error.localizedDescription)
+                }
 
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -2309,10 +2411,12 @@ final class StrabismusLabStore: ObservableObject {
                     let probeSlot = probing ? probeEvents.last(where: { $0.hostTimeMs <= nowMs })?.activeLightSlot : nil
                     let withinCode = trial == nil || nowMs - datasetRecordingStartMs < Int64(Self.datasetDurationSec) * 1000
                     let formalIntensity: Float = withinCode ? (state?.stimulusIntensity ?? renderedIntensity) : 0
-                    let frameIntensity: Float = probing ? ((probeSlot ?? 0) > 0 ? 1 : 0) : formalIntensity
-                    let frameSlot = probeSlot ?? resolveDatasetLightSlot(elapsedMs: max(0, nowMs - datasetRecordingStartMs), intensity: frameIntensity)
-                    let activeOffsetX: Double? = frameSlot == 1 ? geom.pos1X : (frameSlot == 2 ? geom.pos2X : nil)
-                    let activeOffsetY: Double? = frameSlot == 1 ? geom.pos1Y : (frameSlot == 2 ? geom.pos2Y : nil)
+                    let frameSlot: Int
+                    if probing { frameSlot = probeSlot ?? 0 }
+                    else if activePlan != nil { frameSlot = withinCode ? lastDisplayedSlot(nowMs) : 0 }
+                    else { frameSlot = resolveDatasetLightSlot(elapsedMs: max(0, nowMs - datasetRecordingStartMs), intensity: formalIntensity) }
+                    let frameIntensity: Float = probing || activePlan != nil ? (frameSlot > 0 ? 1 : 0) : formalIntensity
+                    let (activeOffsetX, activeOffsetY) = lightOffsets(frameSlot, geom)
                     let telemetry = StrabismusLabVideoRecorder.DatasetFrameTelemetry(
                         hostTimeMs: nowMs,
                         sourceTimestampMs: captureMeta.sourceTimestampMs?.int64Value,
@@ -2331,7 +2435,7 @@ final class StrabismusLabStore: ObservableObject {
                         rightIrisY: rCenter?.y,
                         rightIrisDiameterPx: face?.rightEye?.irisDiameterPx,
                         stimulusIntensity: frameIntensity,
-                        stimulusCode: probing || !withinCode ? (frameSlot == 0 ? -1.0 : 1.0) : (state?.stimulusCode ?? 0.0),
+                        stimulusCode: probing || !withinCode || activePlan != nil ? (frameSlot == 0 ? -1.0 : 1.0) : (state?.stimulusCode ?? 0.0),
                         stage: probing ? "PROBE" : (state?.stage.name ?? "NEAR_FIXATION"),
                         activeLightSlot: frameSlot,
                         activeLightOffsetXMm: activeOffsetX,

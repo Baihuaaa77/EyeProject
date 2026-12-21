@@ -596,9 +596,11 @@ struct DatasetSampleMeta: Codable {
     let eccentricRuler: EccentricRulerMeta?
     let benchtopExperiment: BenchtopExperimentMeta?
     var internalCapture: InternalCaptureMeta? = nil
+    var spatialPlan: SpatialPlan? = nil
 
     var benchtopShortTag: String? {
         guard let b = benchtopExperiment, b.enabled else { return nil }
+        if let plan = spatialPlan { return "台架 \(plan.code) · \(Int(b.mechanicalAngleDeg))°" }
         let layoutCode = BenchtopLightLayout(rawValue: b.layout)?.shortCode ?? b.layout
         let schedCode = BenchtopCodingSchedule(rawValue: b.codingSchedule)?.shortCode ?? b.codingSchedule
         let deg = Int(b.mechanicalAngleDeg.rounded())

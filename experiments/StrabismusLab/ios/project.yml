@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.2.0"
-    CURRENT_PROJECT_VERSION: "25"
+    MARKETING_VERSION: "1.3.0"
+    CURRENT_PROJECT_VERSION: "26"
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY: "1"
     FRAMEWORK_SEARCH_PATHS: "$(inherited) $(SRCROOT)/../../../shared/screening/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
@@ -19,6 +19,8 @@ targets:
     platform: iOS
     sources:
       - Sources
+      - path: Resources/Assets.xcassets
+        buildPhase: resources
       - path: ../../../core/camera/src/main/assets/face_landmarker.task
         buildPhase: resources
       - path: ../../../shared/feedback/res/raw
@@ -41,8 +43,18 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zkyjss.strabismuslab
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
     preBuildScripts:
+      - name: 运行多位置几何与时序自检
+        script: |
+          set -eu
+          cd "$SRCROOT"
+          sdk="$(xcrun --sdk macosx --show-sdk-path)"
+          SDKROOT="$sdk" xcrun --sdk macosx swiftc -sdk "$sdk" -target "$(uname -m)-apple-macosx13.0" \
+            Sources/SpatialPlan.swift Checks/main.swift -o "$TEMP_DIR/check_spatial"
+          "$TEMP_DIR/check_spatial"
+        basedOnDependencyAnalysis: false
       - name: 构建双端共用 KMP 科研引擎
         script: |
           set -eu
