@@ -1929,7 +1929,11 @@ final class StrabismusLabStore: ObservableObject {
             ? "p\(benchtopMechanicalAngleDeg)deg"
             : "m\(abs(benchtopMechanicalAngleDeg))deg"
         let fluxSlug = activePlan == nil && benchtopEqualFluxToD24 && aperture.diameterMm > 24.1 ? "_eqFlux" : ""
-        let sampleId = "\(sanitize(cleanSubject))_\(datasetTargetDistance.folderTag)_\(datasetGlasses.rawValue)_bt_\(benchtopTargetType.shortCode)_\(activePlan?.code ?? benchtopLayout.shortCode)_\(activePlan == nil ? benchtopSchedule.shortCode : "P0")_d\(Int(aperture.diameterMm))\(activePlan == nil ? "b" + String(Int(aperture.baselineMm)) : "")\(fluxSlug)_\(angleSlug)_r\(benchtopRepeatIndex)_\(Self.fileTimestampSlug())"
+        let layoutCode = activePlan?.code ?? benchtopLayout.shortCode
+        let sequenceCode = activePlan == nil ? benchtopSchedule.shortCode : "P0"
+        let baseline = activePlan == nil ? "b" + String(Int(aperture.baselineMm)) : ""
+        let setup = "\(layoutCode)_\(sequenceCode)_d\(Int(aperture.diameterMm))\(baseline)\(fluxSlug)"
+        let sampleId = "\(sanitize(cleanSubject))_\(datasetTargetDistance.folderTag)_\(datasetGlasses.rawValue)_bt_\(benchtopTargetType.shortCode)_\(setup)_\(angleSlug)_r\(benchtopRepeatIndex)_\(Self.fileTimestampSlug())"
         let dir = datasetRoot().appendingPathComponent(sampleId, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 

@@ -141,13 +141,14 @@ struct SpatialPlan: Codable, Equatable {
 
         // 固视靶在两圆中央，直径 32 mm 时净空 8 mm。左右空间不足时沿等距圆弧布点。
         let angle = asin(min(1, limitX / r))
-        var centers: [CGPoint] = []
+        struct Center { let x: Double; let y: Double }
+        var centers: [Center] = []
         switch settings.layout {
         case .vertical, .spread:
-            centers = [CGPoint(x: 0, y: -r), CGPoint(x: 0, y: r)]
+            centers = [Center(x: 0, y: -r), Center(x: 0, y: r)]
         case .axes:
-            centers = [CGPoint(x: 0, y: -r), CGPoint(x: r, y: 0),
-                       CGPoint(x: 0, y: r), CGPoint(x: -r, y: 0)]
+            centers = [Center(x: 0, y: -r), Center(x: r, y: 0),
+                       Center(x: 0, y: r), Center(x: -r, y: 0)]
         case .diagonal, .ring:
             let half = n / 2
             // 上、下两段圆弧各自等分，最大化相邻点最小角距，宽屏时恢复等角旋转布局。
@@ -156,7 +157,7 @@ struct SpatialPlan: Codable, Equatable {
             for side in [1.0, -1.0] {
                 for i in 0..<half {
                     let a = -extent + 2 * extent * Double(i) / Double(half - 1)
-                    centers.append(CGPoint(x: side * r * sin(a), y: -side * r * cos(a)))
+                    centers.append(Center(x: side * r * sin(a), y: -side * r * cos(a)))
                 }
             }
         }
@@ -167,7 +168,7 @@ struct SpatialPlan: Codable, Equatable {
             let nx = Int(ceil(reach))
             let ny = Int(ceil((down + r) / 2))
             for _ in 0..<3 {
-                var best = CGPoint.zero
+                var best = Center(x: 0, y: 0)
                 var farthest = 0.0
                 for iy in 0...ny {
                     let y = -r + (down + r) * Double(iy) / Double(ny)
@@ -175,21 +176,21 @@ struct SpatialPlan: Codable, Equatable {
                         let x = reach * Double(ix) / Double(nx)
                         guard hypot(x, y) >= r - 1e-6 else { continue }
                         var nearest = 2 * x
-                        for c in centers { nearest = min(nearest, hypot(x - Double(c.x), y - Double(c.y))) }
+                        for c in centers { nearest = min(nearest, hypot(x - c.x, y - c.y)) }
                         if nearest > farthest + 1e-7 {
-                            best = CGPoint(x: x, y: y)
+                            best = Center(x: x, y: y)
                             farthest = nearest
                         }
                     }
                 }
                 guard farthest >= 6 else { return nil }
-                centers.append(CGPoint(x: -best.x, y: best.y))
+                centers.append(Center(x: -best.x, y: best.y))
                 centers.append(best)
             }
         }
         let lights = centers.enumerated().map { i, pt in
-            Light(id: i + 1, xMm: cameraX - Double(pt.x), yMm: 47 + Double(pt.y),
-                  dxPt: Double(pt.x) * scale, dyPt: Double(pt.y) * scale)
+            Light(id: i + 1, xMm: cameraX - pt.x, yMm: 47 + pt.y,
+                  dxPt: pt.x * scale, dyPt: pt.y * scale)
         }
 
         // 交错访问，避免顺时针追灯。每半段的 16 个亮码元按位置均分。
