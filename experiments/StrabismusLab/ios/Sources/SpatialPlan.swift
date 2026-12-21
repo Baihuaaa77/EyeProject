@@ -30,6 +30,7 @@ struct SpatialSettings: Equatable {
     var fixed: Int? = nil
     var partner: Int? = nil
     var robustFour = false
+    var manualFour: [Int]? = nil
     var interleave = false
 }
 
@@ -65,6 +66,7 @@ struct SpatialPlan: Codable, Equatable {
 
     var selectionTitle: String {
         if selectionMethod == "MAX_MIN_AREA_4" { return "留一选四" }
+        if selectionMethod == "MANUAL_FOUR" { return selectedSlots.map(String.init).joined(separator: "·") + " 号" }
         if selectionMethod == "MANUAL_PAIR" { return selectedSlots.map(String.init).joined(separator: " + ") + " 号" }
         return "\(selectedSlots.count) 点"
     }
@@ -211,7 +213,12 @@ struct SpatialPlan: Codable, Equatable {
         }
         let selected: [Int]
         let method: String
-        if settings.robustFour {
+        if let manual = settings.manualFour {
+            guard n == 8, !settings.robustFour, settings.fixed == nil, settings.partner == nil,
+                  manual.count == 4, Set(manual).count == 4, manual.allSatisfy({ (1...n).contains($0) }) else { return nil }
+            selected = manual.sorted()
+            method = "MANUAL_FOUR"
+        } else if settings.robustFour {
             guard n == 8, settings.fixed == nil, settings.partner == nil else { return nil }
             selected = robustSubset(lights)
             method = "MAX_MIN_AREA_4"

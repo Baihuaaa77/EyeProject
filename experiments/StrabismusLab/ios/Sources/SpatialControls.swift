@@ -15,6 +15,7 @@ struct SpatialControls: View {
                     store.spatialChoice.fixed = nil
                     store.spatialChoice.partner = nil
                     store.spatialChoice.robustFour = false
+                    store.spatialChoice.manualFour = nil
                 })) {
                     ForEach(SpatialLayout.allCases.filter { choice.diameter == 24 || $0 != .axes }) { layout in
                         Text(layout.title).tag(layout)
@@ -28,6 +29,7 @@ struct SpatialControls: View {
                         store.spatialChoice.fixed = nil
                         store.spatialChoice.partner = nil
                         store.spatialChoice.robustFour = false
+                        store.spatialChoice.manualFour = nil
                     }
                 })) {
                     Text("32 mm").tag(32.0)
@@ -46,7 +48,9 @@ struct SpatialControls: View {
                     }
                 }
                 menu(for: plan)
-                if choice.partner != nil {
+                if let four = choice.manualFour {
+                    manualControls(four)
+                } else if choice.partner != nil {
                     HStack {
                         lampPicker(plan, second: false)
                         Text("+").foregroundColor(LabPalette.inkSecondary)
@@ -94,13 +98,36 @@ struct SpatialControls: View {
         }
     }
 
+    private func manualControls(_ four: [Int]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("选一个已选灯号，再指定替换位置").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+            HStack(spacing: 6) {
+                ForEach(four, id: \.self) { current in
+                    Menu {
+                        ForEach((1...8).filter { !four.contains($0) }, id: \.self) { candidate in
+                            Button("换成 \(candidate) 号") {
+                                store.spatialChoice.manualFour = four.map { $0 == current ? candidate : $0 }.sorted()
+                            }
+                        }
+                    } label: {
+                        Text("\(current) 号").font(LabFont.body)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(LabPalette.accentSoft, in: RoundedRectangle(cornerRadius: 9))
+                    }.accessibilityLabel("替换 \(current) 号灯")
+                }
+            }.foregroundColor(LabPalette.accent)
+        }
+    }
+
     private func menu(for plan: SpatialPlan) -> some View {
         let selection = Binding<Int>(get: {
+            if choice.manualFour != nil { return -5 }
             if choice.robustFour { return -4 }
             if choice.partner != nil { return -2 }
             return choice.fixed ?? 0
         }, set: { value in
             var next = choice
+            next.manualFour = value == -5 ? [1, 2, 3, 4] : nil
             next.robustFour = value == -4
             next.partner = value == -2 ? 2 : nil
             next.fixed = value == -2 ? 1 : (value > 0 ? value : nil)
@@ -111,7 +138,10 @@ struct SpatialControls: View {
             Spacer()
             Picker("正式段灯位", selection: selection) {
                 Text("全部轮换").tag(0)
-                if plan.lights.count == 8 { Text("留一选四").tag(-4) }
+                if plan.lights.count == 8 {
+                    Text("留一选四").tag(-4)
+                    Text("指定四灯").tag(-5)
+                }
                 if plan.lights.count > 2 { Text("指定双灯").tag(-2) }
                 ForEach(plan.lights) { p in Text("固定 \(p.id) 号").tag(p.id) }
             }.pickerStyle(.menu).tint(LabPalette.accent).frame(minHeight: 44)

@@ -163,7 +163,8 @@ def audit_sample(
     b_l_ver = b_r_ver = None
     b_l_r = b_r_r = None
     b_hde3d = b_hde_lin = b_hde3d_sd = None
-    if summary_path.is_file():
+    # 空间探索的单灯引擎结果只用于回放。正式测角须按实发灯位和曝光窗重算。
+    if summary_path.is_file() and not meta.get("spatialPlan"):
         try:
             summary = json.loads(summary_path.read_text(encoding="utf-8"))
             nl = summary.get("nearLeftCode") or {}

@@ -8,12 +8,13 @@ for width in [320.0, 375, 393, 430] {
     for layout in SpatialLayout.allCases {
         for diameter in [24.0, 32] where layout != .axes || diameter == 24 {
             for offset in 0..<layout.count {
-                for kind in 0..<5 where kind != 4 || layout.count == 8 {
+                for kind in 0..<6 where kind < 4 || layout.count == 8 {
                     var option = SpatialSettings(layout: layout, diameter: diameter)
                     if kind == 1 { option.interleave = true }
                     if kind == 2 { option.fixed = layout.count }
                     if kind == 3 { option.fixed = 1; option.partner = layout.count }
                     if kind == 4 { option.robustFour = true }
+                    if kind == 5 { option.manualFour = [6, 2, 8, 1] }
                     let scale = width == 320 ? 5.5 : 6.05
                     let h = width == 320 ? 510.0 : 705.0
                     let plan = SpatialPlan.make(settings: option, width: width, height: h, scale: scale,
@@ -43,6 +44,7 @@ for width in [320.0, 375, 393, 430] {
                             if hypot(p.dxPt - q.dxPt, p.dyPt - q.dyPt) < 2 * radius { overlap = true }
                         }
                     }
+                    if kind == 5 { precondition(plan.selectedSlots == [1, 2, 6, 8]) }
                     if kind == 4 {
                         precondition(selected.count == 4)
                         if width == 393 && offset == 0 && diameter == 32 {
