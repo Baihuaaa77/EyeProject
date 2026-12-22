@@ -1952,7 +1952,7 @@ final class StrabismusLabStore: ObservableObject {
     private func observeCapture(_ buffer: CVPixelBuffer, _ t: StrabismusLabVideoRecorder.DatasetFrameTelemetry,
                                 probing: Bool, range: CaptureRange.Reading?) {
         guard range != nil || activePlan?.adaptive == true else { return }
-        var chip: Int?, slot: Int?, l: CapturePeak?, r: CapturePeak?
+        var chip: Int?, slot: Int?, l: CapturePatch?, r: CapturePatch?
         if !probing, activePlan?.adaptive == true, t.exposureLocked, range?.usable != false,
            let stamp = t.sourceTimestampMs, let exposure = t.exposureSec, exposure.isFinite, exposure > 0, exposure < 0.25 {
             let center = Double(stamp) - Double(trace.alignmentMs)
@@ -1964,8 +1964,8 @@ final class StrabismusLabStore: ObservableObject {
                center + pad < Double(datasetRecordingStartMs + Int64(a.chip + 1) * 125) {
                 chip = a.chip
                 slot = a.activeLightSlot
-                l = CapturePeak.measure(buffer, x: t.leftIrisX, y: t.leftIrisY, diameter: t.leftIrisDiameterPx)
-                r = CapturePeak.measure(buffer, x: t.rightIrisX, y: t.rightIrisY, diameter: t.rightIrisDiameterPx)
+                l = CapturePatch.measure(buffer, x: t.leftIrisX, y: t.leftIrisY, diameter: t.leftIrisDiameterPx)
+                r = CapturePatch.measure(buffer, x: t.rightIrisX, y: t.rightIrisY, diameter: t.rightIrisDiameterPx)
             }
         }
         trace.frames.append(.init(hostMs: t.hostTimeMs, stage: probing ? "probe" : "formal",

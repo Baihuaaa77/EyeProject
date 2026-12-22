@@ -103,7 +103,9 @@ for weak in [false,true] {
     var plan = seed
     for k in 0..<16 {
         let slot = plan.chipSlotMap[k]
-        let peak = CapturePeak(x: 0, y: 0, contrast: slot == 0 ? 14 : 50, clipped: 0)
+        var profile = Data(repeating: 64, count: 1089)
+        profile[544] = slot == 0 ? 78 : 114
+        let peak = CapturePatch(profile: profile, clipped: 0)
         trace.frames.append(.init(hostMs: Int64(k * 125), stage: "formal", range: nil,
                                   chip: k, slot: slot, left: peak, right: weak ? nil : peak))
     }
@@ -121,4 +123,13 @@ for weak in [false,true] {
     let replay = try JSONDecoder().decode(CaptureTrace.self, from: data)
     precondition(replay.decisions.count == 3 && replay.frames.count == 16)
 }
+var glare = [UInt8](repeating: 64, count: 1089)
+glare[544] = 124
+let repeated = [2: [0: [glare], 2: [glare]]]
+let staticPeaks = CapturePatch.scores(repeated, dark: [glare, glare, glare])
+precondition(staticPeaks[2] == [0,0])
+glare[554] = 119
+let blank = [UInt8](repeating: 64, count: 1089)
+let competing = CapturePatch.scores([2: [0: [glare], 2: [glare]]], dark: [blank,blank,blank])
+precondition(competing[2] == [60,55])
 print("测距分段、补灯与原码保持自检通过")

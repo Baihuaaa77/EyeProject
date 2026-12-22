@@ -86,11 +86,60 @@ struct CaptureRange {
     }
 }
 
-struct CapturePeak: Codable {
-    let x: Int
-    let y: Int
-    let contrast: Int
+struct CapturePatch: Codable {
+    // 直径归一到 48 个采样间距。中心 33 × 33 差分图按 int8 偏移 64 存储。
+    let profile: Data
     let clipped: Int
+
+    static func scores(_ pulses: [Int: [Int: [[UInt8]]]], dark: [[UInt8]]) -> [Int: [Int]] {
+        guard dark.count >= 3 else { return [:] }
+        let count = 33 * 33
+        var background = [Int](repeating: 0, count: count)
+        for k in 0..<count {
+            let z = dark.suffix(15).map { Int($0[k]) }.sorted()
+            background[k] = (z[z.count / 2] + z[(z.count - 1) / 2]) / 2
+        }
+        let around = [-34,-33,-32,-1,0,1,32,33,34]
+        var floor = [Int](repeating: 64, count: count)
+        for y in 1...31 {
+            for x in 1...31 {
+                let k = y * 33 + x
+                for d in around { floor[k] = max(floor[k], background[k+d]) }
+            }
+        }
+        var result = [Int: [Int]]()
+        for (slot, chips) in pulses where chips.count >= 2 {
+            var first = [Int](repeating: 0, count: count)
+            var second = first
+            for samples in chips.values {
+                var mean = [Int](repeating: 0, count: count)
+                for image in samples {
+                    for k in 0..<count { mean[k] += Int(image[k]) }
+                }
+                for k in 0..<count { mean[k] = mean[k] / samples.count - floor[k] }
+                for y in 2...30 {
+                    for x in 2...30 {
+                        let dx = x - 16, dy = y - 16
+                        if dx*dx + dy*dy > 196 { continue }
+                        let k = y * 33 + x
+                        var peak = 0
+                        for d in around { peak = max(peak, mean[k+d]) }
+                        second[k] = max(second[k], min(first[k], peak))
+                        first[k] = max(first[k], peak)
+                    }
+                }
+            }
+            var winner = 0
+            for k in 0..<count where second[k] > second[winner] { winner = k }
+            var other = 0
+            for k in 0..<count {
+                let x = k % 33 - winner % 33, y = k / 33 - winner / 33
+                if x*x + y*y > 36 { other = max(other, second[k]) }
+            }
+            result[slot] = [second[winner], other]
+        }
+        return result
+    }
 }
 
 struct CaptureTrace: Codable {
@@ -100,19 +149,22 @@ struct CaptureTrace: Codable {
         let range: CaptureRange.Reading?
         let chip: Int?
         let slot: Int?
-        let left: CapturePeak?
-        let right: CapturePeak?
+        let left: CapturePatch?
+        let right: CapturePatch?
     }
     struct Decision: Codable {
         let elapsedMs: Int64
         let fromChip: Int
         let segment: Int
+        let frameCount: Int
+        let leftScores: [Int: [Int]]
+        let rightScores: [Int: [Int]]
         let leftSupport: [Int]
         let rightSupport: [Int]
         let reason: String
         let schedule: [Int]
     }
-    var version = "capture-q1"
+    var version = "capture-q2"
     var alignmentMs = 46
     var frames = [Frame]()
     var decisions = [Decision]()
@@ -128,26 +180,23 @@ struct CaptureTrace: Codable {
         return windows.values.max() ?? 0
     }
 
-    // 亮暗用相同的局部峰定义。每个亮码元只投一票，两个不同码元的峰须同位且超过暗场。
-    func supported(left: Bool, segment: Int, before chip: Int) -> [Int] {
-        var dark = [Int]()
-        var peaks = [Int: [Int: CapturePeak]]()
+    // 每个码元只投一票。取最近四秒、同一机位内的证据，拒绝亮暗都在的高光及竞争峰。
+    func evidence(left: Bool, segment: Int, before chip: Int) -> [Int: [Int]] {
+        var dark = [[UInt8]]()
+        var pulses = [Int: [Int: [[UInt8]]]]()
         for f in frames where f.stage == "formal" && (f.range?.segment ?? 1) == segment {
-            guard f.range?.usable != false, let k = f.chip, k < chip, let slot = f.slot,
-                  let p = left ? f.left : f.right, p.clipped <= 50 else { continue }
-            if slot == 0 { dark.append(p.contrast) }
-            else if (peaks[slot]?[k]?.contrast ?? -1) < p.contrast { peaks[slot, default: [:]][k] = p }
+            guard f.range?.usable != false, let k = f.chip, k < chip, k >= chip - 32, let slot = f.slot,
+                  let p = left ? f.left : f.right, p.clipped <= 50, p.profile.count == 1089 else { continue }
+            if slot == 0 { dark.append(Array(p.profile)) }
+            else { pulses[slot, default: [:]][k, default: []].append(Array(p.profile)) }
         }
-        guard dark.count >= 3 else { return [] }
-        let threshold = max(15, dark.sorted()[dark.count / 2] + 8)
-        return peaks.keys.sorted().filter { key in
-            let hits = peaks[key]!.values.filter { $0.contrast >= threshold }
-            return hits.contains { a in
-                hits.filter { b in
-                    let dx = a.x - b.x, dy = a.y - b.y
-                    return dx * dx + dy * dy <= 36
-                }.count >= 2
-            }
+        return CapturePatch.scores(pulses, dark: dark)
+    }
+
+    private func supported(_ scores: [Int: [Int]]) -> [Int] {
+        scores.keys.sorted().filter { key in
+            guard let q = scores[key] else { return false }
+            return q[0] >= 12 && 4*q[1] < 3*q[0]
         }
     }
 
@@ -157,8 +206,9 @@ struct CaptureTrace: Codable {
               (decisions.last?.elapsedMs ?? 0) / 2000 < elapsed / 2000 else { return }
         let chip = Int(elapsed / 125)
         let segment = frames.last?.range?.segment ?? 1
-        let l = supported(left: true, segment: segment, before: chip)
-        let r = supported(left: false, segment: segment, before: chip)
+        let ls = evidence(left: true, segment: segment, before: chip)
+        let rs = evidence(left: false, segment: segment, before: chip)
+        let l = supported(ls), r = supported(rs)
         var schedule = plan.selectedSlots
         var reason = "both_eyes"
         if l.count < 2 || r.count < 2 || frames.last?.range?.usable == false {
@@ -176,6 +226,7 @@ struct CaptureTrace: Codable {
             }
         }
         decisions.append(Decision(elapsedMs: elapsed, fromChip: chip, segment: segment,
+                                  frameCount: frames.count, leftScores: ls, rightScores: rs,
                                   leftSupport: l, rightSupport: r, reason: reason, schedule: schedule))
     }
 

@@ -119,7 +119,7 @@ def summarize(root: Path) -> dict:
         trial = rows[0]["trial"]
         order = trial["order"]
         pair = trial["mode"] == "paired"
-        if not pair and (trial["mode"] not in ("probe", "spatial") or len(order) != 1):
+        if not pair and (trial["mode"] not in ("probe", "spatial", "adaptive") or len(order) != 1):
             issues.append("单次预检方案异常")
         if pair and (len(order) != 2 or order.count("alternating") != 1 or not {"lower", "upper"}.intersection(order)):
             issues.append("配对灯位设置不符")
@@ -157,9 +157,10 @@ def main() -> int:
     groups = result["groups"]
     pairs = [g for g in groups if g["mode"] == "paired"]
     spatial = sum(g["mode"] == "spatial" for g in groups)
+    adaptive = sum(g["mode"] == "adaptive" for g in groups)
     count = Counter(r["status"] for g in groups for r in g["attempts"])
     write_utf8(f"配对共 {len(pairs)} 组，记录齐全 {sum(not g['issues'] for g in pairs)} 组。"
-               f"单次预检 {len(groups) - len(pairs) - spatial} 组，多位置 {spatial} 组。全部尝试中断 {count['interrupted']} 次，"
+               f"单次预检 {len(groups) - len(pairs) - spatial - adaptive} 组，多位置 {spatial} 组，按需补灯 {adaptive} 组。全部尝试中断 {count['interrupted']} 次，"
                f"待核查 {count['check']} 条，读取错误 {len(result['errors'])} 条。")
     for group in groups:
         for issue in group["issues"]:

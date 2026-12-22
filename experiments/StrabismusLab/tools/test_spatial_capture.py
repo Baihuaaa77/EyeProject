@@ -10,7 +10,7 @@ from audit_spatial_capture import P0, design, review, steady_assignments, worst_
 from test_audit_internal_capture import write_lines, write_video
 
 
-def make_archive(directory, bench=False):
+def make_archive(directory, bench=False, adaptive=False):
     directory.mkdir()
     offsets = [(0, -20), (0, 20), (-15, 48), (15, 48), (-15, 30), (15, 30), (-15, -14), (15, -14)]
     points = {i: (7.3-x, 47+y) for i, (x, y) in enumerate(offsets, 1)}
@@ -19,6 +19,21 @@ def make_archive(directory, bench=False):
     order = iter([s for seq in [chosen, chosen[::-1]] for s in seq for _ in range(4)])
     table = [next(order) if bit == "1" else 0 for bit in P0]
     probe = [] if bench else [v for i in (1, 5, 2, 6, 3, 7, 4, 8) for v in (0, i)]
+    if adaptive:
+        probe = []
+        chosen = [3, 1, 5, 6, 7, 8, 2, 4]
+        decisions = []
+        for start, stop, seq in [(0, 16, [2, 4]), (16, 32, [7, 8, 2, 4]), (32, 64, chosen)]:
+            cycle = itertools.cycle(seq)
+            table[start:stop] = [next(cycle) if k == "1" else 0 for k in P0[start:stop]]
+        for chip, reason, seq in [(16, "add_upper", [7, 8, 2, 4]), (32, "add_remaining", chosen), (48, "full_set", chosen)]:
+            decisions.append(dict(elapsedMs=chip*125, fromChip=chip, segment=1, leftSupport=[2],
+                                  frameCount=chip, leftScores={"2": [18, 3]}, rightScores={},
+                                  rightSupport=[], reason=reason, schedule=seq))
+        raw = [dict(stage="formal", chip=i, slot=slot, hostMs=3000+i*125,
+                    **({} if bench else {"range": {"state": "stable", "segment": 1}})) for i, slot in enumerate(table)]
+        data = dict(version="capture-q2", alignmentMs=46, frames=raw, decisions=decisions)
+        (directory/"capture_quality.json").write_text(json.dumps(data), encoding="utf8")
     plan = dict(layout="W8", diameterMm=32, scaleSource="NOMINAL_6.05_PT_PER_MM", ptPerMm=6.05,
                 screenWidthPt=393, usableHeightPt=705, fixationYPt=226.8, fixationOffsetXMm=7.3,
                 fixationOffsetYMm=47, lights=lights, selectedSlots=chosen, chipSlotMap=table,
@@ -35,6 +50,12 @@ def make_archive(directory, bench=False):
         meta["internalCapture"] = dict(chipSlotMap=table, probeStartMs=1000, formalStartMs=3000, trial=trial,
                                        probeSlots=probe, probeStepMs=125, probeFrameCount=16, probeEventCount=16,
                                        probeExposureLockedFrames=16, lighting="室内均匀光")
+    if adaptive:
+        plan.update(selectionMethod="ADAPTIVE_24_V1", cadence="PER_ON")
+        if not bench:
+            trial["mode"] = "adaptive"
+            meta["internalCapture"].update(probeFrameCount=0, probeEventCount=0, probeObservedSteps=[],
+                                           probeExposureLockedFrames=0, probeStartMs=3000)
     for prefix, t0, sequence in [("", 3000, table), ("probe_", 1000, probe)]:
         if not sequence:
             continue
@@ -62,6 +83,18 @@ class SpatialTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+
+    def test_adaptive(self):
+        for bench in (True, False):
+            directory = self.root / str(bench)
+            meta = make_archive(directory, bench, adaptive=True)
+            result = review(directory, meta)
+            self.assertEqual([], result["issues"])
+            self.assertEqual(3, len(result["quality"]["decisions"]))
+            self.assertEqual(64, result["formal"]["chipsWithFrames"])
+            meta["spatialPlan"]["chipSlotMap"][0] = 7
+            self.assertTrue(any("重建" in i for i in review(directory,meta)["issues"]))
+        self.assertFalse(summarize(self.root)["groups"][0]["issues"])
 
     def test_full_probe_and_bench(self):
         for bench in (True, False):

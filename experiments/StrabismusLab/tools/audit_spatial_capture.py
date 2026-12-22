@@ -21,6 +21,70 @@ def worst_area(points, slots):
     return min(area(points[i], points[j], points[k]) for i, j, k in itertools.combinations(slots, 3))
 
 
+ADAPTIVE = "ADAPTIVE_24_V1"
+
+
+def adaptive_trace(directory, plan, human, issues):
+    """按决策时点重放后缀替换，校验既往码元、分段证据与实际显示。"""
+    data = json.loads((directory / "capture_quality.json").read_text(encoding="utf-8"))
+    frames = data["frames"]
+    decisions = data["decisions"]
+    if (data["version"] != "capture-q2" or data["alignmentMs"] != 46 or not frames
+            or [d["elapsedMs"] // 2000 for d in decisions] != [1, 2, 3]):
+        issues.append("质量记录、时钟或检查点缺失")
+    if (any(b["hostMs"] < a["hostMs"] for a, b in zip(frames, frames[1:]))
+            or any(f["stage"] != "formal" or bool(f.get("range")) != human for f in frames)):
+        issues.append("质量记录时间或距离来源不符")
+    table = [int(k) for k in P0]
+    planned = [2, 4]
+
+    def apply(start):
+        on = 0
+        for k in range(start, 64):
+            if table[k]:
+                table[k] = planned[on % len(planned)]
+                on += 1
+
+    apply(0)
+    for d in decisions:
+        first = d["fromChip"]
+        if first != d["elapsedMs"] // 125 or not 16 <= first < 64:
+            issues.append("分配起点错误")
+            continue
+        if not all(set(d[k]) <= set(table[:first]) - {0} for k in ("leftSupport", "rightSupport")):
+            issues.append("决策引用尚未显示的位置")
+        if not 0 <= d["frameCount"] <= len(frames):
+            issues.append("决策所用帧数不在记录范围")
+        for side in ("left", "right"):
+            expected = sorted(int(k) for k, (main, other) in d[side+"Scores"].items()
+                              if main >= 12 and other*4 < main*3)
+            if d[side+"Support"] != expected:
+                issues.append("支持灯位与峰值记录不符")
+        weak = min(len(set(d[k])) for k in ("leftSupport", "rightSupport")) < 2
+        if d["reason"] == "both_eyes":
+            if weak:
+                issues.append("双眼支持不足但未补灯")
+        elif d["reason"] == "add_upper" and len(planned) == 2:
+            planned = [7, 8, 2, 4]
+            apply(first)
+        elif d["reason"] == "add_remaining" and len(planned) == 4:
+            planned = [3, 1, 5, 6] + planned
+            apply(first)
+        elif d["reason"] != "full_set" or len(planned) != 8:
+            issues.append("补灯次序异常")
+        if planned != d["schedule"]:
+            issues.append("决策的灯位列表不符")
+    if (planned != plan["selectedSlots"] or table != plan["chipSlotMap"]
+            or plan["layout"] != "W8" or plan["diameterMm"] != 32 or plan["probeSlots"]):
+        issues.append("按需补灯码表无法由决策重建")
+    for f in frames:
+        if "chip" in f and (not 0 <= f["chip"] < 64 or table[f["chip"]] != f.get("slot")):
+            issues.append("曝光窗所属灯位错误")
+            break
+    return dict(frames=len(frames), decisions=decisions,
+                states=dict(Counter(f["range"]["state"] for f in frames if f.get("range"))))
+
+
 def design(plan, issues):
     lights = plan["lights"]
     points = {p["id"]: (p["xMm"], p["yMm"]) for p in lights}
@@ -32,7 +96,7 @@ def design(plan, issues):
             or n not in (1, 2, 4, 8) or len(set(chosen)) != n or not set(chosen) <= set(points)):
         raise ValueError("灯位数量或编号错误")
     if ("".join("1" if i else "0" for i in order) != P0
-            or any(Counter(x for x in half if x) != Counter({i: 16 // n for i in chosen})
+            or plan["selectionMethod"] != ADAPTIVE and any(Counter(x for x in half if x) != Counter({i: 16 // n for i in chosen})
                    for half in (order[:32], order[32:]))):
         issues.append("P0 亮灭节拍或分段亮码元数量错误")
     scale = plan["ptPerMm"]
@@ -173,7 +237,15 @@ def review(directory: Path, meta: dict, lag_ms=0.0):
             or plan["diameterMm"] != meta["stimulusDiameterMm"] or (info or bench)["chipSlotMap"] != plan["chipSlotMap"]):
         issues.append("距离、孔径、时间或码表与计划不符")
     extra = {}
-    if info:
+    adaptive = plan["selectionMethod"] == ADAPTIVE
+    if info and adaptive:
+        trial = info["trial"]
+        start = info["formalStartMs"]
+        if (trial["mode"] != "adaptive" or info["probeSlots"] or info["probeStartMs"] != start
+                or info["probeFrameCount"] or info["probeEventCount"] or info["probeObservedSteps"]):
+            issues.append("按需补灯不能含独立预检")
+        extra = dict(trial=trial, probe=None, reflection=None, lighting=None)
+    elif info:
         trial = info["trial"]
         t0, start = info["probeStartMs"], info["formalStartMs"]
         seq = plan["probeSlots"]
@@ -191,6 +263,8 @@ def review(directory: Path, meta: dict, lag_ms=0.0):
         if plan["probeSlots"] or bench["recordingEndHostTimeMs"] - start < 8000:
             issues.append("台架中断或含预检")
         extra = dict(angle=bench["mechanicalAngleDeg"], repeat=bench["repeatIndex"], profile=bench["opticalProfile"])
+    if adaptive:
+        extra["quality"] = adaptive_trace(directory, plan, bool(info), issues)
     formal = timeline(directory, plan, points, start, False, issues, lag_ms)
     if formal["displayTicks"] != meta["displayEventCount"] or formal["videoFrames"] != meta["videoFrameCount"]:
         issues.append("正式段汇总与原始帧表不一致")
