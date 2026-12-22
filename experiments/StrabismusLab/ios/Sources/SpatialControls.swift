@@ -10,33 +10,33 @@ struct SpatialControls: View {
         let plan = store.makeSpatialPlan()
         VStack(alignment: .leading, spacing: 12) {
             if !store.wantsAdaptive {
-            HStack {
-                Picker("布局", selection: Binding(get: { choice.layout }, set: { layout in
-                    store.spatialChoice.layout = layout
-                    store.spatialChoice.fixed = nil
-                    store.spatialChoice.partner = nil
-                    store.spatialChoice.robustFour = false
-                    store.spatialChoice.manualFour = nil
-                })) {
-                    ForEach(SpatialLayout.allCases.filter { choice.diameter == 24 || $0 != .axes }) { layout in
-                        Text(layout.title).tag(layout)
-                    }
-                }.pickerStyle(.menu).tint(LabPalette.accent).frame(minHeight: 44)
-                Spacer()
-                Picker("光斑直径", selection: Binding(get: { choice.diameter }, set: { value in
-                    store.spatialChoice.diameter = value
-                    if value == 32 && choice.layout == .axes {
-                        store.spatialChoice.layout = .diagonal
+                HStack {
+                    Picker("布局", selection: Binding(get: { choice.layout }, set: { layout in
+                        store.spatialChoice.layout = layout
                         store.spatialChoice.fixed = nil
                         store.spatialChoice.partner = nil
                         store.spatialChoice.robustFour = false
                         store.spatialChoice.manualFour = nil
-                    }
-                })) {
-                    Text("32 mm").tag(32.0)
-                    Text("24 mm").tag(24.0)
-                }.pickerStyle(.segmented).frame(maxWidth: 152)
-            }
+                    })) {
+                        ForEach(SpatialLayout.allCases.filter { choice.diameter == 24 || $0 != .axes }) { layout in
+                            Text(layout.title).tag(layout)
+                        }
+                    }.pickerStyle(.menu).tint(LabPalette.accent).frame(minHeight: 44)
+                    Spacer()
+                    Picker("光斑直径", selection: Binding(get: { choice.diameter }, set: { value in
+                        store.spatialChoice.diameter = value
+                        if value == 32 && choice.layout == .axes {
+                            store.spatialChoice.layout = .diagonal
+                            store.spatialChoice.fixed = nil
+                            store.spatialChoice.partner = nil
+                            store.spatialChoice.robustFour = false
+                            store.spatialChoice.manualFour = nil
+                        }
+                    })) {
+                        Text("32 mm").tag(32.0)
+                        Text("24 mm").tag(24.0)
+                    }.pickerStyle(.segmented).frame(maxWidth: 152)
+                }
             }
             if let plan, plan.adaptive {
                 HStack(spacing: 16) {

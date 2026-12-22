@@ -200,6 +200,16 @@ struct CaptureTrace: Codable {
         }
     }
 
+    // 决策恰好遇到一次眨眼时，保留同段近期已有的充分证据，闭眼帧本身不投票。
+    var rangeRequiresExpansion: Bool {
+        guard let last = frames.last, let r = last.range, !r.usable else { return false }
+        guard r.state != "recovering",
+              let valid = frames.last(where: {
+                  $0.stage == "formal" && $0.range?.segment == r.segment && $0.range?.usable == true
+              }) else { return true }
+        return last.hostMs - valid.hostMs > 350
+    }
+
     // 以显示回调为界，只给未显示的亮码元重新分配位置，亮灭节奏和总时长不变。
     mutating func update(plan: inout SpatialPlan, elapsed: Int64) {
         guard plan.adaptive, elapsed >= 2000, elapsed < 8000,
@@ -211,7 +221,7 @@ struct CaptureTrace: Codable {
         let l = supported(ls), r = supported(rs)
         var schedule = plan.selectedSlots
         var reason = "both_eyes"
-        if l.count < 2 || r.count < 2 || frames.last?.range?.usable == false {
+        if l.count < 2 || r.count < 2 || rangeRequiresExpansion {
             // 优先补与起始下方双灯纵向分离的上方两角，此后补足八点。先发新增灯。
             if schedule.count == 2 { schedule = [7,8,2,4]; reason = "add_upper" }
             else if schedule.count == 4 { schedule = [3,1,5,6,7,8,2,4]; reason = "add_remaining" }

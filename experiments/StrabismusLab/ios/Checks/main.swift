@@ -94,7 +94,11 @@ for ms in stride(from: 2680, through: 3080, by: 40) {
 }
 let recovered = gate.sample(33, span: 470, now: 3120)
 precondition(recovered.usable && recovered.segment == 2)
-var seed = SpatialPlan.make(settings: .init(fixed: 2, partner: 4, interleave: true),
+let previous = SpatialSettings(layout: .axes, diameter: 24, fixed: 1)
+let adaptive = previous.resolved(adaptive: true)
+precondition(previous.resolved(adaptive: false) == previous)
+precondition(adaptive == SpatialSettings(layout: .spread, diameter: 32, fixed: 2, partner: 4, interleave: true))
+var seed = SpatialPlan.make(settings: adaptive,
                             width: 393, height: 705, scale: 6.05, cameraX: 7.3, offset: 0,
                             p0: p0, hasProbe: false)!
 seed.selectionMethod = "ADAPTIVE_24_V1"
@@ -132,6 +136,21 @@ for scenario in ["steady", "missing_right", "stale"] {
     let replay = try JSONDecoder().decode(CaptureTrace.self, from: data)
     precondition(replay.decisions.count == 3 && replay.frames.count == (scenario == "stale" ? 16 : 64))
 }
+// 正好在检查点眨眼也不强行扩展。超过宽限或转到新机位时不借用之前的稳定距离。
+var blinking = CaptureTrace()
+func qualityFrame(_ time: Int64, _ phase: String, _ segment: Int = 1) -> CaptureTrace.Frame {
+    let reading = CaptureRange.Reading(distance: nil, spanRatio: nil, state: phase, segment: segment, prompt: false)
+    return .init(hostMs: time, stage: "formal", range: reading,
+                 chip: nil, slot: nil, left: nil, right: nil)
+}
+blinking.frames.append(qualityFrame(1800, "stable"))
+blinking.frames.append(qualityFrame(2000, "missing"))
+precondition(!blinking.rangeRequiresExpansion)
+blinking.frames.append(qualityFrame(2170, "missing"))
+precondition(blinking.rangeRequiresExpansion)
+blinking.frames.append(qualityFrame(2500, "stable"))
+blinking.frames.append(qualityFrame(2530, "missing", 2))
+precondition(blinking.rangeRequiresExpansion)
 var glare = [UInt8](repeating: 64, count: 1089)
 glare[544] = 124
 let repeated = [2: [0: [glare], 2: [glare]]]

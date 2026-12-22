@@ -32,6 +32,12 @@ struct SpatialSettings: Equatable {
     var robustFour = false
     var manualFour: [Int]? = nil
     var interleave = false
+
+    // 手动方案仍保留上次设置。按需模式的光斑、灯位和时序必须一起切换。
+    func resolved(adaptive: Bool) -> SpatialSettings {
+        if !adaptive { return self }
+        return SpatialSettings(layout: .spread, diameter: 32, fixed: 2, partner: 4, interleave: true)
+    }
 }
 
 /// 物理坐标贯穿全程，按需补灯只允许更新未显示的码元。0 始终为灭灯。

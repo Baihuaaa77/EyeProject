@@ -157,7 +157,7 @@ final class StrabismusLabStore: ObservableObject {
         let width = Double(bounds.width - inset.left - inset.right)
         let height = Double(bounds.height - inset.top - inset.bottom)
         let measured = displayWidthMm > 0
-        let choice = wantsAdaptive ? SpatialSettings(layout: .spread, diameter: 32, fixed: 2, partner: 4, interleave: true) : spatialChoice
+        let choice = spatialChoice.resolved(adaptive: wantsAdaptive)
         var plan = SpatialPlan.make(settings: choice, width: width, height: height,
                                 scale: measured ? width / displayWidthMm : Self.datasetPtPerMm,
                                 cameraX: config.lightOffsetXMm, offset: wantsAdaptive ? 0 : offset,
@@ -238,7 +238,7 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     var datasetStimulusDiameterMm: Double {
-        if usesSpatial { return spatialChoice.diameter }
+        if usesSpatial { return spatialChoice.resolved(adaptive: wantsAdaptive).diameter }
         if datasetBenchtopModeEnabled {
             return benchtopAperture.diameterMm
         }
