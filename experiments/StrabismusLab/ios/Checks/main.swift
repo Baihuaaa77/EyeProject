@@ -98,30 +98,39 @@ var seed = SpatialPlan.make(settings: .init(fixed: 2, partner: 4, interleave: tr
                             width: 393, height: 705, scale: 6.05, cameraX: 7.3, offset: 0,
                             p0: p0, hasProbe: false)!
 seed.selectionMethod = "ADAPTIVE_24_V1"
-for weak in [false,true] {
+// 持续供帧、单眼缺失、供帧中断分开验证。第六秒不能复用前两秒的亮斑。
+for scenario in ["steady", "missing_right", "stale"] {
     var trace = CaptureTrace()
     var plan = seed
-    for k in 0..<16 {
-        let slot = plan.chipSlotMap[k]
-        var profile = Data(repeating: 64, count: 1089)
-        profile[544] = slot == 0 ? 78 : 114
-        let peak = CapturePatch(profile: profile, clipped: 0)
-        trace.frames.append(.init(hostMs: Int64(k * 125), stage: "formal", range: nil,
-                                  chip: k, slot: slot, left: peak, right: weak ? nil : peak))
-    }
     for ms: Int64 in [1999,2000,2020,4000,6000,8000] {
+        let n = Int(ms / 125)
+        let end = scenario == "stale" ? min(n, 16) : n
+        while trace.frames.count < end {
+            let k = trace.frames.count
+            let slot = plan.chipSlotMap[k]
+            var profile = Data(repeating: 64, count: 1089)
+            profile[544] = slot == 0 ? 78 : 114
+            let peak = CapturePatch(profile: profile, clipped: 0)
+            trace.frames.append(.init(hostMs: Int64(k * 125), stage: "formal", range: nil,
+                                      chip: k, slot: slot, left: peak, right: scenario == "missing_right" ? nil : peak))
+        }
         let old = plan.chipSlotMap
         trace.update(plan: &plan, elapsed: ms)
-        let n = Int(ms / 125)
         precondition(plan.chipSlotMap.prefix(n) == old.prefix(n))
         precondition(plan.chipSlotMap.map { $0 > 0 ? 1 : 0 } == p0)
     }
-    precondition(trace.decisions.count == 3 && plan.selectedSlots.count == (weak ? 8 : 2))
+    let expected: [String]
+    switch scenario {
+    case "steady": expected = ["both_eyes", "both_eyes", "both_eyes"]
+    case "missing_right": expected = ["add_upper", "add_remaining", "full_set"]
+    default: expected = ["both_eyes", "both_eyes", "add_upper"]
+    }
+    precondition(trace.decisions.map { $0.reason } == expected)
     precondition(plan.probeSlots.isEmpty && Set(plan.chipSlotMap.filter { $0 != 0 }) == Set(plan.selectedSlots))
     precondition(seed.selectedSlots == [2,4])
     let data = try JSONEncoder().encode(trace)
     let replay = try JSONDecoder().decode(CaptureTrace.self, from: data)
-    precondition(replay.decisions.count == 3 && replay.frames.count == 16)
+    precondition(replay.decisions.count == 3 && replay.frames.count == (scenario == "stale" ? 16 : 64))
 }
 var glare = [UInt8](repeating: 64, count: 1089)
 glare[544] = 124

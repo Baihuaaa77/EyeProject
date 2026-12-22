@@ -47,7 +47,18 @@ jobs:
           python3 scripts/ios/check_project.py
           ./gradlew -p shared :model:jvmTest :domain:jvmTest :screening:jvmTest
           swiftc -frontend -parse experiments/StrabismusLab/ios/Sources/*.swift experiments/StrabismusLab/ios/Tests/*.swift
-      - run: brew install xcodegen
+      - name: 核验采集策略并安装固定版本的 XcodeGen
+        run: |
+          set -euo pipefail
+          cd experiments/StrabismusLab/ios
+          swiftc Sources/SpatialPlan.swift Sources/CapturePolicy.swift Checks/main.swift -o "$RUNNER_TEMP/check_spatial"
+          "$RUNNER_TEMP/check_spatial"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o xcodegen.zip
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - name: 生成独立 Xcode 工程并安装 Pods
         working-directory: experiments/StrabismusLab/ios
         run: |
@@ -62,7 +73,7 @@ jobs:
           xcodebuild build -workspace StrabismusLab.xcworkspace -scheme StrabismusLab -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath build/Device \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > build/xcodebuild.log 2>&1 \
-            || { tail -n 160 build/xcodebuild.log; exit 1; }
+            || { grep -n 'error:' build/xcodebuild.log || true; tail -n 160 build/xcodebuild.log; exit 1; }
           app=build/Device/Build/Products/Release-iphoneos/StrabismusLab.app
           test "$(xcrun lipo -archs "$app/StrabismusLab")" = arm64
           test -s "$app/face_landmarker.task"
