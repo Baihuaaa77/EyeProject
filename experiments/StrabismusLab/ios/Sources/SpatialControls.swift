@@ -9,6 +9,7 @@ struct SpatialControls: View {
     var body: some View {
         let plan = store.makeSpatialPlan()
         VStack(alignment: .leading, spacing: 12) {
+            if !store.wantsAdaptive {
             HStack {
                 Picker("布局", selection: Binding(get: { choice.layout }, set: { layout in
                     store.spatialChoice.layout = layout
@@ -36,7 +37,18 @@ struct SpatialControls: View {
                     Text("24 mm").tag(24.0)
                 }.pickerStyle(.segmented).frame(maxWidth: 152)
             }
-            if let plan {
+            }
+            if let plan, plan.adaptive {
+                HStack(spacing: 16) {
+                    SpatialMap(plan: plan).frame(width: 96, height: 142)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("2 + 4 号起步").font(LabFont.section).foregroundColor(LabPalette.inkPrimary)
+                        Text("双眼信号不足时，先补上方两点，最多用八点。")
+                            .font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+                        Text("33 cm · Ø32 mm · 8 秒").font(LabFont.microMono).foregroundColor(LabPalette.accent)
+                    }
+                }
+            } else if let plan {
                 HStack(spacing: 16) {
                     SpatialMap(plan: plan).frame(width: 104, height: 152)
                     VStack(alignment: .leading, spacing: 6) {

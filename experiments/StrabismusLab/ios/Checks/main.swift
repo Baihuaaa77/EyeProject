@@ -64,3 +64,61 @@ precondition(overlap)
 precondition(SpatialPlan.make(settings: SpatialSettings(), width: 120, height: 200, scale: 6.05,
                               cameraX: 0, offset: 0, p0: p0, hasProbe: true) == nil)
 print("空间编码自检通过", checks)
+
+// 有效时间累计、单帧跳动、闭眼、持续移动和同组复拍。
+var gate = CaptureRange()
+for ms in stride(from: 0, through: 600, by: 40) {
+    _ = gate.arm(33, span: 470, now: Int64(ms))
+}
+let held = gate.progress
+_ = gate.arm(nil, span: nil, now: 770)
+precondition(gate.progress == held && held < 1)
+_ = gate.arm(33, span: 470, now: 840)
+precondition(gate.progress < 1)
+for ms in stride(from: 880, through: 1080, by: 40) {
+    _ = gate.arm(33, span: 470, now: Int64(ms))
+}
+precondition(gate.progress == 1)
+precondition(!gate.sample(47, span: 470, now: 1120).usable)
+precondition(!gate.sample(nil, span: nil, now: 1160).usable)
+precondition(gate.sample(33, span: 470, now: 1280).segment == 1)
+var prompts = 0
+for ms in stride(from: 1320, through: 2640, by: 40) {
+    let result = gate.sample(33, span: 550, now: Int64(ms))
+    precondition(!result.usable)
+    if result.prompt { prompts += 1 }
+}
+precondition(prompts == 1)
+for ms in stride(from: 2680, through: 3080, by: 40) {
+    _ = gate.sample(33, span: 470, now: Int64(ms))
+}
+let recovered = gate.sample(33, span: 470, now: 3120)
+precondition(recovered.usable && recovered.segment == 2)
+var seed = SpatialPlan.make(settings: .init(fixed: 2, partner: 4, interleave: true),
+                            width: 393, height: 705, scale: 6.05, cameraX: 7.3, offset: 0,
+                            p0: p0, hasProbe: false)!
+seed.selectionMethod = "ADAPTIVE_24_V1"
+for weak in [false,true] {
+    var trace = CaptureTrace()
+    var plan = seed
+    for k in 0..<16 {
+        let slot = plan.chipSlotMap[k]
+        let peak = CapturePeak(x: 0, y: 0, contrast: slot == 0 ? 14 : 50, clipped: 0)
+        trace.frames.append(.init(hostMs: Int64(k * 125), stage: "formal", range: nil,
+                                  chip: k, slot: slot, left: peak, right: weak ? nil : peak))
+    }
+    for ms: Int64 in [1999,2000,2020,4000,6000,8000] {
+        let old = plan.chipSlotMap
+        trace.update(plan: &plan, elapsed: ms)
+        let n = Int(ms / 125)
+        precondition(plan.chipSlotMap.prefix(n) == old.prefix(n))
+        precondition(plan.chipSlotMap.map { $0 > 0 ? 1 : 0 } == p0)
+    }
+    precondition(trace.decisions.count == 3 && plan.selectedSlots.count == (weak ? 8 : 2))
+    precondition(plan.probeSlots.isEmpty && Set(plan.chipSlotMap.filter { $0 != 0 }) == Set(plan.selectedSlots))
+    precondition(seed.selectedSlots == [2,4])
+    let data = try JSONEncoder().encode(trace)
+    let replay = try JSONDecoder().decode(CaptureTrace.self, from: data)
+    precondition(replay.decisions.count == 3 && replay.frames.count == 16)
+}
+print("测距分段、补灯与原码保持自检通过")

@@ -16,6 +16,7 @@ struct LabDatasetSetupView: View {
     private var actionLabel: String {
         if store.datasetBenchtopModeEnabled { return "进入台架取景" }
         switch store.internalMode {
+        case .adaptive: return "开始采集  ·  8 秒"
         case .paired: return "开始配对  ·  2 × 10 秒"
         case .spatial: return "开始多位置采集  ·  10 秒"
         case .probe: return "预检并录制  ·  10 秒"
@@ -53,6 +54,10 @@ struct LabDatasetSetupView: View {
                                 Text("多位置").tag(true)
                             }.pickerStyle(.segmented)
                         }
+                        if store.datasetBenchtopModeEnabled && store.benchSpatial {
+                            Toggle("双灯起步，按需补灯", isOn: $store.benchAdaptive)
+                                .font(LabFont.body).tint(LabPalette.accent).dsCard()
+                        }
                         if store.usesSpatial { SpatialControls().dsCard() }
                         configCard
                         DisclosureGroup("实时取景与头位", isExpanded: $preview) {
@@ -87,7 +92,7 @@ struct LabDatasetSetupView: View {
     private var modeCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                ForEach([InternalMode.paired, .spatial]) { mode in
+                ForEach([InternalMode.adaptive, .spatial, .paired]) { mode in
                     dsChoiceButton(mode.title, active: store.internalMode == mode) { store.selectInternalMode(mode) }
                 }
             }
@@ -264,7 +269,7 @@ struct LabDatasetSetupView: View {
                 .background(LabPalette.surfaceElevated.opacity(0.65))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(LabPalette.accent.opacity(0.4), lineWidth: 1))
-            } else if store.internalMode.usesProbe {
+            } else if store.internalMode.guided {
                 // 该批采集不依赖现场标注光线与反光位置。
                 EmptyView()
             } else {
@@ -914,8 +919,10 @@ struct LabDatasetCaptureView: View {
                 if let sample = store.datasetCompletedSample, let info = sample.meta.internalCapture {
                     VStack(spacing: 14) {
                         dsInfoRow("编号", "\(sample.meta.subjectId) · \(sample.meta.glassesLabel)")
-                        dsInfoRow("预检", "\(info.probeFrameCount) 帧 · \(info.probeObservedSteps.count) / \(info.probeSlots.count) 时段")
-                        dsInfoRow("预检曝光已锁", "\(info.probeExposureLockedFrames) / \(info.probeFrameCount) 帧")
+                        if info.trial.mode.usesProbe {
+                            dsInfoRow("预检", "\(info.probeFrameCount) 帧 · \(info.probeObservedSteps.count) / \(info.probeSlots.count) 时段")
+                            dsInfoRow("预检曝光已锁", "\(info.probeExposureLockedFrames) / \(info.probeFrameCount) 帧")
+                        }
                         if let plan = sample.meta.spatialPlan {
                             dsInfoRow("正式灯位", "\(Set(plan.chipSlotMap.filter { $0 > 0 }).count) 处 · Ø\(Int(plan.diameterMm)) mm")
                         }
@@ -926,6 +933,8 @@ struct LabDatasetCaptureView: View {
                 }
                 if let warning = store.archiveWarning {
                     Text(warning).font(LabFont.body).foregroundColor(LabPalette.caution)
+                } else if let note = store.retakeSuggestion {
+                    Text(note).font(LabFont.body).foregroundColor(LabPalette.caution)
                 } else if trial.hasNext {
                     Text("可眨眼休息。请保持眼镜、光线和手机位置不变，下一遍拍摄\(trial.order[trial.index + 1].title)。")
                         .font(LabFont.body).foregroundColor(LabPalette.inkSecondary)

@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.3.0"
-    CURRENT_PROJECT_VERSION: "26"
+    MARKETING_VERSION: "1.4.0"
+    CURRENT_PROJECT_VERSION: "27"
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY: "1"
     FRAMEWORK_SEARCH_PATHS: "$(inherited) $(SRCROOT)/../../../shared/screening/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
@@ -52,7 +52,7 @@ targets:
           cd "$SRCROOT"
           sdk="$(xcrun --sdk macosx --show-sdk-path)"
           SDKROOT="$sdk" xcrun --sdk macosx swiftc -sdk "$sdk" -target "$(uname -m)-apple-macosx13.0" \
-            Sources/SpatialPlan.swift Checks/main.swift -o "$TEMP_DIR/check_spatial"
+            Sources/SpatialPlan.swift Sources/CapturePolicy.swift Checks/main.swift -o "$TEMP_DIR/check_spatial"
           "$TEMP_DIR/check_spatial"
         basedOnDependencyAnalysis: false
       - name: 构建双端共用 KMP 科研引擎

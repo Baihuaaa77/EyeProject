@@ -125,7 +125,13 @@ final class StrabismusLabStore: ObservableObject {
     @Published var lowerCoverLamp = false
 
     // MARK: - 快捷数据集采集状态（受试者 ID / 25cm·33cm / 裸眼·戴镜 / 可选三棱镜诱导真值）
-    @Published var internalMode: InternalMode = .paired
+    @Published var internalMode: InternalMode = .adaptive
+    @Published var benchAdaptive = false
+    @Published private(set) var retakeSuggestion: String?
+    private var rangeGate = CaptureRange()
+    private var trace = CaptureTrace()
+    private var softRange: Bool { !datasetBenchtopModeEnabled && !datasetRulerModeEnabled }
+    var wantsAdaptive: Bool { datasetBenchtopModeEnabled ? benchSpatial && benchAdaptive : internalMode == .adaptive }
     @Published var benchSpatial = false
     @Published var spatialSettings = SpatialSettings()
     @Published var benchSpatialSettings = SpatialSettings()
@@ -133,7 +139,7 @@ final class StrabismusLabStore: ObservableObject {
     @Published var displayWidthMm: Double = UserDefaults.standard.double(forKey: "lab.activeWidthMm") {
         didSet { UserDefaults.standard.set(displayWidthMm, forKey: "lab.activeWidthMm") }
     }
-    var usesSpatial: Bool { datasetBenchtopModeEnabled ? benchSpatial : internalMode == .spatial }
+    var usesSpatial: Bool { datasetBenchtopModeEnabled ? benchSpatial : internalMode == .spatial || internalMode == .adaptive }
     var spatialChoice: SpatialSettings {
         get { datasetBenchtopModeEnabled ? benchSpatialSettings : spatialSettings }
         set {
@@ -151,11 +157,14 @@ final class StrabismusLabStore: ObservableObject {
         let width = Double(bounds.width - inset.left - inset.right)
         let height = Double(bounds.height - inset.top - inset.bottom)
         let measured = displayWidthMm > 0
-        return SpatialPlan.make(settings: spatialChoice, width: width, height: height,
+        let choice = wantsAdaptive ? SpatialSettings(layout: .spread, diameter: 32, fixed: 2, partner: 4, interleave: true) : spatialChoice
+        var plan = SpatialPlan.make(settings: choice, width: width, height: height,
                                 scale: measured ? width / displayWidthMm : Self.datasetPtPerMm,
-                                cameraX: config.lightOffsetXMm, offset: offset,
+                                cameraX: config.lightOffsetXMm, offset: wantsAdaptive ? 0 : offset,
                                 p0: DatasetDualPositionMode.perOnChipSlotMap,
-                                hasProbe: !datasetBenchtopModeEnabled, measuredWidth: measured)
+                                hasProbe: !datasetBenchtopModeEnabled && !wantsAdaptive, measuredWidth: measured)
+        if wantsAdaptive { plan?.selectionMethod = "ADAPTIVE_24_V1" }
+        return plan
     }
 
     private var probeSlots: [Int] { activePlan?.probeSlots ?? ProbeSchedule.slots }
@@ -644,6 +653,7 @@ final class StrabismusLabStore: ObservableObject {
         renderedIntensity = intensity
         if destination == .datasetCapture && datasetPhase == .recording {
             let elapsedMs = max(0, now - datasetRecordingStartMs)
+            updateAdaptiveLights(elapsedMs)
             datasetActiveLightSlot = resolveDatasetLightSlot(elapsedMs: elapsedMs, intensity: intensity)
             if let plan = activePlan {
                 let slot = datasetActiveLightSlot
@@ -768,7 +778,7 @@ final class StrabismusLabStore: ObservableObject {
         refreshHistory()
     }
 
-    // MARK: - 快捷数据集采集流程（8s 完整 m-序列 + ±2 cm 严格距离监督 + 中断自动重来）
+    // MARK: - 数据集采集。内部录制保留时间序列，标尺实验保留严格监督。
 
     func openInventory() {
         feedback.tap()
@@ -803,7 +813,7 @@ final class StrabismusLabStore: ObservableObject {
         activePlan = nil
         datasetTargetDistance = .cm33
         setDatasetRulerMode(mode == .ruler)
-        if mode.usesProbe {
+        if mode.guided {
             datasetDualPositionMode = .symVertical
             datasetPrismEye = .none
             if mode == .paired && internalLamp == .alternating { internalLamp = .lower }
@@ -822,9 +832,9 @@ final class StrabismusLabStore: ObservableObject {
             let offset = datasetBenchtopModeEnabled ? max(0, benchtopRepeatIndex - 1) : defaults.integer(forKey: key)
             guard let plan = makeSpatialPlan(offset: offset) else { return }
             activePlan = plan
-            if !datasetBenchtopModeEnabled { defaults.set((offset + 1) % plan.lights.count, forKey: key) }
+            if !datasetBenchtopModeEnabled && !wantsAdaptive { defaults.set((offset + 1) % plan.lights.count, forKey: key) }
         }
-        if !datasetBenchtopModeEnabled && internalMode.usesProbe {
+        if !datasetBenchtopModeEnabled && internalMode.guided {
             datasetDualPositionMode = .symVertical
             datasetPrismEye = .none
             // 同距离、戴镜与灯位条件下，两组为一块随机平衡 AB / BA。重拍不重新分配。
@@ -1017,6 +1027,13 @@ final class StrabismusLabStore: ObservableObject {
         engine.resetToIdle()
         live = engine.live.value as! LabLiveState
 
+        trace = CaptureTrace()
+        rangeGate = CaptureRange(target: datasetTargetDistance.cm)
+        retakeSuggestion = nil
+        if wantsAdaptive {
+            guard let plan = makeSpatialPlan() else { finishDatasetAndReturnToSetup(); return }
+            activePlan = plan
+        }
         datasetSupervisor = DatasetDistanceSupervisor(
             targetCm: datasetTargetDistance.cm,
             toleranceCm: Self.datasetDistanceToleranceCm,
@@ -1285,14 +1302,15 @@ final class StrabismusLabStore: ObservableObject {
         datasetSupervisor.beginRecordingWindow()
         camera.setExposureLocked(true)
         feedback.play(.start)
-        guard trial != nil else {
+        probeStartMs = nowMs
+        probeFrameIndex = 0
+        probeSavedFrames = 0
+        probeEvents.removeAll(keepingCapacity: true)
+        guard trial?.mode.usesProbe == true else {
             beginDatasetRecording(nowMs: nowMs)
             return
         }
         probeStartMs = uptimeMs()
-        probeFrameIndex = 0
-        probeSavedFrames = 0
-        probeEvents.removeAll(keepingCapacity: true)
         datasetFixationCueIndex = 0
         datasetFixationCueStep = 0
         datasetPhase = .probing
@@ -1351,6 +1369,7 @@ final class StrabismusLabStore: ObservableObject {
                 let encoder = JSONEncoder()
                 try? encoder.encode(plan).write(to: dir.appendingPathComponent("interrupted_spatial_plan.json"))
                 writeDisplayTrace(to: dir)
+                if plan.adaptive { trace.write(to: dir) }
                 videoRecorder.finishRawDataset(directory: dir) { _, _, _, _ in }
             } else {
                 videoRecorder.cancelSession(removeDirectoryIfIncomplete: true)
@@ -1368,6 +1387,7 @@ final class StrabismusLabStore: ObservableObject {
             }
         }
         if activePlan != nil, datasetPhase == .recording { writeDisplayTrace(to: dir) }
+        if !trace.frames.isEmpty { trace.write(to: dir) }
         // 中断目录保留在 USB 数据根下，避免混入完整的 8 秒样本。
         let info = InterruptedTrial(trial: trial, reason: reason, subjectId: datasetSubjectId,
                                     targetDistanceCm: datasetTargetDistance.rawValue, glasses: datasetGlasses,
@@ -1472,7 +1492,7 @@ final class StrabismusLabStore: ObservableObject {
         camera.setExposureLocked(false)
         restoreBrightness()
         feedback.play(.complete)
-        feedback.speak("可以眨眼了", interrupt: true)
+        feedback.speak("录制结束", interrupt: true)
 
         let sampleId = datasetActiveSampleId
         let subjectId = report.config.subjectId
@@ -1548,6 +1568,12 @@ final class StrabismusLabStore: ObservableObject {
         let hwModel = hardwareModelId
         let plat = platformDescription
 
+        if softRange {
+            trace.write(to: dir)
+            if trace.longestSegmentMs < 4000 {
+                retakeSuggestion = "已保留原片。单个机位内可用距离不足 4 秒，建议复拍一次。"
+            }
+        }
         // 同步写入 KMP 引擎基线产物，便于电脑端离线脚本直接做基线对比
         try? report.toJson(pretty: true).write(to: dir.appendingPathComponent("session_summary.json"), atomically: true, encoding: .utf8)
         try? report.toFramesJsonl().write(to: dir.appendingPathComponent("frames.jsonl"), atomically: true, encoding: .utf8)
@@ -1658,7 +1684,7 @@ final class StrabismusLabStore: ObservableObject {
                     self.feedback.speak("数据写入不完整，请重拍")
                 } else {
                     self.feedback.success()
-                    self.feedback.speak(self.trial?.hasNext == true ? "已保存。保持原位，休息后点下一遍" : "已保存", interrupt: false)
+                    self.feedback.speak(self.retakeSuggestion != nil ? "已保存，建议复拍一次" : (self.trial?.hasNext == true ? "已保存。保持原位，休息后点下一遍" : "已保存"), interrupt: false)
                 }
             }
         }
@@ -1915,6 +1941,37 @@ final class StrabismusLabStore: ObservableObject {
         }
     }
 
+    private func updateAdaptiveLights(_ elapsed: Int64) {
+        guard var plan = activePlan, plan.adaptive, elapsed >= 2000, elapsed < 8000,
+              (trace.decisions.last?.elapsedMs ?? 0) / 2000 < elapsed / 2000 else { return }
+        trace.update(plan: &plan, elapsed: elapsed)
+        activePlan = plan
+        if datasetBenchtopModeEnabled { benchtopActiveSlotMap = plan.chipSlotMap }
+    }
+
+    private func observeCapture(_ buffer: CVPixelBuffer, _ t: StrabismusLabVideoRecorder.DatasetFrameTelemetry,
+                                probing: Bool, range: CaptureRange.Reading?) {
+        guard range != nil || activePlan?.adaptive == true else { return }
+        var chip: Int?, slot: Int?, l: CapturePeak?, r: CapturePeak?
+        if !probing, activePlan?.adaptive == true, t.exposureLocked, range?.usable != false,
+           let stamp = t.sourceTimestampMs, let exposure = t.exposureSec, exposure.isFinite, exposure > 0, exposure < 0.25 {
+            let center = Double(stamp) - Double(trace.alignmentMs)
+            let pad = exposure * 500 + 10
+            let ticks = benchtopDisplayEvents
+            if let a = ticks.last(where: { $0.hostTimeSec * 1000 <= center - pad }),
+               let b = ticks.last(where: { $0.hostTimeSec * 1000 <= center + pad }),
+               a.chip == b.chip, (ticks.last?.hostTimeSec ?? 0) * 1000 >= center + pad,
+               center + pad < Double(datasetRecordingStartMs + Int64(a.chip + 1) * 125) {
+                chip = a.chip
+                slot = a.activeLightSlot
+                l = CapturePeak.measure(buffer, x: t.leftIrisX, y: t.leftIrisY, diameter: t.leftIrisDiameterPx)
+                r = CapturePeak.measure(buffer, x: t.rightIrisX, y: t.rightIrisY, diameter: t.rightIrisDiameterPx)
+            }
+        }
+        trace.frames.append(.init(hostMs: t.hostTimeMs, stage: probing ? "probe" : "formal",
+                                  range: range, chip: chip, slot: slot, left: l, right: r))
+    }
+
     private func lastDisplayedSlot(_ ms: Int64) -> Int {
         let time = Double(ms) / 1000.0
         return benchtopDisplayEvents.last(where: { $0.hostTimeSec <= time })?.activeLightSlot ?? 0
@@ -1976,6 +2033,7 @@ final class StrabismusLabStore: ObservableObject {
             finishBenchtopRecording(nowMs: nowMs)
             return
         }
+        updateAdaptiveLights(elapsedMs)
         let chip = min(63, Int(elapsedMs / Self.datasetChipDurationMs))
         let slot = chip < benchtopActiveSlotMap.count ? benchtopActiveSlotMap[chip] : 0
         let peak = benchtopRenderedPeakWhite
@@ -2100,6 +2158,7 @@ final class StrabismusLabStore: ObservableObject {
                 activeLightOffsetYMm: activeOffsetY,
                 distanceSource: rawDistCm != nil ? datasetDistanceSource : "MECHANICAL_NOMINAL"
             )
+            observeCapture(pixelBuffer, telemetry, probing: false, range: nil)
             videoRecorder.appendFrame(
                 pixelBuffer,
                 frameIndex: benchtopFrameCounter,
@@ -2141,6 +2200,7 @@ final class StrabismusLabStore: ObservableObject {
         let allowNoFace = benchtopAllowNoFace
         let showReticle = benchtopShowFixationReticle
         let slots = benchtopActiveSlotMap
+        if plan?.adaptive == true { trace.write(to: dir) }
         let geom = datasetCapturedGeometry ?? benchtopGeometry()
         let actualBaseline = hypot(geom.deltaX, geom.deltaY)
         let events = benchtopDisplayEvents
@@ -2341,6 +2401,24 @@ final class StrabismusLabStore: ObservableObject {
         }
         let face = frame.faces.first
         let hasBinocularFace = (face?.leftEye != nil && face?.rightEye != nil)
+        // 用两眼眼角中点的间距复核尺度。闭眼和不可见帧不提供有效距离票。
+        func center(_ p: [(Float, Float)]) -> (Float, Float)? {
+            guard p.count == 6 else { return nil }
+            func length(_ a: Int, _ b: Int) -> Float {
+                let x = p[a].0 - p[b].0, y = p[a].1 - p[b].1
+                return (x*x + y*y).squareRoot()
+            }
+            let width = length(0,3)
+            guard width > 1, length(1,5) + length(2,4) > 0.28 * width else { return nil }
+            return ((p[0].0 + p[3].0) / 2, (p[0].1 + p[3].1) / 2)
+        }
+        var span: Float?
+        if softRange, let l = center(face?.leftEye?.earPoints.map { ($0.x,$0.y) } ?? []),
+           let r = center(face?.rightEye?.earPoints.map { ($0.x,$0.y) } ?? []) {
+            let dx = l.0 - r.0, dy = l.1 - r.1
+            let s = (dx*dx + dy*dy).squareRoot()
+            if s.isFinite && s > 1 { span = s }
+        }
         if intrinsics.isValid {
             datasetLastIntrinsics = intrinsics
             if !captureMeta.intrinsicsSource.isEmpty && captureMeta.intrinsicsSource != "UNKNOWN" {
@@ -2358,11 +2436,18 @@ final class StrabismusLabStore: ObservableObject {
         case .arming:
             _ = engine.onFrameWithAudit(frame: frame, intrinsics: intrinsics, nowMs: nowMs, captureMeta: captureMeta)
             if let state = engine.live.value as? LabLiveState { live = state }
-            let update = datasetSupervisor.evaluateArming(
-                faceDetected: hasBinocularFace,
-                rawDistanceCm: rawDistCm,
-                nowMs: nowMs
-            )
+            let update: DatasetDistanceSupervisor.ArmUpdate
+            if softRange {
+                let (dist, valid) = rangeGate.arm(span == nil ? nil : rawDistCm, span: span, now: nowMs)
+                if let d = dist, valid, rangeGate.progress >= 1 {
+                    update = .readyToStart(distanceCm: d)
+                } else {
+                    let hint = valid ? "保持距离，自然眨眼" : (dist == nil ? "请正对镜头" : "靠近绿色范围，约 \(datasetTargetDistance.rawValue) cm")
+                    update = .waiting(distanceCm: dist, inRange: valid, holdProgress: rangeGate.progress, hint: hint)
+                }
+            } else {
+                update = datasetSupervisor.evaluateArming(faceDetected: hasBinocularFace, rawDistanceCm: rawDistCm, nowMs: nowMs)
+            }
             switch update {
             case .waiting(let dist, let inRange, let progress, let hint):
                 datasetLiveDistanceCm = dist
@@ -2383,21 +2468,29 @@ final class StrabismusLabStore: ObservableObject {
         case .probing, .recording:
             let probing = datasetPhase == .probing
             guard nowMs >= (probing ? probeStartMs : datasetRecordingStartMs) else { return }
-            let check = datasetSupervisor.evaluateRecording(faceDetected: hasBinocularFace, rawDistanceCm: rawDistCm)
+            let quality = softRange ? rangeGate.sample(span == nil ? nil : rawDistCm, span: span, now: nowMs) : nil
+            let check: DatasetDistanceSupervisor.RecordUpdate
+            if let q = quality {
+                if q.prompt { feedback.speak("请正对镜头，保持原来的距离", interrupt: false) }
+                let d = q.distance ?? 0
+                check = .ok(distanceCm: d, deltaCm: d - datasetTargetDistance.cm)
+            } else {
+                check = datasetSupervisor.evaluateRecording(faceDetected: hasBinocularFace, rawDistanceCm: rawDistCm)
+            }
             switch check {
             case .abort(let reason, let speech):
                 abortAndRestartDatasetCapture(reason: reason, speech: speech)
                 return
             case .ok(let filteredDist, _):
-                datasetLiveDistanceCm = filteredDist
-                datasetDistanceInRange = abs(filteredDist - datasetTargetDistance.cm) <= Self.datasetDistanceToleranceCm
+                datasetLiveDistanceCm = filteredDist > 0 ? filteredDist : nil
+                datasetDistanceInRange = quality?.usable ?? (abs(filteredDist - datasetTargetDistance.cm) <= Self.datasetDistanceToleranceCm)
                 let prevIndex = probing ? probeFrameIndex : engine.lastLoggedFrameIndex
                 let completed: LabSessionReport?
                 if probing {
                     probeFrameIndex += 1
                     completed = nil
                 } else {
-                    datasetDistanceSamples.append(Double(filteredDist))
+                    if filteredDist > 0 { datasetDistanceSamples.append(Double(filteredDist)) }
                     if let yaw = face?.headPose?.yawDeg, yaw.isFinite {
                         datasetYawSamples.append(Double(yaw))
                     }
@@ -2446,6 +2539,7 @@ final class StrabismusLabStore: ObservableObject {
                         activeLightOffsetYMm: activeOffsetY,
                         distanceSource: datasetDistanceSource
                     )
+                    observeCapture(pixelBuffer, telemetry, probing: probing, range: quality)
                     let recorder = probing ? probeRecorder : videoRecorder
                     recorder.appendFrame(
                         pixelBuffer,

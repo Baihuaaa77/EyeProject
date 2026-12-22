@@ -2,10 +2,11 @@ import Foundation
 
 /// 人体配对采集只改变亮码元所在的灯位，时间码仍由共享引擎产生。
 enum InternalMode: String, CaseIterable, Identifiable, Codable {
-    case paired, spatial, probe, quick, ruler
+    case adaptive, paired, spatial, probe, quick, ruler
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .adaptive: return "按需补灯"
         case .paired: return "配对对照"
         case .spatial: return "多位置"
         case .probe: return "单次预检"
@@ -16,12 +17,14 @@ enum InternalMode: String, CaseIterable, Identifiable, Codable {
     var subtitle: String {
         switch self {
         case .paired: return "两遍各 10 秒，比较固定单灯与上下交替。保持眼镜、光线和手机位置不变。"
+        case .adaptive: return "看中央箭头，自然眨眼。2、4 号灯交替起步，信号不足自动补灯。全程 8 秒。"
         case .spatial: return "试亮 2 秒，再录 8 秒。始终看中央小箭头，忽略周围白光。"
         case .probe: return "先试亮 2 秒，再录 8 秒。只记录反光，不拦截。"
         case .quick: return "直接录 8 秒，沿用原采集方式，可加棱镜标签。"
         case .ruler: return "33 cm 纸条对齐，依次完成 9 个刻度。"
         }
     }
+    var guided: Bool { usesProbe || self == .adaptive }
     var usesProbe: Bool { self == .paired || self == .probe || self == .spatial }
 }
 
@@ -77,7 +80,7 @@ struct InternalTrial: Codable, Equatable {
         let fixed: InternalLamp = lamp == .upper ? .upper : .lower
         order = mode == .paired
             ? (fixedFirst ? [fixed, .alternating] : [.alternating, fixed])
-            : [mode == .spatial ? .spatial : lamp]
+            : [mode == .spatial || mode == .adaptive ? .spatial : lamp]
     }
 
     mutating func advance() {
@@ -190,9 +193,10 @@ enum CaptureArchiveCheck {
     static func warning(directory: URL, meta: DatasetSampleMeta) -> String? {
         var files = ["original.mp4", "video_frames.jsonl", "display_events.jsonl", "dataset_meta.json"]
         files += ["session_summary.json", "frames.jsonl", "frames.csv"]
-        if meta.internalCapture != nil {
+        if meta.internalCapture?.trial.mode.usesProbe == true {
             files += ["probe_original.mp4", "probe_video_frames.jsonl", "probe_display_events.jsonl"]
         }
+        if meta.spatialPlan?.adaptive == true { files.append("capture_quality.json") }
         for file in files {
             let url = directory.appendingPathComponent(file)
             guard (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 > 0 else {
@@ -200,7 +204,7 @@ enum CaptureArchiveCheck {
             }
         }
         guard meta.videoFrameCount > 0, meta.displayEventCount > 0 else { return "视频或显示记录为空，请重拍。" }
-        if let info = meta.internalCapture {
+        if let info = meta.internalCapture, info.trial.mode.usesProbe {
             guard info.probeFrameCount > 0, info.probeObservedSteps.count == info.probeSlots.count,
                   info.probeEventCount >= info.probeSlots.count else { return "预检记录不完整，请保留本条并重拍。" }
         }

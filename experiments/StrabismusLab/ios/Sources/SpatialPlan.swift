@@ -34,7 +34,7 @@ struct SpatialSettings: Equatable {
     var interleave = false
 }
 
-/// 一个不可变方案贯穿取景、预检、正式段、显示回调及导出。0 始终为灭灯。
+/// 物理坐标贯穿全程，按需补灯只允许更新未显示的码元。0 始终为灭灯。
 struct SpatialPlan: Codable, Equatable {
     struct Light: Codable, Equatable, Identifiable {
         let id: Int
@@ -48,12 +48,13 @@ struct SpatialPlan: Codable, Equatable {
     let layout: SpatialLayout
     let lights: [Light]
     let fixedSlot: Int?
-    let selectedSlots: [Int]
-    let selectionMethod: String
+    var selectedSlots: [Int]
+    var selectionMethod: String
+    var adaptive: Bool { selectionMethod == "ADAPTIVE_24_V1" }
     let cadence: String
     let orderOffset: Int
     let probeSlots: [Int]
-    let chipSlotMap: [Int]
+    var chipSlotMap: [Int]
     let diameterMm: Double
     let ptPerMm: Double
     let screenWidthPt: Double
@@ -65,6 +66,7 @@ struct SpatialPlan: Codable, Equatable {
     let scaleSource: String
 
     var selectionTitle: String {
+        if adaptive { return "双灯起步 · 按需补灯" }
         if selectionMethod == "MAX_MIN_AREA_4" { return "留一选四" }
         if selectionMethod == "MANUAL_FOUR" { return selectedSlots.map(String.init).joined(separator: "·") + " 号" }
         if selectionMethod == "MANUAL_PAIR" { return selectedSlots.map(String.init).joined(separator: " + ") + " 号" }
@@ -78,6 +80,7 @@ struct SpatialPlan: Codable, Equatable {
     }
 
     var code: String {
+        if adaptive { return "W8A24" }
         let ids = selectedSlots.map(String.init).joined()
         let tag = selectionMethod == "MAX_MIN_AREA_4" ? "G" : (selectionMethod == "ALL" ? "" : "S")
         return layout.rawValue + tag + (tag.isEmpty ? "" : ids) + (cadence == "PER_ON" ? "I" : (cadence == "BLOCK" ? "B" : "F"))
