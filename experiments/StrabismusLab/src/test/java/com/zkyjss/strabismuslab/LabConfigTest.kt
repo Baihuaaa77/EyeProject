@@ -9,6 +9,28 @@ import org.junit.Test
 
 class LabConfigTest {
     @Test
+    fun workspacesPreserveCustomDefaultsAndIsolateResearchPresets() {
+        val base = LabProtocolConfig()
+        val internal = LabWorkspace.INTERNAL.preset(base)
+        assertEquals(33f, internal.targetDistanceCm, 0.001f)
+        assertEquals(3f, internal.distanceToleranceCm, 0.001f)
+        assertEquals(500L, internal.reactionBufferMs)
+        assertEquals(false, internal.includeCover)
+        assertEquals(1, internal.activeStages.size)
+        assertEquals(8, internal.nearDurationSec)
+        assertTrue(internal.autoStartWhenReady)
+        val bench = LabWorkspace.BENCH.preset(base)
+        assertEquals("BENCH-01", bench.subjectId)
+        assertEquals(false, bench.autoStartWhenReady)
+        val clinical = LabWorkspace.CLINICAL.preset(base)
+        assertTrue(clinical.includeNear && clinical.includeFar && !clinical.includeCover)
+        assertEquals(3, clinical.copy(includeCover = true).activeStages.size)
+        assertEquals(false, clinical.includePursuit)
+        assertEquals(false, clinical.autoStartWhenReady)
+        assertEquals(base, LabWorkspace.CUSTOM.preset(base))
+    }
+
+    @Test
     fun defaultConfigUses080SearchRadiusAndCompact25cmProtocol() {
         val cfg = LabProtocolConfig()
         assertEquals(0.80f, cfg.searchRadiusFraction, 0.0001f)

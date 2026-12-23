@@ -16,10 +16,16 @@ android {
     }
     defaultConfig {
         applicationId = "com.zkyjss.strabismuslab"
-        versionCode = 7
-        versionName = "1.0.4-lab"
+        versionCode = 9
+        versionName = "1.5.0-lab"
         ndk.abiFilters += "arm64-v8a"
         buildConfigField("String", "LAB_GIT_COMMIT", "\"$labGitCommit\"")
+    }
+    buildTypes {
+        debug {
+            // 与主工程一致，模拟器直接使用 x86_64 MediaPipe，避免 ARM64 转译崩溃。
+            ndk.abiFilters += "x86_64"
+        }
     }
 }
 

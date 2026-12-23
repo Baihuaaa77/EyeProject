@@ -12,6 +12,8 @@ data class LabSessionEntry(
     val sessionId: String,
     val directory: File,
     val report: LabSessionReport,
+    // 引擎的 createdAtMs 属于单调时钟。历史页用落盘时间，导出原始时间线保持不变。
+    val savedAtMs: Long = File(directory, "session_summary.json").lastModified(),
 )
 
 enum class LabExportFormat(val label: String, val fileName: String, val mime: String) {
@@ -48,7 +50,7 @@ class LabRepository(private val context: Context) {
                 val report = LabSessionReport.fromJson(summary.readText(Charsets.UTF_8))
                 LabSessionEntry(report.sessionId, dir, report)
             }.getOrNull()
-        }.sortedByDescending { it.report.createdAtMs }
+        }.sortedByDescending { it.savedAtMs }
     }
 
     fun delete(sessionId: String) {

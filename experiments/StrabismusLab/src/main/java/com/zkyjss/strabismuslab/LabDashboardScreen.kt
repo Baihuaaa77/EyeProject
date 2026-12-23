@@ -61,7 +61,8 @@ fun LabDashboardScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var showExportDialog by remember { mutableStateOf(false) }
 
-    val tabs = listOf("总览与眼位", "光码 v0.8", "时序 Debug", "逐帧与导出")
+    val bench = report.config.glassesState == "台架"
+    val tabs = if (bench) listOf("记录", "时序", "逐帧与导出") else listOf("总览", "光码", "时序", "逐帧与导出")
 
     Column(
         modifier = Modifier
@@ -120,7 +121,7 @@ fun LabDashboardScreen(
                         .background(if (active) LabColors.surfaceElevated else Color.Transparent)
                         .border(1.dp, if (active) LabColors.accent.copy(alpha = 0.6f) else Color.Transparent, LabShapes.control)
                         .clickable { selectedTab = idx }
-                        .padding(vertical = 8.dp),
+                        .height(48.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -132,8 +133,8 @@ fun LabDashboardScreen(
             }
         }
 
-        when (selectedTab) {
-            0 -> OverviewTab(report)
+        when (if (bench && selectedTab > 0) selectedTab + 1 else selectedTab) {
+            0 -> if (bench) BenchSummary(report) else OverviewTab(report)
             1 -> CodedVerificationTab(report)
             2 -> TimeSeriesDebugTab(report)
             else -> FrameInspectorTab(report, onExport)
@@ -176,8 +177,37 @@ fun LabDashboardScreen(
 }
 
 @Composable
+private fun BenchSummary(report: LabSessionReport) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        LabCard("台架记录") {
+            AuditRow("完成情况", report.sessionStatus.label)
+            AuditRow("光源", report.config.codingScheme.label)
+            AuditRow("标称距离", report.config.targetDistanceCm.toInt().toString() + " cm")
+            AuditRow("显示码元数", report.displayEvents.map { it.chip }.distinct().size.toString())
+            AuditRow("总时长（含准备）", String.format("%.2f s", report.durationSec))
+            AuditRow("相机帧", report.frames.size.toString())
+            AuditRow("显示回调", report.displayEvents.size.toString())
+            AuditRow("曝光来源", when (report.auditMeta.exposureSource) {
+                "CAMERA2_CAPTURE_RESULT" -> "相机实测"
+                "FPS_APPROX" -> "按帧率估计"
+                else -> report.auditMeta.exposureSource
+            })
+            AuditRow("采集丢帧", report.auditMeta.droppedFramesCount.toString())
+        }
+        Text("导出整包可核对帧表、亮灯时刻和曝光。", style = LabType.body, color = LabColors.inkSecondary)
+    }
+}
+
+@Composable
 private fun OverviewTab(report: LabSessionReport) {
-    val gradeColor = riskColor(report.riskGrade)
+    val gradeColor = when {
+        !report.guidedReport -> riskColor(report.riskGrade)
+        report.captureComplete -> LabColors.verified
+        else -> LabColors.caution
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -200,7 +230,7 @@ private fun OverviewTab(report: LabSessionReport) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = report.riskGrade.label,
+                    text = report.captureLabel,
                     style = LabType.caption,
                     color = gradeColor,
                     modifier = Modifier
@@ -208,7 +238,7 @@ private fun OverviewTab(report: LabSessionReport) {
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
                 Text(
-                    text = "证据置信 ${(report.confidenceScore * 100).toInt()}%",
+                    text = if (report.guidedReport) report.captureDetail else "证据置信 ${(report.confidenceScore * 100).toInt()}%",
                     style = LabType.microMono,
                     color = LabColors.inkSecondary,
                 )
@@ -222,47 +252,25 @@ private fun OverviewTab(report: LabSessionReport) {
             }
         }
 
-        // 核心量化指标 2×2（优先展示 3D 球面光学主指标，保留线性 175.5 消融对照）
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val nearH = report.nearMetrics?.hde3dPrism
-            val nearV = report.nearMetrics?.vde3dPrism ?: report.nearMetrics?.vdePrism
-            MetricTile(
-                title = "看近 3D HDE",
-                primary = nearH?.let { String.format("%+.1fΔ", it) } ?: "—",
-                sub = report.nearMetrics?.let {
-                    "V ${nearV?.let { v -> String.format("%+.1fΔ", v) } ?: "—"} · 线性 ${it.hdePrism?.let { h -> String.format("%+.1f", h) } ?: "—"}"
-                } ?: "未测",
-                accent = LabColors.accent,
-                modifier = Modifier.weight(1f),
-            )
-            val farH = report.farMetrics?.hde3dPrism
-            val farV = report.farMetrics?.vde3dPrism ?: report.farMetrics?.vdePrism
-            MetricTile(
-                title = "看远 3D HDE",
-                primary = farH?.let { String.format("%+.1fΔ", it) } ?: "—",
-                sub = report.farMetrics?.let {
-                    "V ${farV?.let { v -> String.format("%+.1fΔ", v) } ?: "—"} · ${it.validBinocularFrames} 帧"
-                } ?: "未测",
-                accent = LabColors.rightEye,
-                modifier = Modifier.weight(1f),
-            )
+        if (report.config.includeNear) {
+            AlignmentSummary("近距 · " + report.config.targetDistanceCm.toInt() + " cm", report.nearMetrics)
         }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (report.config.includeFar) AlignmentSummary("远距 · 6 m", report.farMetrics)
+        if (report.config.includeCover) {
+            LabCard("遮盖与去遮盖") {
+                AuditRow("显斜", report.coverTropiaMedianPrism?.let { String.format("%.1fΔ", it) } ?: "未输出")
+                AuditRow("隐斜", report.coverPhoriaMedianPrism?.let { String.format("%.1fΔ", it) } ?: "未输出")
+            }
+        }
+        if (report.config.includePursuit) {
             MetricTile(
-                title = "遮盖 显斜/隐斜",
-                primary = (report.coverPhoriaMedianPrism ?: report.coverTropiaMedianPrism)?.let { String.format("%.1fΔ", it) } ?: "—",
-                sub = "对侧 ${report.coverTropiaMedianPrism?.let { String.format("%.1fΔ", it) } ?: "—"} · 噪声 ${report.coverNoiseFloorPrism?.let { String.format("%.1fΔ", it) } ?: "—"}",
-                accent = LabColors.verified,
-                modifier = Modifier.weight(1f),
-            )
-            MetricTile(
-                title = "追踪 BSI (400ms)",
-                primary = report.pursuitMetrics?.bsi?.let { String.format("%.2f", it) } ?: "—",
+                title = "追踪 BSI (400 ms)",
+                primary = report.pursuitMetrics?.bsi?.let { String.format("%.2f", it) } ?: "未输出",
                 sub = report.pursuitMetrics?.let {
-                    "rH ${it.rHorizontal?.let { r -> String.format("%.2f", r) } ?: "—"} · rV ${it.rVertical?.let { r -> String.format("%.2f", r) } ?: "—"}"
+                    String.format("rH %.2f · rV %.2f", it.rHorizontal, it.rVertical)
                 } ?: "未测",
                 accent = LabColors.caution,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
             )
         }
 
@@ -297,6 +305,21 @@ private fun OverviewTab(report: LabSessionReport) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AlignmentSummary(title: String, metrics: com.zkyjss.eyeproject.strabismuslab.LabAlignmentMetrics?) {
+    LabCard(title) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val raw = metrics?.hde3dPrism == null && metrics?.hdeVergence3dPrism != null
+            MetricTile(if (raw) "水平聚散" else "水平 HDE",
+                (metrics?.hde3dPrism ?: metrics?.hdeVergence3dPrism)?.let { String.format("%+.1fΔ", it) } ?: "未输出",
+                if (raw) "未校准" else "三维反演", LabColors.accent, Modifier.weight(1f))
+            MetricTile("垂直 VDE", metrics?.vde3dPrism?.let { String.format("%+.1fΔ", it) } ?: "未输出",
+                "三维反演", LabColors.accent, Modifier.weight(1f))
+        }
+        AuditRow("双眼有效帧", (metrics?.validBinocularFrames ?: 0).toString())
     }
 }
 
@@ -381,6 +404,8 @@ private fun CodedVerificationTab(report: LabSessionReport) {
 @Composable
 private fun TimeSeriesDebugTab(report: LabSessionReport) {
     val frames = report.frames
+    val target = report.config.targetDistanceCm.toDouble()
+    val tolerance = report.config.distanceToleranceCm.toDouble()
     val hdeSeries = remember(frames) {
         frames.mapNotNull { f -> f.hdePrism?.let { f.elapsedSec to it } }
     }
@@ -414,10 +439,10 @@ private fun TimeSeriesDebugTab(report: LabSessionReport) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         TimeSeriesLineChart(
-            title = "双目眼位偏斜 HDE / VDE 时序（绿虚线 = 去遮盖时刻）",
+            title = "逐帧水平不对称量与垂直偏差",
             unit = "Δ",
             series = listOf(
-                ChartSeries("水平 HDE", LabColors.accent, hdeSeries),
+                ChartSeries("线性水平", LabColors.accent, hdeSeries),
                 ChartSeries("垂直 VDE", LabColors.rightEye, vdeSeries),
             ),
             referenceLines = listOf(10.0 to LabColors.danger, -10.0 to LabColors.danger, 0.0 to LabColors.hairlineStrong),
@@ -425,10 +450,10 @@ private fun TimeSeriesDebugTab(report: LabSessionReport) {
         )
 
         TimeSeriesLineChart(
-            title = "测距稳定性轨迹（参考 33 ± 5 cm）",
+            title = "虹膜测距（${target.toInt()} ± $tolerance cm）",
             unit = "cm",
             series = listOf(ChartSeries("虹膜测距", LabColors.verified, distSeries)),
-            referenceLines = listOf(28.0 to LabColors.caution, 33.0 to LabColors.accent, 38.0 to LabColors.caution),
+            referenceLines = listOf(target - tolerance to LabColors.caution, target to LabColors.accent, target + tolerance to LabColors.caution),
         )
 
         TimeSeriesLineChart(
@@ -528,7 +553,7 @@ private fun FrameDebugRow(f: LabFrameLog) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("#${f.index} · ${String.format("%.2fs", f.elapsedSec)} · ${f.stage.title}", style = LabType.microMono, color = LabColors.inkPrimary)
             Text(
-                text = f.hdePrism?.let { String.format("HDE %+.1fΔ", it) } ?: (f.rejectionReason ?: f.leftEmissionPhase.label),
+                text = f.hdePrism?.let { String.format("水平 %+.1fΔ", it) } ?: (f.rejectionReason ?: f.leftEmissionPhase.label),
                 style = LabType.microMono,
                 color = if (f.hdePrism != null) LabColors.accent else LabColors.inkSecondary,
             )

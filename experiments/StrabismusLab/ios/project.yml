@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.4.0"
-    CURRENT_PROJECT_VERSION: "27"
+    MARKETING_VERSION: "1.5.0"
+    CURRENT_PROJECT_VERSION: "28"
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY: "1"
     FRAMEWORK_SEARCH_PATHS: "$(inherited) $(SRCROOT)/../../../shared/screening/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
@@ -31,6 +31,7 @@ targets:
         CFBundleDisplayName: StrabismusLab
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LabGitCommit: "${GITHUB_SHA}"
         NSCameraUsageDescription: 使用前置摄像头进行 4K 眼部关键点检测、0.80R 角膜光码映光定位与斜视科研采集，数据仅存本机不上传。
         NSPhotoLibraryAddUsageDescription: 将你主动导出的斜视叠加可视化诊断视频保存到系统相册。
         UIUserInterfaceStyle: Dark
@@ -46,7 +47,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
     preBuildScripts:
-      - name: 运行多位置几何与时序自检
+      - name: 校验光源几何、时序与采集归档
         script: |
           set -eu
           cd "$SRCROOT"
@@ -54,6 +55,9 @@ targets:
           SDKROOT="$sdk" xcrun --sdk macosx swiftc -sdk "$sdk" -target "$(uname -m)-apple-macosx13.0" \
             Sources/SpatialPlan.swift Sources/CapturePolicy.swift Checks/main.swift -o "$TEMP_DIR/check_spatial"
           "$TEMP_DIR/check_spatial"
+          SDKROOT="$sdk" xcrun --sdk macosx swiftc -sdk "$sdk" -target "$(uname -m)-apple-macosx13.0" \
+            Sources/CaptureArchive.swift Checks/Archive/main.swift -o "$TEMP_DIR/check_archive"
+          "$TEMP_DIR/check_archive"
         basedOnDependencyAnalysis: false
       - name: 构建双端共用 KMP 科研引擎
         script: |

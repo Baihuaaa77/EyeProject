@@ -1,0 +1,92 @@
+import Foundation
+
+/// 报告、眼区、帧表、原片、叠加片各自落盘。读历史时不以文件存在代替写入完成。
+struct LabCaptureStatus: Codable {
+    var requested: Bool
+    var engineFrames: Int
+    var summary = false
+    var tables = false
+    var patchRequested = false
+    var patchFrames = 0
+    var patchComplete = false
+    var indexedFrames = 0
+    var indexComplete = false
+    var rawComplete = false
+    var annotatedComplete = false
+    var finished = false
+    var errors: [String] = []
+
+    var saved: Bool {
+        finished && errors.isEmpty && summary && tables &&
+            (!patchRequested || (patchComplete && patchFrames == engineFrames && engineFrames > 0)) &&
+            (!requested || (indexComplete && indexedFrames > 0 && rawComplete && annotatedComplete))
+    }
+
+    var description: String {
+        var rows = [summary ? "报告已保存" : "报告保存失败"]
+        if !tables { rows.append("数据表不完整") }
+        if requested {
+            if patchRequested { rows.append(patchComplete ? "眼区 \(patchFrames) 帧" : "眼区记录不完整") }
+            rows.append(rawComplete ? "原片已保存" : (finished ? "原片未完成" : "原片尚未确认"))
+            if indexComplete { rows.append("索引 \(indexedFrames) 帧") }
+            else if finished { rows.append("索引不完整") }
+            rows.append(annotatedComplete ? "叠加片已保存" : (finished ? "叠加片未完成" : "叠加片尚未确认"))
+        }
+        if errors.contains("status") { rows.append("归档状态未保存") }
+        return rows.joined(separator: " · ")
+    }
+
+    mutating func write(in dir: URL) {
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(self).write(to: dir.appendingPathComponent("capture_status.json"), options: .atomic)
+        } catch {
+            if !errors.contains("status") { errors.append("status") }
+        }
+    }
+
+    static func read(in dir: URL) -> Self? {
+        guard let data = try? Data(contentsOf: dir.appendingPathComponent("capture_status.json")) else { return nil }
+        return try? JSONDecoder().decode(Self.self, from: data)
+    }
+}
+
+/// 和有丢帧策略的视频队列分开。每个引擎帧一行，单眼缺失明确记录为 null。
+final class LabEyeJournal {
+    private let queue = DispatchQueue(label: "com.zkyjss.strabismuslab.eye-journal", qos: .utility)
+    private var handle: FileHandle?
+    private var written = 0
+    private var failed = false
+
+    init(directory: URL) {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appendingPathComponent("eye_patches.jsonl")
+            try Data().write(to: file, options: .withoutOverwriting)
+            handle = try FileHandle(forWritingTo: file)
+        } catch { failed = true }
+    }
+
+    func append(_ line: String) {
+        queue.async {
+            guard let handle = self.handle, !self.failed else { return }
+            do {
+                try handle.write(contentsOf: Data((line + "\n").utf8))
+                self.written += 1
+                if self.written % 30 == 0 { try handle.synchronize() }
+            } catch { self.failed = true }
+        }
+    }
+
+    func finish() -> (count: Int, ok: Bool) {
+        queue.sync {
+            do {
+                try handle?.synchronize()
+                try handle?.close()
+            } catch { failed = true }
+            handle = nil
+            return (written, !failed)
+        }
+    }
+}

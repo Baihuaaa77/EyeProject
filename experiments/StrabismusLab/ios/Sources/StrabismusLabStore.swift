@@ -62,7 +62,8 @@ final class StrabismusLabStore: ObservableObject {
             if destination.needsCamera && !oldValue.needsCamera { checkPermission() }
             if oldValue.needsCamera && !destination.needsCamera { camera.stop() }
             if destination == .home, let saved = previousCustomConfig {
-                clinicalConfig = config
+                if quickNear { quickConfig = config } else { clinicalConfig = config }
+                quickNear = false
                 previousCustomConfig = nil
                 recordVideo = previousRecordingPreference
                 updateConfig { _ in saved }
@@ -84,7 +85,7 @@ final class StrabismusLabStore: ObservableObject {
         pursuitDurationSec: 0,
         includeNear: true,
         includeFar: false,
-        includeCover: true,
+        includeCover: false,
         includePursuit: false,
         lightOffsetXMm: 0.0,
         lightOffsetYMm: 27.0,
@@ -107,14 +108,21 @@ final class StrabismusLabStore: ObservableObject {
         coverStepIndex: 0, coverStepTotal: 4, coverInstruction: "", coverHolding: false,
         capturedFrames: 0, validFrames: 0, searchRadiusFraction: 0.80,
         targetDistanceCm: 33.0, readyHoldProgress: 0, autoStartArmed: false, recoveringDistance: false,
-        inReactionBuffer: false
+        inReactionBuffer: false, retryAvailable: false
     )
     @Published var showPreviewOverlay = true
     @Published var recordVideo = true
     @Published var cameraAuthorized = false
     @Published var cameraError: String?
     @Published var analyzing = false
+    private var interruptedDuringAnalysis = false
     @Published var renderingVideo = false
+    @Published var archiveStatus: LabCaptureStatus?
+    @Published private(set) var quickNear = false
+    private var quickConfig: LabProtocolConfig?
+    private var eyeJournal: LabEyeJournal?
+    private var guidedRecorder: StrabismusLabVideoRecorder?
+    private var pendingRenders = Set<String>()
     @Published var videoRenderProgress: Double = 0.0
     @Published var annotatedVideoURL: URL?
     @Published var originalVideoURL: URL?
@@ -122,6 +130,7 @@ final class StrabismusLabStore: ObservableObject {
     @Published var activeReport: LabSessionReport?
     @Published var history: [StoredSession] = []
     @Published var renderedIntensity: Float = 1.0
+    private var lastPresentedCode = 1.0
     @Published var lowerCoverLamp = false
 
     // MARK: - 快捷数据集采集状态（受试者 ID / 25cm·33cm / 裸眼·戴镜 / 可选三棱镜诱导真值）
@@ -545,13 +554,14 @@ final class StrabismusLabStore: ObservableObject {
         let buildNum = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
         self.engine.configureAuditContext(
             appVersion: "\(shortVer) (\(buildNum))",
-            gitCommit: "ios-bundle",
+            gitCommit: (Bundle.main.object(forInfoDictionaryKey: "LabGitCommit") as? String)
+                .flatMap { $0.count == 40 ? $0 : nil } ?? "ios-bundle",
             clockDomain: "ProcessInfo.systemUptime",
             displayClockDomain: "ProcessInfo.systemUptime"
         )
         self.camera.onFrame = { [weak self] frame, intrinsics, nowMs, captureMeta, pixelBuffer in
             Task { @MainActor in
-                self?.handleCameraFrame(
+                await self?.handleCameraFrame(
                     frame,
                     intrinsics: intrinsics,
                     nowMs: nowMs,
@@ -613,14 +623,25 @@ final class StrabismusLabStore: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true
         resetFeedbackTrackers()
 
-        let sessionId = engine.startGuidedSession(newConfig: runConfig, nowMs: uptimeMs())
+        let sessionId = engine.startResearchSession(newConfig: runConfig, nowMs: uptimeMs())
+        interruptedDuringAnalysis = false
+        archiveStatus = nil
+        renderingVideo = false
+        renderedIntensity = 1
+        lowerCoverLamp = false
         let dir = sessionsRoot().appendingPathComponent(sanitize(sessionId), isDirectory: true)
         activeSessionDir = dir
         annotatedVideoURL = nil
         originalVideoURL = nil
         photoSaveBanner = nil
         if recordVideo {
-            videoRecorder.startSession(sessionId: sessionId, directory: dir)
+            // 旧会话可以继续合成，下一条从独立录像队列开始。
+            let recorder = StrabismusLabVideoRecorder()
+            guidedRecorder = recorder
+            if runConfig.codingScheme.usesTemporalCode {
+                eyeJournal = LabEyeJournal(directory: dir)
+            }
+            recorder.startSession(sessionId: sessionId, directory: dir)
         }
         let nextLive = engine.live.value as! LabLiveState
         live = nextLive
@@ -633,7 +654,7 @@ final class StrabismusLabStore: ObservableObject {
             recordProbeDisplayTick(nowMs: uptimeMs())
             return
         }
-        guard (destination == .capture && !live.stageWaitingConfirm) ||
+        guard (destination == .capture && !live.stageWaitingConfirm && !analyzing) ||
             (destination == .datasetCapture && datasetPhase == .recording) else { return }
         let now = uptimeMs()
         if destination == .datasetCapture && datasetBenchtopModeEnabled && datasetPhase == .recording {
@@ -648,6 +669,7 @@ final class StrabismusLabStore: ObservableObject {
         }
         let pair = engine.recordDisplayTick(hostTimeMs: now, screenBrightness: Double(UIScreen.main.brightness))
         let intensity = pair.first?.floatValue ?? 1.0
+        lastPresentedCode = pair.second?.doubleValue ?? 1.0
         let lower = live.stage == .coverTest && (pair.second?.doubleValue ?? 1) < 0
         if lower != lowerCoverLamp { lowerCoverLamp = lower }
         renderedIntensity = intensity
@@ -685,15 +707,23 @@ final class StrabismusLabStore: ObservableObject {
         return candidate
     }
 
+    func replayGuidance() {
+        feedback.tap()
+        let message = live.stageBriefingBody.isEmpty ? live.prompt : live.stageBriefingBody
+        engine.noteGuidanceReplay(nowMs: uptimeMs(), message: message)
+        feedback.speak(message, interrupt: true)
+    }
+
     func confirmStageReady() {
+        guard destination == .capture, live.stageWaitingConfirm, !analyzing else { return }
         let now = uptimeMs()
         engine.confirmStageReady(nowMs: now)
         let nextLive = engine.live.value as! LabLiveState
         live = nextLive
-        handleStageStarted(nextLive)
+        if !nextLive.stageWaitingConfirm { handleStageStarted(nextLive) }
     }
 
-    /// 统一处理阶段真正开跑（手动确认或 25cm 稳态自动触发）时的锁曝光与精简语音播报。
+    /// 手动或稳态自动开始时锁定曝光，预览光源与首个码元位置一致。
     private func handleStageStarted(_ state: LabLiveState) {
         feedback.play(.start)
         lastWaitingConfirm = false
@@ -703,7 +733,7 @@ final class StrabismusLabStore: ObservableObject {
         switch state.stage {
         case .nearFixation:
             camera.setExposureLocked(true)
-            feedback.speak(config.codingScheme == .dark ? "保持正视" : "开始看近，盯住灯中央的小点", interrupt: true)
+            feedback.speak(config.codingScheme == .dark ? "保持正视" : "开始，继续看小蓝点", interrupt: true)
         case .farFixation:
             camera.setExposureLocked(true)
             feedback.speak("开始看远，盯住远处目标", interrupt: true)
@@ -717,6 +747,7 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     func manualAdvanceCover() {
+        guard destination == .capture && !analyzing else { return }
         feedback.play(.confirm)
         engine.manualAdvanceCover(nowMs: uptimeMs())
         let nextLive = engine.live.value as! LabLiveState
@@ -729,6 +760,7 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     func skipStage() {
+        guard destination == .capture && !analyzing else { return }
         feedback.tap()
         engine.skipCurrentStage(nowMs: uptimeMs())
         let nextLive = engine.live.value as! LabLiveState
@@ -741,23 +773,39 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     func finishEarlyAndAnalyze() {
-        guard !analyzing else { return }
+        guard destination == .capture, !analyzing else { return }
         feedback.tap()
         analyzing = true
         let report = engine.stopAndBuildReport(nowMs: uptimeMs())
         finishWithReport(report)
     }
 
+    func interruptCapture() {
+        guard destination == .capture else { return }
+        if analyzing { interruptedDuringAnalysis = true; return }
+        if live.capturedFrames == 0 { cancelCapture(); return }
+        analyzing = true
+        if let report = engine.cancelAndBuildReport(nowMs: uptimeMs(), reason: "APP_BACKGROUND") {
+            finishWithReport(report)
+        } else {
+            analyzing = false
+            cancelCapture()
+        }
+    }
+
     func cancelCapture() {
+        guard destination == .capture, !analyzing else { return }
+        // 已产生帧的会话永远走封装流程，不能用清除临时文件来取消。
+        if live.capturedFrames > 0 { finishEarlyAndAnalyze(); return }
         feedback.tap()
         feedback.deactivateSession()
         camera.setExposureLocked(false)
         restoreBrightness()
-        videoRecorder.cancelSession()
-        if let cancelled = engine.cancelAndBuildReport(nowMs: uptimeMs(), reason: "USER_CANCELLED") {
-            ensureSaved(cancelled)
-            refreshHistory()
-        }
+        _ = eyeJournal?.finish()
+        eyeJournal = nil
+        guidedRecorder?.cancelSession()
+        guidedRecorder = nil
+        engine.resetToIdle()
         live = engine.live.value as! LabLiveState
         destination = .home
     }
@@ -791,7 +839,24 @@ final class StrabismusLabStore: ObservableObject {
     private var previousRecordingPreference = true
     private var clinicalConfig: LabProtocolConfig?
 
+    func openQuickNear() {
+        previousCustomConfig = config
+        previousRecordingPreference = recordVideo
+        quickNear = true
+        feedback.tap()
+        recordVideo = true
+        let base = quickConfig ?? config
+        updateConfig { _ in copyConfig(base,
+            codingScheme: .mSequence, searchRadiusFraction: 0.80, chipDurationMs: 125,
+            stimulusDiameterMm: 32, fixationDotDiameterMm: 2.8,
+            includeNear: true, includeFar: false, includeCover: false, includePursuit: false,
+            lightOffsetXMm: Self.defaultLightOffsetXMm(for: hardwareModelId), lightOffsetYMm: 27,
+            targetDistanceCm: 33, distanceToleranceCm: 3, autoStartWhenReady: true, reactionBufferMs: 500) }
+        destination = .clinical
+    }
+
     func openClinical() {
+        quickNear = false
         previousCustomConfig = config
         previousRecordingPreference = recordVideo
         config = clinicalConfig ?? copyConfig(config, subjectId: "CLIN-001", glassesState: "裸眼",
@@ -802,7 +867,7 @@ final class StrabismusLabStore: ObservableObject {
         recordVideo = true
         updateConfig { copyConfig($0, codingScheme: .mSequence, searchRadiusFraction: 0.80,
                                   chipDurationMs: 125, includeNear: true, includeFar: true,
-                                  includeCover: true, distanceToleranceCm: 2,
+                                  includeCover: false, distanceToleranceCm: 2,
                                   autoStartWhenReady: false, reactionBufferMs: 500) }
         destination = .clinical
     }
@@ -1795,14 +1860,17 @@ final class StrabismusLabStore: ObservableObject {
         let dir = sessionsRoot().appendingPathComponent(sanitize(report.sessionId), isDirectory: true)
         let ann = dir.appendingPathComponent("annotated.mp4")
         let orig = dir.appendingPathComponent("original.mp4")
-        annotatedVideoURL = FileManager.default.fileExists(atPath: ann.path) ? ann : nil
-        originalVideoURL = FileManager.default.fileExists(atPath: orig.path) ? orig : nil
+        archiveStatus = LabCaptureStatus.read(in: dir)
+        renderingVideo = pendingRenders.contains(report.sessionId)
+        annotatedVideoURL = archiveStatus?.annotatedComplete != false && FileManager.default.fileExists(atPath: ann.path) ? ann : nil
+        originalVideoURL = archiveStatus?.rawComplete != false && FileManager.default.fileExists(atPath: orig.path) ? orig : nil
         photoSaveBanner = nil
         activeReport = report
         destination = .dashboard
     }
 
     func deleteSession(_ id: String) {
+        guard !pendingRenders.contains(id) else { return }
         feedback.tap()
         let dir = sessionsRoot().appendingPathComponent(sanitize(id), isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
@@ -1810,7 +1878,8 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     func exportURL(for report: LabSessionReport, format: LabExportFormat) -> URL? {
-        let dir = ensureSaved(report)
+        // 浏览或分享历史条目不应以新版序列化覆盖旧报告。
+        let dir = sessionsRoot().appendingPathComponent(sanitize(report.sessionId), isDirectory: true)
         let url = dir.appendingPathComponent(format.fileName)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
@@ -1843,8 +1912,8 @@ final class StrabismusLabStore: ObservableObject {
         nowMs: Int64,
         captureMeta: LabFrameCaptureMeta,
         pixelBuffer: CVPixelBuffer
-    ) {
-        guard destination.needsCamera else { return }
+    ) async {
+        guard destination.needsCamera, !analyzing else { return }
         let rgbCm = engine.instantDistanceCm(frame: frame, intrinsics: intrinsics)
         let rawDistCm: Float? = rgbCm > 0 ? rgbCm : nil
         datasetLiveYawDeg = frame.faces.first?.headPose?.yawDeg
@@ -1861,9 +1930,23 @@ final class StrabismusLabStore: ObservableObject {
         }
 
         let prevIndex = engine.lastLoggedFrameIndex
-        let completed = engine.onFrameWithAudit(frame: frame, intrinsics: intrinsics, nowMs: nowMs, captureMeta: captureMeta)
+        let completed: LabSessionReport?
+        // 只有近/远末帧交给后台。期间暂停相机、显示事件和手势对同一引擎的访问。
+        if destination == .capture && engine.analysisDue(nowMs: nowMs) {
+            analyzing = true
+            let background = UIApplication.shared.beginBackgroundTask(withName: "LabStageReview")
+            defer {
+                if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
+            }
+            let worker = engine
+            completed = await Task.detached(priority: .userInitiated) {
+                worker.onFrameWithAudit(frame: frame, intrinsics: intrinsics, nowMs: nowMs, captureMeta: captureMeta)
+            }.value
+            analyzing = false
+        } else {
+            completed = engine.onFrameWithAudit(frame: frame, intrinsics: intrinsics, nowMs: nowMs, captureMeta: captureMeta)
+        }
         let newIndex = engine.lastLoggedFrameIndex
-        let latestState = engine.live.value as? LabLiveState
         if recordVideo && destination == .capture && newIndex > prevIndex {
             let face = frame.faces.first
             let lCands = (face?.leftOptical?.reflexCandidates ?? []).map { ($0.point.x, $0.point.y) }
@@ -1887,12 +1970,13 @@ final class StrabismusLabStore: ObservableObject {
                 rightIrisX: rCenter?.x,
                 rightIrisY: rCenter?.y,
                 rightIrisDiameterPx: face?.rightEye?.irisDiameterPx,
-                stimulusIntensity: latestState?.stimulusIntensity ?? renderedIntensity,
-                stimulusCode: latestState?.stimulusCode ?? 0.0,
-                stage: latestState?.stage.name,
-                distanceSource: datasetDistanceSource
+                stimulusIntensity: renderedIntensity,
+                stimulusCode: lastPresentedCode,
+                stage: engine.lastLoggedStage?.name,
+                distanceSource: "RGB_IRIS"
             )
-            videoRecorder.appendFrame(
+            if let journal = eyeJournal, let line = engine.eyePatchRecord(frame: frame) { journal.append(line) }
+            guidedRecorder?.appendFrame(
                 pixelBuffer,
                 frameIndex: newIndex,
                 timeMs: nowMs,
@@ -1905,6 +1989,11 @@ final class StrabismusLabStore: ObservableObject {
             finishWithReport(completed)
         } else if let state = engine.live.value as? LabLiveState {
             live = state
+            if destination == .capture && interruptedDuringAnalysis {
+                interruptedDuringAnalysis = false
+                interruptCapture()
+                return
+            }
             if destination == .datasetSetup {
                 datasetLiveDistanceCm = rawDistCm
             }
@@ -2576,12 +2665,14 @@ final class StrabismusLabStore: ObservableObject {
         lastCoverStepIndex = -1
         lastWarningSpokenMs = 0
     }
+    private var displayedWarning: String?
 
-    /// 统一驱动各阶段语音播报、倒计时音效、遮盖识别反馈与异常提醒（带防刷屏冷却）。
+    /// 只在持续问题第一次出现时读出。屏幕保留提示至恢复，不重复打断语音。
     private func announceTransition(_ state: LabLiveState, nowMs: Int64) {
         // 1) 进入新阶段准备确认页
         if state.stage != lastAnnouncedStage || (state.stageWaitingConfirm && !lastWaitingConfirm) {
             lastAnnouncedStage = state.stage
+            displayedWarning = nil
             lastWaitingConfirm = state.stageWaitingConfirm
             lastRemainingSec = -1
             lastCoverHolding = false
@@ -2594,7 +2685,7 @@ final class StrabismusLabStore: ObservableObject {
             }
             return
         }
-        // 1b) 25cm 稳态自动从准备态进入采集态：同步锁曝光与播报开跑提示
+        // 进入采集态时再锁曝光和播报，准备状态不写入光码时钟。
         if lastWaitingConfirm && !state.stageWaitingConfirm {
             handleStageStarted(state)
             return
@@ -2624,18 +2715,18 @@ final class StrabismusLabStore: ObservableObject {
             }
         }
 
-        // 4) 距离或头姿异常提醒（至少间隔 4.5 秒，避免吵闹）
-        if let warn = state.warning, nowMs - lastWarningSpokenMs >= 4_500 {
+        let changed = displayedWarning != state.warning
+        displayedWarning = state.warning
+        if let warn = state.warning, changed && nowMs - lastWarningSpokenMs >= 4_500 {
             lastWarningSpokenMs = nowMs
             feedback.play(.warning)
-            if warn.contains("距离") {
-                let target: Float = state.targetDistanceCm
-                let cue = state.distanceCm < target ? "距离偏近，请稍拿远一点" : "距离偏远，请稍拿近一点"
+            if config.codingScheme.usesTemporalCode {
+                feedback.speak(warn, interrupt: false)
+            } else if warn.contains("距离") {
+                let cue = state.distanceCm < state.targetDistanceCm ? "距离偏近，请稍拿远一点" : "距离偏远，请稍拿近一点"
                 feedback.speak(cue, interrupt: false)
-            } else if warn.contains("头姿") {
-                feedback.speak("请摆正头部，正对屏幕", interrupt: false)
-            } else if warn.contains("人脸") {
-                feedback.speak("未检测到人脸，请居中对准镜头", interrupt: false)
+            } else if warn.contains("头姿") || warn.contains("人脸") {
+                feedback.speak("请正对手机", interrupt: false)
             }
         }
     }
@@ -2643,35 +2734,66 @@ final class StrabismusLabStore: ObservableObject {
     private func finishWithReport(_ report: LabSessionReport) {
         camera.setExposureLocked(false)
         restoreBrightness()
-        feedback.play(.complete)
-        feedback.speak("采集完成，正在生成科研报告和四联诊断视频。", interrupt: true)
-        let dir = ensureSaved(report)
+        let dir = activeSessionDir ?? sessionsRoot().appendingPathComponent(sanitize(report.sessionId), isDirectory: true)
+        let patches = eyeJournal?.finish()
+        eyeJournal = nil
+        let recorder = guidedRecorder
+        guidedRecorder = nil
+        var status = LabCaptureStatus(requested: recorder != nil, engineFrames: Int(report.totalFrames))
+        status.patchRequested = recorder != nil && report.config.codingScheme.usesTemporalCode
+        status.patchFrames = patches?.count ?? 0
+        status.patchComplete = !status.patchRequested ||
+            (patches?.ok == true && status.patchFrames == status.engineFrames && status.engineFrames > 0)
+        if !status.patchComplete { status.errors.append("eye_patches") }
+        saveReport(report, in: dir, status: &status)
+        status.finished = recorder == nil
+        status.write(in: dir)
+        archiveStatus = status
+        let finished = report.guidedReport ? report.captureComplete : report.sessionStatus == .completed
+        let success = finished && status.summary && status.tables
+        if UIApplication.shared.applicationState == .active {
+            feedback.play(success ? .complete : .warning)
+            let cue: String
+            if !status.summary || !status.tables { cue = "报告保存不完整，请检查存储空间。" }
+            else if success { cue = "采集完成，报告已保存。" }
+            else if report.nearMetrics != nil { cue = "看近结果已保存，其他环节未完成。" }
+            else { cue = "本次已结束，记录已保存。" }
+            feedback.speak(cue, interrupt: true)
+        }
         activeReport = report
         analyzing = false
         destination = .dashboard
-
-        if recordVideo {
+        refreshHistory()
+        if let recorder = recorder {
+            let id = report.sessionId
+            pendingRenders.insert(id)
             renderingVideo = true
             videoRenderProgress = 0.0
-            videoRecorder.finishAndRenderAnnotated(
+            recorder.finishAndRenderAnnotated(
                 report: report,
                 directory: dir,
+                initialStatus: status,
                 onProgress: { [weak self] p in
-                    Task { @MainActor in self?.videoRenderProgress = p }
-                },
-                completion: { [weak self] origURL, annURL in
                     Task { @MainActor in
-                        self?.originalVideoURL = origURL
-                        self?.annotatedVideoURL = annURL
-                        self?.renderingVideo = false
-                        self?.videoRenderProgress = 1.0
-                        self?.feedback.success()
-                        self?.refreshHistory()
+                        guard let self = self, self.activeReport?.sessionId == id, self.destination == .dashboard else { return }
+                        self.videoRenderProgress = p
+                    }
+                },
+                completion: { [weak self] origURL, annURL, result in
+                    Task { @MainActor in
+                        guard let self = self else { return }
+                        self.pendingRenders.remove(id)
+                        self.refreshHistory()
+                        guard self.activeReport?.sessionId == id, self.destination == .dashboard else { return }
+                        self.archiveStatus = result
+                        self.originalVideoURL = origURL
+                        self.annotatedVideoURL = annURL
+                        self.renderingVideo = false
+                        self.videoRenderProgress = 1.0
+                        if result.saved && finished { self.feedback.success() }
                     }
                 }
             )
-        } else {
-            refreshHistory()
         }
     }
 
@@ -2690,15 +2812,28 @@ final class StrabismusLabStore: ObservableObject {
         return root
     }
 
-    @discardableResult
-    private func ensureSaved(_ report: LabSessionReport) -> URL {
-        let dir = sessionsRoot().appendingPathComponent(sanitize(report.sessionId), isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? report.toJson(pretty: true).write(to: dir.appendingPathComponent("session_summary.json"), atomically: true, encoding: .utf8)
-        try? report.toFramesJsonl().write(to: dir.appendingPathComponent("frames.jsonl"), atomically: true, encoding: .utf8)
-        try? report.toDisplayEventsJsonl().write(to: dir.appendingPathComponent("display_events.jsonl"), atomically: true, encoding: .utf8)
-        try? report.toFramesCsv().write(to: dir.appendingPathComponent("frames.csv"), atomically: true, encoding: .utf8)
-        return dir
+    private func saveReport(_ report: LabSessionReport, in dir: URL, status: inout LabCaptureStatus) {
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            status.errors.append("directory")
+            return
+        }
+        func write(_ body: String, _ name: String) -> Bool {
+            do {
+                try body.write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
+                return true
+            } catch { return false }
+        }
+        status.summary = write(report.toJson(pretty: true), "session_summary.json")
+        let frames = write(report.toFramesJsonl(), "frames.jsonl")
+        let display = write(report.toDisplayEventsJsonl(), "display_events.jsonl")
+        let csv = write(report.toFramesCsv(), "frames.csv")
+        status.tables = frames && display && csv
+        if !status.summary { status.errors.append("summary") }
+        if !frames { status.errors.append("frames") }
+        if !display { status.errors.append("display") }
+        if !csv { status.errors.append("csv") }
     }
 
     func refreshHistory() {

@@ -17,6 +17,8 @@ struct StrabismusLabApp: App {
                     if phase == .active && store.destination.needsCamera && !store.cameraAuthorized { store.checkPermission() }
                     if phase == .background && store.destination == .datasetCapture {
                         store.cancelDatasetCapture()
+                    } else if phase == .background && store.destination == .capture {
+                        store.interruptCapture()
                     }
                 }
         }
@@ -288,16 +290,7 @@ struct LabConsoleView: View {
                             Text("目标 \(Int(store.config.targetDistanceCm)) cm · 约 \(store.config.estimatedDurationSec)s")
                                 .font(LabFont.microMono).foregroundColor(LabPalette.accent)
                         }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach([LabProtocolPreset.fastScreen, .clinicalCore], id: \.name) { preset in
-                                    pillButton("\(preset.label) ~\(preset.approxSeconds)s", active: store.config.matchedPreset == preset) {
-                                        store.feedback.toggle()
-                                        store.updateConfig { $0.withPreset(preset: preset) }
-                                    }
-                                }
-                            }
-                        }
+                        // 展开每个阶段的独立选择，不让预设悄悄带上遮盖。
 
                         HStack(spacing: 8) {
                             pillButton("看近 \(store.config.nearDurationSec)s", active: store.config.includeNear) {
@@ -306,7 +299,7 @@ struct LabConsoleView: View {
                             pillButton("看远 \(store.config.farDurationSec)s", active: store.config.includeFar) {
                                 store.updateConfig { copyConfig($0, includeFar: !$0.includeFar) }
                             }
-                            pillButton("遮盖 4步", active: store.config.includeCover) {
+                            pillButton("遮盖对照", active: store.config.includeCover) {
                                 store.updateConfig { copyConfig($0, includeCover: !$0.includeCover) }
                             }
                         }
@@ -361,272 +354,137 @@ struct LabConsoleView: View {
     }
 }
 
-/// 纯黑 #000000 光学采集舞台（60Hz TimelineView 同步更新光码白点；遮盖阶段上下灯连续分时）。
+/// 固视点在同一个视图里持续显示，提示与操作始终位于光源下方。
 struct LabCaptureStageView: View {
     @EnvironmentObject var store: StrabismusLabStore
 
+    private var waiting: Bool { store.live.stageWaitingConfirm }
+    private var cover: Bool { store.live.stage == .coverTest }
+    private var priming: Bool { waiting || store.live.inReactionBuffer }
+    private var canSkip: Bool { cover || store.live.stage == .farFixation }
+    private var idle: Bool { waiting && store.live.capturedFrames == 0 }
+
     var body: some View {
         TimelineView(.animation) { context in
-            ZStack {
-                Color.black.ignoresSafeArea()
-                    .onAppear { store.onDisplayTick() }
-                    .onChange(of: context.date) { _ in store.onDisplayTick() }
-
-                // 顶部贴近前摄的纯白实心编码白点（P0-2：静态 32 mm 固定尺寸 + 中心 2.8 mm 黑点固视；全黑阴性对照 DARK 下保持整屏绝对纯黑）
-                if store.live.stage == .coverTest && !store.live.stageWaitingConfirm {
-                    coverLamps
-                } else if store.live.stage.usesOpticalStimulus && !store.live.stageWaitingConfirm {
-                    let isDarkControl = store.config.codingScheme == .dark && store.live.stage != .coverTest
-                    let lum = isDarkControl ? 0.0 : Double(min(1, max(0, store.renderedIntensity)))
-                    let dotPt = CGFloat(min(220, max(28, store.config.stimulusDiameterMm * 6.05)))
-                    let fixPt = CGFloat(min(26, max(0, store.config.fixationDotDiameterMm * 6.05)))
-                    if !isDarkControl {
-                        VStack {
-                            ZStack {
-                                if store.live.stage != .farFixation {
-                                    Circle()
-                                        .stroke(LabPalette.accent.opacity(0.45), lineWidth: 1.5)
-                                        .frame(width: dotPt + 10, height: dotPt + 10)
-                                }
-                                Circle()
-                                    .fill(Color(white: lum))
-                                    .frame(width: dotPt, height: dotPt)
-                                    .transaction { $0.animation = nil }
-                                if store.live.stage != .farFixation {
-                                    LabNearFocus(diameter: fixPt)
-                                }
-                            }
-                            .padding(.top, 4)
-                            .animation(nil, value: lum)
-                            Spacer()
-                        }
-                    }
-                }
-
-                // 中央阶段说明确认页 / 遮盖实时指令卡片
-                VStack(spacing: 14) {
-                    if store.analyzing {
-                        ProgressView().tint(LabPalette.accent)
-                        Text("正在执行 v1.0 PTMF 光码解调、虹膜缘精修与 3D 光学反演…").font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
-                    } else if store.live.recoveringDistance {
-                        Text(store.live.stageBriefingBody)
-                            .font(LabFont.title).foregroundColor(LabPalette.inkPrimary)
-                            .multilineTextAlignment(.center)
-                    } else if store.live.stageWaitingConfirm {
-                        ScrollView {
-                            stageBriefingCard
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 10)
-                        }
-                        .padding(.bottom, 142)
-                    } else if store.live.stage == .coverTest {
-                        VStack(spacing: 8) {
-                            Text(store.live.coverInstruction)
-                                .font(LabFont.title)
-                                .multilineTextAlignment(.center)
-                                .foregroundColor(store.live.coverHolding ? LabPalette.verified : LabPalette.inkPrimary)
-                            Text("遮盖动作 \(min(store.live.coverStepTotal, store.live.coverStepIndex + 1))/\(store.live.coverStepTotal) · 上下灯")
-                                .font(LabFont.microMono).foregroundColor(LabPalette.inkSecondary)
-                            if !store.config.codingScheme.usesTemporalCode {
-                                Button("手动确认本步遮盖", action: store.manualAdvanceCover)
-                                    .font(LabFont.caption)
-                                    .frame(minHeight: 44)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.top, coverLampHeight)
-                    }
-                }
-
-                // 底部极简遥测控制条
-                VStack {
+            VStack(spacing: 0) {
+                LabCaptureTarget(stage: store.live.stage, config: store.config,
+                                 intensity: priming ? 1 : store.renderedIntensity,
+                                 lowerLamp: !priming && store.lowerCoverLamp)
+                    .layoutPriority(1)
+                if store.analyzing {
                     Spacer()
-                    VStack(spacing: 8) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    if store.recordVideo {
-                                        Circle().fill(LabPalette.danger).frame(width: 7, height: 7)
-                                    }
-                                    Text("\(store.live.stageIndex)/\(store.live.totalStages) \(store.live.stage.title)")
-                                        .font(LabFont.section).foregroundColor(LabPalette.inkPrimary)
-                                }
-                                Text(store.live.warning ?? store.live.prompt)
-                                    .font(LabFont.caption)
-                                    .foregroundColor(store.live.warning != nil ? LabPalette.caution : LabPalette.inkSecondary)
-                            }
-                            Spacer()
-                            if store.live.remainingSec > 0 {
-                                Text("\(store.live.remainingSec)s").font(LabFont.metricHero).foregroundColor(LabPalette.accent)
-                            }
-                        }
-                        GeometryReader { g in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(LabPalette.surfaceElevated)
-                                Capsule().fill(LabPalette.accent).frame(width: g.size.width * CGFloat(min(1, max(0, store.live.stageProgress))))
-                            }
-                        }
-                        .frame(height: 4)
-
-                        HStack {
-                            Text(String(format: "%.1f cm · %.0f fps · %d 帧", store.live.distanceCm, store.live.fps, store.live.capturedFrames))
-                                .font(LabFont.microMono)
-                                .foregroundColor(store.live.distanceOk ? LabPalette.verified : LabPalette.caution)
-                            Spacer()
-                            Button("跳过", action: store.skipStage).font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
-                            Button("提前分析", action: store.finishEarlyAndAnalyze).font(LabFont.caption).foregroundColor(LabPalette.accent)
-                            Button(action: store.cancelCapture) {
-                                Image(systemName: "xmark").foregroundColor(LabPalette.inkSecondary)
-                            }
+                    ProgressView("正在核对双眼映光").tint(LabPalette.accent)
+                    Spacer()
+                } else if waiting {
+                    ScrollView {
+                        briefing.padding(.horizontal, 20).padding(.vertical, 12)
+                    }
+                } else {
+                    Spacer(minLength: 0)
+                    if cover {
+                        Text(store.live.coverHolding ? "保持" : store.live.coverInstruction)
+                            .font(LabFont.title).multilineTextAlignment(.center)
+                            .foregroundColor(store.live.coverHolding ? LabPalette.verified : LabPalette.inkPrimary)
+                        if !store.config.codingScheme.usesTemporalCode {
+                            Button("手动确认本步遮盖", action: store.manualAdvanceCover)
+                                .font(LabFont.caption).frame(minHeight: 44)
                         }
                     }
-                    .padding(14)
-                    .background(LabPalette.surface.opacity(0.9))
-                    .overlay(Rectangle().stroke(LabPalette.hairline, lineWidth: 1))
+                    Spacer(minLength: 0)
+                    progress
                 }
+                actions
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .foregroundColor(LabPalette.inkPrimary)
+            .background(LabPalette.stimulusBlack.ignoresSafeArea())
+            .onAppear { store.onDisplayTick() }
+            .onChange(of: context.date) { _ in store.onDisplayTick() }
         }
     }
 
-    // 沿用本实验的物理尺寸换算，固视点始终位于两灯之间。
-    private var coverDiameter: CGFloat { CGFloat(min(220, max(28, store.config.stimulusDiameterMm * 6.05))) }
-    private var coverGap: CGFloat { 40 * 6.05 }
-    private var coverLampHeight: CGFloat { coverDiameter + coverGap + 12 }
+    private var targetHint: String {
+        if cover { return "看两灯之间的小蓝点" }
+        if store.live.stage == .farFixation { return "越过手机，看 6 米外的目标" }
+        return store.config.codingScheme == .dark ? "保持正视" : "看白灯中央的小蓝点"
+    }
 
-    private var coverLamps: some View {
-        VStack(spacing: 0) {
-            ZStack(alignment: .top) {
-                Circle().fill(LabPalette.stimulusWhite)
-                    .frame(width: coverDiameter, height: coverDiameter)
-                    .offset(y: store.lowerCoverLamp ? coverGap : 0)
-                let fix = CGFloat(min(26, max(4, store.config.fixationDotDiameterMm * 6.05)))
-                LabCoverFocus(diameter: fix)
-                    .offset(y: (coverDiameter + coverGap - fix) / 2)
+
+    private var briefing: some View {
+        VStack(spacing: 12) {
+            Text(targetHint).font(LabFont.title).multilineTextAlignment(.center)
+            if store.live.retryAvailable {
+                Text("还能再试一次 · \(store.live.stageBriefingBody)").font(LabFont.body)
+                    .foregroundColor(LabPalette.caution).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(cover ? "先睁开双眼，听到口令再遮眼。" :
+                     store.live.stage == .farFixation ? "保持手机位置不动。" :
+                        store.config.codingScheme == .dark ? "此轮不亮灯。" : "灯闪时继续看这个点，可以正常眨眼。")
+                    .font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.top, 9)
-            .transaction { $0.animation = nil }
-            Spacer()
-        }
-    }
-
-    private var stageSymbol: String {
-        switch store.live.stage {
-        case .nearFixation: return "dot.scope"
-        case .farFixation: return "binoculars"
-        case .coverTest: return "hand.raised"
-        default: return "eye"
-        }
-    }
-
-    private var stageBriefingCard: some View {
-        let targetDistInt = Int(store.live.targetDistanceCm.rounded())
-        let targetDist = "\(targetDistInt) cm"
-        let yawOk = abs(store.live.yawDeg?.floatValue ?? 0) <= 18
-        let pitchOk = abs(store.live.pitchDeg?.floatValue ?? 0) <= 22
-        let poseOk = store.live.faceDetected && yawOk && pitchOk
-        let holdProgress = CGFloat(min(1, max(0, store.live.readyHoldProgress)))
-
-        return VStack(alignment: .leading, spacing: 14) {
+            VStack(spacing: 9) {
+                Text(store.live.readinessMessage).font(LabFont.section)
+                    .foregroundColor(store.live.readyForCapture ? LabPalette.verified : LabPalette.caution)
+                Text(store.live.distanceCm > 0 ?
+                     String(format: "%.1f cm  /  目标 %.0f cm", store.live.distanceCm, store.live.targetDistanceCm) :
+                        "目标距离 \(Int(store.live.targetDistanceCm)) cm")
+                    .font(LabFont.metricMono).foregroundColor(LabPalette.inkSecondary)
+                if store.live.autoStartArmed {
+                    ProgressView(value: Double(min(1, max(0, store.live.readyHoldProgress)))).tint(LabPalette.verified)
+                        .accessibilityLabel("自动开始")
+                }
+            }.padding(14).frame(maxWidth: .infinity)
+                .background(LabPalette.surface, in: RoundedRectangle(cornerRadius: 14))
             HStack {
-                HStack(spacing: 6) {
-                    Image(systemName: stageSymbol)
-                        .foregroundColor(LabPalette.accent)
-                    Text("阶段 \(store.live.stageIndex) / \(store.live.totalStages)")
-                        .font(LabFont.microMono)
-                        .foregroundColor(LabPalette.accent)
-                }
-                .padding(.horizontal, 10).padding(.vertical, 4)
-                .background(LabPalette.accentSoft)
-                .clipShape(Capsule())
+                Text("\(store.live.stageIndex)/\(store.live.totalStages)  \(store.live.stage.title)")
+                    .font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
                 Spacer()
                 Button {
-                    store.feedback.tap()
-                    store.feedback.speak(store.live.stageBriefingBody, interrupt: true)
+                    store.replayGuidance()
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "speaker.wave.2")
-                        Text("重播").font(LabFont.caption)
-                    }
-                    .foregroundColor(LabPalette.inkSecondary)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .overlay(Capsule().stroke(LabPalette.hairlineStrong, lineWidth: 1))
+                    Label("重播", systemImage: "speaker.wave.2").font(LabFont.caption)
+                        .foregroundColor(LabPalette.accent).frame(minWidth: 60, minHeight: 44)
                 }
-            }
-
-            Text(store.live.stageBriefingTitle.isEmpty ? store.live.stage.title : store.live.stageBriefingTitle)
-                .font(LabFont.title)
-                .foregroundColor(LabPalette.inkPrimary)
-
-            LabStagePreview(stage: store.live.stage, scheme: store.config.codingScheme)
-                .id(store.live.stage.title)
-
-            Text(store.live.stageBriefingBody.isEmpty ? store.live.prompt : store.live.stageBriefingBody)
-                .font(LabFont.body)
-                .foregroundColor(LabPalette.inkSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            // 实时就绪状态条
-            HStack(spacing: 8) {
-                hudPill(
-                    store.live.faceDetected ? "双眼就绪" : "未检测到双眼",
-                    store.live.faceDetected ? LabPalette.verified : LabPalette.caution
-                )
-                hudPill(
-                    store.live.distanceCm > 0 ? "\(String(format: "%.1f", store.live.distanceCm)) / \(targetDist)" : "目标 \(targetDist)",
-                    store.live.distanceOk ? LabPalette.verified : LabPalette.caution
-                )
-                if store.live.faceDetected {
-                    hudPill(poseOk ? "头姿正" : "摆正头", poseOk ? LabPalette.verified : LabPalette.caution)
-                }
-            }
-
-            // 25cm 稳态自动开测进度条（非看远阶段）
-            if store.live.autoStartArmed {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(holdProgress > 0.01 ? "距离到位，保持稳定即将自动开始…" : "稳住 \(targetDist) 自动开始（无需触屏）")
-                            .font(LabFont.caption)
-                            .foregroundColor(holdProgress > 0.01 ? LabPalette.verified : LabPalette.inkSecondary)
-                        Spacer()
-                        Text("\(Int(holdProgress * 100))%")
-                            .font(LabFont.microMono)
-                            .foregroundColor(holdProgress > 0.01 ? LabPalette.verified : LabPalette.inkTertiary)
-                    }
-                    GeometryReader { g in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(LabPalette.surfaceElevated)
-                            Capsule().fill(LabPalette.verified).frame(width: g.size.width * holdProgress)
-                        }
-                    }
-                    .frame(height: 6)
-                }
-            }
-
-            Button(action: store.confirmStageReady) {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                    let ctaText = store.live.autoStartArmed
-                        ? "立即开始（手动跳过等待）"
-                        : "我明白了，现在开始"
-                    Text(ctaText).font(LabFont.section)
-                }
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .background(store.live.autoStartArmed ? LabPalette.surfaceElevated : LabPalette.accent)
-                .foregroundColor(store.live.autoStartArmed ? LabPalette.inkPrimary : LabPalette.onAccent)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(store.live.autoStartArmed ? LabPalette.hairlineStrong : Color.clear, lineWidth: 1)
-                )
             }
         }
-        .padding(18)
-        .background(LabPalette.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18)
-                .stroke(holdProgress > 0.01 ? LabPalette.verified : LabPalette.hairlineStrong, lineWidth: holdProgress > 0.01 ? 1.5 : 1)
-        )
+    }
+
+    private var progress: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text(store.live.warning ?? (cover ? "保持注视中间的小点" : store.live.prompt))
+                    .font(LabFont.body)
+                    .foregroundColor(store.live.warning == nil ? LabPalette.inkSecondary : LabPalette.caution)
+                Spacer()
+                Text(cover ? "\(min(store.live.coverStepTotal, store.live.coverStepIndex + 1))/\(store.live.coverStepTotal)" :
+                     "\(store.live.remainingSec) 秒").font(LabFont.metricMono).foregroundColor(LabPalette.accent)
+            }
+            ProgressView(value: Double(min(1, max(0, store.live.stageProgress)))).tint(LabPalette.accent)
+                .accessibilityLabel("采集进度")
+        }.padding(.horizontal, 20)
+    }
+
+    private var actions: some View {
+        VStack(spacing: 2) {
+            if waiting {
+                Button(action: store.confirmStageReady) {
+                    Text(store.live.autoStartArmed ? "立即开始" : store.live.retryAvailable ? "再试一次" : "开始")
+                        .font(LabFont.section).foregroundColor(LabPalette.onAccent)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(LabPalette.accent, in: RoundedRectangle(cornerRadius: 14))
+                }
+            }
+            HStack {
+                if canSkip { Button(cover ? "跳过遮盖" : "跳过看远", action: store.skipStage).frame(minHeight: 44) }
+                Spacer()
+                Button(idle ? "退出" : "结束并保存") {
+                    if idle { store.cancelCapture() } else { store.finishEarlyAndAnalyze() }
+                }.frame(minWidth: 60, minHeight: 44)
+            }.font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+        }
+        .padding(.horizontal, 20).padding(.top, 6)
+        .disabled(store.analyzing)
     }
 }
 
@@ -719,7 +577,8 @@ struct LabDashboardView: View {
     }
 
     private func alignmentCard(_ title: String, _ metrics: LabAlignmentMetrics?, _ color: Color) -> some View {
-        let horizontal = metrics?.hde3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "未输出"
+        let horizontal = (metrics?.hde3dPrism ?? metrics?.hdeVergence3dPrism).map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "未输出"
+        let raw = metrics?.hde3dPrism == nil && metrics?.hdeVergence3dPrism != nil
         let vertical = metrics?.vde3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "未输出"
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -729,7 +588,7 @@ struct LabDashboardView: View {
                     .font(LabFont.microMono).foregroundColor(LabPalette.inkSecondary)
             }
             HStack(spacing: 12) {
-                axisValue("水平 HDE", horizontal)
+                axisValue(raw ? "水平聚散（未校准）" : "水平 HDE", horizontal)
                 Divider().overlay(LabPalette.hairline)
                 axisValue("垂直 VDE", vertical)
             }
@@ -747,16 +606,23 @@ struct LabDashboardView: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text(report.riskGrade.label)
+                    Text(report.captureLabel)
                         .font(LabFont.caption)
-                        .foregroundColor(gradeColor(report.riskGrade))
+                        .foregroundColor(captureColor(report))
                         .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(gradeColor(report.riskGrade).opacity(0.16))
+                        .background(captureColor(report).opacity(0.16))
                         .clipShape(Capsule())
                     Spacer()
-                    Text("置信 \(Int(report.confidenceScore * 100))%").font(LabFont.microMono).foregroundColor(LabPalette.inkSecondary)
+                    Text(report.guidedReport ? report.captureDetail : "置信 \(Int(report.confidenceScore * 100))%")
+                        .font(LabFont.microMono).foregroundColor(LabPalette.inkSecondary)
                 }
                 Text(report.headline).font(LabFont.section).foregroundColor(LabPalette.inkPrimary)
+                if let status = store.archiveStatus {
+                    Text(status.description)
+                        .font(LabFont.caption)
+                        .foregroundColor(status.finished && !status.saved ? LabPalette.caution : LabPalette.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let cls = report.coverClassification {
                     Text("遮盖分型：\(cls)").font(LabFont.caption).foregroundColor(LabPalette.verified)
                 }
@@ -868,6 +734,8 @@ struct LabDashboardView: View {
 
     private var debugContent: some View {
         let frames = report.frames
+        let target = Double(report.config.targetDistanceCm)
+        let tolerance = Double(report.config.distanceToleranceCm)
         let hde3d = frames.compactMap { f in f.hde3dPrism.map { (f.elapsedSec, $0.doubleValue) } }
         let hdeLin = frames.compactMap { f in f.hdePrism.map { (f.elapsedSec, $0.doubleValue) } }
         let vde3d = frames.compactMap { f in (f.vde3dPrism ?? f.vdePrism).map { (f.elapsedSec, $0.doubleValue) } }
@@ -878,11 +746,11 @@ struct LabDashboardView: View {
 
         return VStack(spacing: 14) {
             LabTimeSeriesChart(
-                title: "双目眼位 3D HDE vs 线性 HDE / 3D VDE 时序",
+                title: "逐帧水平不对称量与垂直偏差",
                 unit: "Δ",
                 series: [
-                    LabLineSeries(name: "3D HDE", color: LabPalette.accent, points: hde3d.isEmpty ? hdeLin : hde3d),
-                    LabLineSeries(name: "线性 HDE", color: LabPalette.inkSecondary, points: hdeLin),
+                    LabLineSeries(name: "3D 水平", color: LabPalette.accent, points: hde3d),
+                    LabLineSeries(name: "线性水平", color: LabPalette.inkSecondary, points: hdeLin),
                     LabLineSeries(name: "3D VDE", color: LabPalette.rightEye, points: vde3d),
                 ],
                 referenceLines: [(10, LabPalette.danger), (-10, LabPalette.danger), (0, LabPalette.hairlineStrong)],
@@ -901,10 +769,10 @@ struct LabDashboardView: View {
             }
 
             LabTimeSeriesChart(
-                title: "虹膜测距稳定性（33 ± 5 cm）",
+                title: String(format: "虹膜测距（%.0f ± %g cm）", target, tolerance),
                 unit: "cm",
                 series: [LabLineSeries(name: "距离", color: LabPalette.verified, points: dist)],
-                referenceLines: [(28, LabPalette.caution), (33, LabPalette.accent), (38, LabPalette.caution)]
+                referenceLines: [(target - tolerance, LabPalette.caution), (target, LabPalette.accent), (target + tolerance, LabPalette.caution)]
             )
             LabTimeSeriesChart(
                 title: "左右眼像素可见性对比度（遮盖拐点信号）",
@@ -1023,7 +891,7 @@ struct LabDashboardView: View {
                             .font(LabFont.microMono).foregroundColor(LabPalette.inkPrimary)
                         Spacer()
                         let dispHde = f.hde3dPrism ?? f.hdePrism
-                        Text(dispHde.map { String(format: "3D %+.1fΔ", $0.doubleValue) } ?? (f.rejectionReason ?? f.leftEmissionPhase.label))
+                        Text(dispHde.map { String(format: "水平 %+.1fΔ", $0.doubleValue) } ?? (f.rejectionReason ?? f.leftEmissionPhase.label))
                             .font(LabFont.microMono).foregroundColor(dispHde != nil ? LabPalette.accent : LabPalette.inkSecondary)
                     }
                     Text("d=\(String(format: "%.1f", f.distanceCm))cm · L:\(f.leftGlintSource.label) R:\(f.rightGlintSource.label) · 候选:\(f.leftCandidateCount)/\(f.rightCandidateCount)")
@@ -1073,7 +941,7 @@ struct LabHistoryView: View {
                                             .clipShape(Capsule())
                                     }
                                     Spacer()
-                                    Text(item.report.riskGrade.label).font(LabFont.microMono).foregroundColor(gradeColor(item.report.riskGrade))
+                                    Text(item.report.captureLabel).font(LabFont.microMono).foregroundColor(captureColor(item.report))
                                 }
                                 Text("\(item.report.config.codingScheme.label) · \(Int(item.report.config.searchRadiusFraction * 100))%R · \(item.report.validFrames)/\(item.report.totalFrames) 帧")
                                     .font(LabFont.microMono).foregroundColor(LabPalette.inkSecondary)
@@ -1197,7 +1065,9 @@ private func auditRow(_ label: String, _ value: String) -> some View {
     }
 }
 
-private func gradeColor(_ grade: LabRiskGrade) -> Color {
+private func captureColor(_ report: LabSessionReport) -> Color {
+    if report.guidedReport { return report.captureComplete ? LabPalette.verified : LabPalette.caution }
+    let grade = report.riskGrade
     switch grade {
     case .normal: return LabPalette.verified
     case .suspect: return LabPalette.caution

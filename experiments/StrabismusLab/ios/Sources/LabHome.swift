@@ -22,20 +22,20 @@ struct LabHome: View {
                 }
                 if store.cameraError != nil { LabCameraNotice() }
 
-                Button { store.openDatasetSetup() } label: {
+                Button { store.openQuickNear() } label: {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack {
                             Image(systemName: "viewfinder").font(LabFont.title)
                             Spacer()
-                            Text("33 cm  ·  2 × 10 s").font(LabFont.metricMono)
+                            Text("33 cm  ·  8 s").font(LabFont.metricMono)
                         }.foregroundColor(LabPalette.accent)
                         VStack(alignment: .leading, spacing: 7) {
-                            Text("内部采集").font(LabFont.title)
-                            Text("按需补灯、多位置与配对对照").font(LabFont.body)
+                            Text("看近采集").font(LabFont.title)
+                            Text("盯住一个小点，保持自然眨眼").font(LabFont.body)
                                 .foregroundColor(LabPalette.inkSecondary)
                         }
                         HStack {
-                            Text("选择采集模式")
+                            Text("准备测量")
                             Spacer()
                             Image(systemName: "arrow.right")
                         }.font(LabFont.section).foregroundColor(LabPalette.onAccent)
@@ -49,10 +49,13 @@ struct LabHome: View {
                     .overlay(RoundedRectangle(cornerRadius: 21).stroke(LabPalette.accent.opacity(0.35)))
                 }
                 VStack(spacing: 12) {
+                    row("内部采集", "多灯、按需补灯与配对实验", "square.grid.2x2", LabPalette.accent) {
+                        store.openDatasetSetup()
+                    }
                     row("台架实验", "模型眼、转角与光码对照", "scope", LabPalette.caution) {
                         store.openDatasetSetup(bench: true)
                     }
-                    row("临床采集", "流程试运行 · 近距、远距与遮盖", "cross.case", LabPalette.verified,
+                    row("临床采集", "流程试运行 · 看近与看远", "cross.case", LabPalette.verified,
                         store.openClinical)
                 }
                 VStack(spacing: 0) {
@@ -130,7 +133,7 @@ private struct LabAssistance: View {
             Button {
                 feedback.activateSession()
                 feedback.play(.confirm)
-                feedback.speak("请看中央小箭头，不要追随白光。")
+                feedback.speak("请看白灯中央的小蓝点，灯闪时继续看小点。")
             } label: {
                 Label("试听与测试触感", systemImage: "speaker.wave.2").frame(maxWidth: .infinity, minHeight: 48)
             }.background(LabPalette.accentSoft, in: RoundedRectangle(cornerRadius: 12))
@@ -150,20 +153,22 @@ struct ClinicalSetup: View {
                 Button(action: store.backToConsole) {
                     Image(systemName: "chevron.left").frame(width: 44, height: 44)
                 }.accessibilityLabel("回到首页")
-                Text("临床采集").font(LabFont.title)
+                Text(store.quickNear ? "看近采集" : "临床采集").font(LabFont.title)
                 Spacer()
-                Text("流程试运行").font(LabFont.caption).foregroundColor(LabPalette.caution)
+                Text(store.quickNear ? "33 cm · 8 秒" : "流程试运行").font(LabFont.caption).foregroundColor(LabPalette.caution)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if !store.cameraAuthorized { LabCameraNotice() }
-                    Text("手机全程距眼睛 33 cm。请先在 6 m 处布置远距视标。")
+                    Text(store.quickNear ? "竖放手机，双眼距屏幕约 33 cm。进入对准后，位置稳定就会自动开始。" :
+                         "手机全程距眼睛 33 cm。请先在 6 m 处布置远距视标。")
                         .font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
-                    VStack(alignment: .leading, spacing: 16) {
-                        step("01", "近距固视", "看屏幕中心靶 · 8 秒")
-                        step("02", "远距固视", "看 6 m 外视标 · 8 秒")
-                        step("03", "遮盖与去遮盖", "听提示完成左右眼遮盖")
-                    }.padding(16).background(LabPalette.surface, in: RoundedRectangle(cornerRadius: 16))
+                    if !store.quickNear {
+                        VStack(alignment: .leading, spacing: 16) {
+                            step("01", "近距固视", "看白灯中央的小蓝点 · 8 秒")
+                            step("02", "远距固视", "看 6 m 外视标 · 8 秒")
+                        }.padding(16).background(LabPalette.surface, in: RoundedRectangle(cornerRadius: 16))
+                    }
                     Text("受试者编号").font(LabFont.section)
                     TextField("匿名编号", text: Binding(get: { store.config.subjectId },
                         set: { v in store.updateConfig { copyConfig($0, subjectId: v) } }))
@@ -172,15 +177,24 @@ struct ClinicalSetup: View {
                         set: { v in store.updateConfig { copyConfig($0, glassesState: v) } })) {
                         ForEach(["裸眼", "框架眼镜", "隐形眼镜"], id: \.self) { Text($0).tag($0) }
                     }.pickerStyle(.segmented)
-                    TextField("参考检查与备注（选填）", text: Binding(get: { store.config.clinicalNote },
+                    Toggle("加做遮盖对照（可选）", isOn: Binding(
+                        get: { store.config.includeCover },
+                        set: { flag in store.updateConfig { copyConfig($0, includeCover: flag) } }
+                    )).font(LabFont.body)
+                    if store.config.includeCover {
+                        Text("请准备不透光的小卡片，按语音遮住右眼、移开，再换左眼。")
+                            .font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+                    }
+                    TextField(store.quickNear ? "眼镜编号或备注（选填）" : "参考检查与备注（选填）", text: Binding(get: { store.config.clinicalNote },
                         set: { v in store.updateConfig { copyConfig($0, clinicalNote: v) } }))
                         .textFieldStyle(.roundedBorder)
                     LabFeedbackControlBar(feedback: store.feedback)
-                    Text("自动保存视频与测量报告。正式采集方案尚未冻结。")
+                    Text("本机保存报告、诊断视频与灰度眼区，仅供研究。")
                         .font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
                 }
             }.scrollDismissesKeyboard(.interactively)
-            let ready = store.cameraAuthorized && !store.config.subjectId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let ready = store.cameraAuthorized && store.cameraError == nil &&
+                !store.config.subjectId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             Button(action: store.startCapture) {
                 Label("进入对准", systemImage: "viewfinder").font(LabFont.section)
                     .foregroundColor(LabPalette.onAccent).frame(maxWidth: .infinity, minHeight: 52)

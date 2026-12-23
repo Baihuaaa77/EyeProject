@@ -90,6 +90,28 @@ object CornealCodePtmfAnalyzer {
         fps: Int = 30,
         cornealRadiusMm: Double = 7.8,
         lagPriorSec: Double? = null,
+    ): Pair<CornealCodeV8Result?, CornealCodeV8Result?> = analyzeWindow(
+        leftFrames, rightFrames, displayEvents, startHostTimeSec, durationSec, chipSec,
+        scheme, stimulusDiameterMm, searchRadiusFraction, fps, cornealRadiusMm, lagPriorSec,
+        leftRegistered = false, rightRegistered = false,
+    )
+
+    /** 只有成功配准的眼才固定空间探针，旧协议保留原搜索方式。 */
+    internal fun analyzeWindow(
+        leftFrames: List<GlintObservationFrame>,
+        rightFrames: List<GlintObservationFrame>,
+        displayEvents: List<LabDisplayEvent>,
+        startHostTimeSec: Double,
+        durationSec: Double,
+        chipSec: Double,
+        scheme: LabCodingScheme,
+        stimulusDiameterMm: Double,
+        searchRadiusFraction: Float = 0.80f,
+        fps: Int = 30,
+        cornealRadiusMm: Double = 7.8,
+        lagPriorSec: Double? = null,
+        leftRegistered: Boolean,
+        rightRegistered: Boolean,
     ): Pair<CornealCodeV8Result?, CornealCodeV8Result?> {
         val sortedEvents = displayEvents
             .filter { it.hostTimeSec.isFinite() && it.code.isFinite() && it.chip >= 0 }
@@ -193,10 +215,11 @@ object CornealCodePtmfAnalyzer {
             (3..8).map { it / 60.0 } // 50..133 ms，覆盖移动端屏幕-前摄物理管线延迟
         }
 
-        fun findTrainAnchor(prep: List<PreparedFrame>, lagSec: Double): TrainAnchor? {
+        fun findTrainAnchor(prep: List<PreparedFrame>, lagSec: Double, registered: Boolean): TrainAnchor? {
             val trainFrames = prep.filter {
-                it.obs.visible && it.obs.eyeOpen &&
-                    (it.obs.hostTimeSec - startHostTimeSec) in 0.15..halfDur
+                val elapsed = it.obs.hostTimeSec - startHostTimeSec
+                it.obs.visible && it.obs.eyeOpen && elapsed >= .15 &&
+                    (elapsed < halfDur || (!registered && elapsed == halfDur))
             }
             if (trainFrames.size < 16) return null
             val onSum = FloatArray(n * n)
@@ -233,7 +256,9 @@ object CornealCodePtmfAnalyzer {
             // 仅在前半段（零留出泄漏）抽取 Top-5 空间分离局部极大值，并用前半段 m-序列时域相关甄别真映光 vs 镜框/眼睑漂移弧
             val work = dog.copyOf()
             val nmsR = max(4, (0.16 * rPx).roundToInt())
-            val candProbeR = max(2, (0.11 * rPx).roundToInt())
+            // 光流已经抵消平移后，对固定位置的带通响应验码。继续取邻域最大值会追到镜片亮边。
+            // DoG 本身已做空间积分，仍与独立的同心核差分共同评分。
+            val candProbeR = if (registered) 0 else max(2, (0.11 * rPx).roundToInt())
             val trainOffDog = dogBandpass(offMean, n, sigmaInner, sigmaOuter)
             val yTrain = trainFrames.map { lookupCode(it.obs.hostTimeSec - lagSec, 0) }
 
@@ -355,8 +380,8 @@ object CornealCodePtmfAnalyzer {
         var bestLeftAnchor: TrainAnchor? = null
         var bestRightAnchor: TrainAnchor? = null
         for (lag in lagGrid) {
-            val la = findTrainAnchor(lPrep, lag)
-            val ra = findTrainAnchor(rPrep, lag)
+            val la = findTrainAnchor(lPrep, lag, leftRegistered)
+            val ra = findTrainAnchor(rPrep, lag, rightRegistered)
             val lScore = if (la != null) min(la.snr, 35.0) * (0.35 + 0.65 * max(0.0, la.trainR)) else 0.0
             val rScore = if (ra != null) min(ra.snr, 35.0) * (0.35 + 0.65 * max(0.0, ra.trainR)) else 0.0
             val score = lScore + rScore
@@ -392,6 +417,7 @@ object CornealCodePtmfAnalyzer {
                 )
             }
 
+            val registered = if (eye == "LEFT") leftRegistered else rightRegistered
             val probeR = max(2, (0.11 * rPx).roundToInt())
             val ax = trainAnchor.anchorPx.roundToInt().coerceIn(1, n - 2)
             val ay = trainAnchor.anchorPy.roundToInt().coerceIn(1, n - 2)
@@ -412,7 +438,7 @@ object CornealCodePtmfAnalyzer {
                 diffDog = trainAnchor.diffDog,
                 n = n,
                 rPx = rPx,
-                probeRadiusPx = probeR,
+                probeRadiusPx = if (registered) 0 else probeR,
             )
 
             val openPrep = prep.filter { it.obs.visible && it.obs.eyeOpen }
@@ -582,7 +608,7 @@ object CornealCodePtmfAnalyzer {
                         diffDog = trainAnchor.diffDog,
                         n = n,
                         rPx = rPx,
-                        probeRadiusPx = probeR,
+                        probeRadiusPx = if (registered) 0 else probeR,
                     )
                     val (cMax, cCore) = extractWaveforms(cReg)
                     val xCandMax = winsorizeMad(teIndices.map { cMax[it] })

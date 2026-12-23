@@ -88,7 +88,15 @@ object StrabismusLabReplay {
         leftAnchor: Point2f?,
         rightAnchor: Point2f?,
     ): LabStageReplayResult? {
-        val stageRows = report.frames.filter { it.stage == stage && it.rejectionReason != RETRIED_STAGE }
+        val research = report.algorithmVersion == RESEARCH_VERSION
+        val accepted = report.attempts.lastOrNull { it.stage == stage && it.accepted }
+        if (research && stage.usesOpticalStimulus && accepted == null) return null
+        val offset = accepted?.windows?.firstOrNull { it.mode == accepted.selectedMode }?.offsetMs ?: 0L
+        val activeStart = (accepted?.startMs ?: 0L) + offset
+        val stageRows = report.frames.filter {
+            it.stage == stage && it.rejectionReason != RETRIED_STAGE &&
+                (!research || it.timestampMs >= activeStart)
+        }
         if (stageRows.isEmpty()) return null
 
         val medFps = report.medianFps.takeIf { it.isFinite() && it > 1.0 } ?: 30.0
@@ -111,10 +119,11 @@ object StrabismusLabReplay {
         val stageEvents = report.displayEvents
             .filter { it.stage == stage && it.hostTimeSec >= (report.auditMeta.stageStartTimesSec[stage.name] ?: 0.0) }
             .map { it.toDisplayEvent() }
-        val startSec = report.auditMeta.stageStartTimesSec[stage.name]
+        val originalStart = report.auditMeta.stageStartTimesSec[stage.name]
             ?: stageEvents.firstOrNull()?.hostTimeSec
             ?: (stageRows.first().timestampMs / 1000.0)
-        val durSec = report.auditMeta.stageDurationsSec[stage.name]
+        val startSec = originalStart + offset / 1000.0
+        val durSec = report.auditMeta.stageDurationsSec[stage.name]?.minus(offset / 1000.0)
             ?: max(0.5, stageRows.last().timestampMs / 1000.0 - startSec)
 
         var leftRes: CornealCodeV8Result? = null
@@ -211,7 +220,7 @@ object StrabismusLabReplay {
             stage = stage,
             leftCode = leftRes,
             rightCode = rightRes,
-            metrics = if (report.algorithmVersion !in setOf("lab-vergence-m15-v1", "lab-vergence-m15-v2") || metrics == null) metrics else {
+            metrics = if (report.algorithmVersion !in setOf("lab-vergence-m15-v1", "lab-vergence-m15-v2", RESEARCH_VERSION) || metrics == null) metrics else {
                 val l = report.leftZeroPrism
                 val r = report.rightZeroPrism
                 val zero = if (report.coverCodeVerified && l != null && r != null)
@@ -287,13 +296,13 @@ object StrabismusLabReplay {
             f.rightIrisX != null && f.rightIrisY != null && f.rightIrisDiameterPx != null
         ) {
             CornealOptics3D.solveBinocular(
-                leftIrisX = f.leftIrisX.toDouble(),
-                leftIrisY = f.leftIrisY.toDouble(),
+                leftIrisX = f.leftIrisX.toDouble() + (f.leftCenterAdjustment?.let { it.flowX + it.limbX } ?: 0.0),
+                leftIrisY = f.leftIrisY.toDouble() + (f.leftCenterAdjustment?.let { it.flowY + it.limbY } ?: 0.0),
                 leftGlintX = f.leftGlintX.toDouble(),
                 leftGlintY = f.leftGlintY.toDouble(),
                 leftIrisDiameterPx = f.leftIrisDiameterPx.toDouble(),
-                rightIrisX = f.rightIrisX.toDouble(),
-                rightIrisY = f.rightIrisY.toDouble(),
+                rightIrisX = f.rightIrisX.toDouble() + (f.rightCenterAdjustment?.let { it.flowX + it.limbX } ?: 0.0),
+                rightIrisY = f.rightIrisY.toDouble() + (f.rightCenterAdjustment?.let { it.flowY + it.limbY } ?: 0.0),
                 rightGlintX = f.rightGlintX.toDouble(),
                 rightGlintY = f.rightGlintY.toDouble(),
                 rightIrisDiameterPx = f.rightIrisDiameterPx.toDouble(),

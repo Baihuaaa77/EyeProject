@@ -14,8 +14,18 @@ import java.util.Locale
 class LabAndroidFeedback(context: Context) {
     enum class Cue { START, PHASE, CONFIRM, TICK, COUNT, WARNING, COMPLETE }
 
-    var voiceEnabled: Boolean = true
-    var soundHapticsEnabled: Boolean = true
+    private val prefs = context.getSharedPreferences("lab_assistance", Context.MODE_PRIVATE)
+    var voiceEnabled: Boolean = prefs.getBoolean("voice", true)
+        set(value) {
+            field = value
+            if (!value) stopSpeech()
+            prefs.edit().putBoolean("voice", value).apply()
+        }
+    var soundHapticsEnabled: Boolean = prefs.getBoolean("cues", true)
+        set(value) {
+            field = value
+            prefs.edit().putBoolean("cues", value).apply()
+        }
 
     private var ttsReady = false
     private var pendingSpeech: String? = null

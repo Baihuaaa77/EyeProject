@@ -281,6 +281,10 @@ data class LabFrameLog(
     /** 本帧曝光时长（秒）及来源标记。 */
     val exposureSec: Double? = null,
     val exposureSource: String = "FPS_APPROX",
+    val leftCenterAdjustment: LabCenterAdjustment? = null,
+    val rightCenterAdjustment: LabCenterAdjustment? = null,
+    /** 被重测替换的帧仍保留初始剔除原因，避免只剩统一的重测标签。 */
+    val originalRejection: String? = null,
 )
 
 @Serializable
@@ -418,7 +422,33 @@ data class LabSessionReport(
     val validFrames: Int = 0,
     val frames: List<LabFrameLog> = emptyList(),
     val displayEvents: List<LabDisplayEventRecord> = emptyList(),
+    val attempts: List<LabStageAttempt> = emptyList(),
 ) {
+    // 把采集完整性和风险判读分开。没有单眼零位时，保留原始聚散量，不要求做遮盖。
+    val guidedReport: Boolean get() = algorithmVersion == RESEARCH_VERSION
+    val captureComplete: Boolean get() = sessionStatus == LabSessionStatus.COMPLETED &&
+        (!config.includeNear || nearMetrics != null) && (!config.includeFar || farMetrics != null) &&
+        (!config.includeCover || attempts.any { it.stage == LabStage.COVER_TEST && it.accepted })
+    val captureLabel: String get() = when {
+        !guidedReport -> riskGrade.label
+        sessionStatus == LabSessionStatus.CANCELLED -> "已取消"
+        captureComplete -> "采集完成"
+        nearMetrics != null || farMetrics != null -> "部分完成"
+        else -> "未通过"
+    }
+    val captureDetail: String get() {
+        val near = attempts.lastOrNull { it.stage == LabStage.NEAR_FIXATION && it.accepted }
+        val source = when (near?.selectedMode) {
+            LabNearAnalysis.TAIL -> "看近后 6 秒配准"
+            LabNearAnalysis.FLOW -> "看近全段配准"
+            LabNearAnalysis.FULL -> "看近全段"
+            else -> null
+        }
+        val retryCount = attempts.count { it.number > 1 && it.firstFrame != null }
+        val suffix = if (retryCount > 0) " · 重试 ${retryCount} 次" else ""
+        return (source ?: "共 ${totalFrames} 帧") + suffix
+    }
+
     fun toJson(pretty: Boolean = true): String {
         val codec = Json { prettyPrint = pretty; encodeDefaults = true; ignoreUnknownKeys = true }
         return codec.encodeToString(this)

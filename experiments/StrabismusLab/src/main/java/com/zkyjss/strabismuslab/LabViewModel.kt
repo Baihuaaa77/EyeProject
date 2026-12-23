@@ -25,7 +25,32 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
 
+enum class LabWorkspace(val title: String, val detail: String) {
+    INTERNAL("内部采集", "近距 8 秒 · 编码、常亮与暗场"),
+    BENCH("台架实验", "单灯时序与曝光核验"),
+    CLINICAL("临床采集", "流程试运行 · 看近与看远，遮盖可选"),
+    CUSTOM("自定义协议", "光学参数与阶段设置");
+
+    fun preset(base: LabProtocolConfig): LabProtocolConfig {
+        if (this == CUSTOM) return base
+        return LabProtocolConfig(
+            subjectId = if (this == BENCH) "BENCH-01" else base.subjectId,
+            glassesState = if (this == BENCH) "台架" else base.glassesState,
+            lightingCondition = if (this == BENCH) "台架" else base.lightingCondition,
+            targetDistanceCm = 33f,
+            distanceToleranceCm = if (this == INTERNAL) 3f else 2f,
+            autoStartWhenReady = this == INTERNAL,
+            includeNear = true,
+            includeFar = this == CLINICAL,
+            includeCover = false,
+            includePursuit = false,
+            reactionBufferMs = if (this == BENCH) 0L else 500L,
+        )
+    }
+}
+
 enum class LabDestination {
+    HOME,
     CONSOLE,
     CAPTURE,
     DASHBOARD,
@@ -33,8 +58,9 @@ enum class LabDestination {
 }
 
 data class LabAppUiState(
-    val destination: LabDestination = LabDestination.CONSOLE,
-    val config: LabProtocolConfig = LabProtocolConfig(),
+    val destination: LabDestination = LabDestination.HOME,
+    val workspace: LabWorkspace = LabWorkspace.INTERNAL,
+    val config: LabProtocolConfig = LabProtocolConfig(targetDistanceCm = 33f, includeCover = false),
     val showPreviewOverlay: Boolean = true,
     val activeReport: LabSessionReport? = null,
     val history: List<LabSessionEntry> = emptyList(),
@@ -99,7 +125,14 @@ class LabViewModel(application: Application) : AndroidViewModel(application) {
                     exposureLocked = item.exposureLocked,
                     droppedSincePrev = droppedSincePrev,
                 )
-                val completed = engine.onFrameWithAudit(frame, camIntrinsics, nowMs, captureMeta)
+                if (_ui.value.analyzing) continue
+                val completed = synchronized(engine) {
+                    if (_ui.value.analyzing) return@synchronized null
+                    if (engine.analysisDue(nowMs)) _ui.update { it.copy(analyzing = true) }
+                    val report = engine.onFrameWithAudit(frame, camIntrinsics, nowMs, captureMeta)
+                    if (report != null || _ui.value.analyzing) _ui.update { it.copy(analyzing = report != null) }
+                    report
+                }
                 if (completed != null) {
                     handleCompleted(completed)
                 }
@@ -123,7 +156,7 @@ class LabViewModel(application: Application) : AndroidViewModel(application) {
     fun updateConfig(transform: (LabProtocolConfig) -> LabProtocolConfig) {
         _ui.update { cur ->
             val updated = transform(cur.config)
-            engine.updatePreviewConfig(updated)
+            synchronized(engine) { engine.updatePreviewConfig(updated) }
             cur.copy(config = updated)
         }
     }
@@ -133,51 +166,96 @@ class LabViewModel(application: Application) : AndroidViewModel(application) {
     fun setChipDurationMs(ms: Long) = updateConfig { it.copy(chipDurationMs = ms.coerceIn(125L, 500L)) }
     fun setPreviewOverlay(enabled: Boolean) { _ui.update { it.copy(showPreviewOverlay = enabled) } }
 
+    private val configs = mutableMapOf<LabWorkspace, LabProtocolConfig>()
+
+    fun openWorkspace(workspace: LabWorkspace) {
+        val cfg = configs[workspace] ?: workspace.preset(LabProtocolConfig(targetDistanceCm = 33f, includeCover = false))
+        synchronized(engine) { engine.updatePreviewConfig(cfg) }
+        _ui.update {
+            it.copy(destination = LabDestination.CONSOLE, config = cfg, workspace = workspace,
+                cameraError = null, statusBanner = null)
+        }
+    }
+
+    fun backHome() {
+        val state = _ui.value
+        if (state.destination == LabDestination.CONSOLE) configs[state.workspace] = state.config
+        synchronized(engine) { engine.resetToIdle() }
+        _ui.update { it.copy(destination = LabDestination.HOME, statusBanner = null) }
+    }
+
+    private var benchEndMs: Long? = null
+
     fun startCapture() {
+        benchEndMs = null
         val cfg = _ui.value.config
         if (cfg.activeStages.isEmpty()) {
             _ui.update { it.copy(statusBanner = "请至少启用一个测试阶段") }
             return
         }
-        engine.startGuidedSession(cfg, SystemClock.elapsedRealtime())
+        configs[_ui.value.workspace] = cfg
+        synchronized(engine) {
+            if (_ui.value.workspace == LabWorkspace.BENCH) {
+                engine.startSession(cfg, SystemClock.elapsedRealtime())
+            } else {
+                engine.startResearchSession(cfg, SystemClock.elapsedRealtime())
+            }
+        }
         _ui.update { it.copy(destination = LabDestination.CAPTURE, statusBanner = null, activeReport = null) }
     }
 
-    fun onDisplayFrameTick(screenBrightness: Double): Pair<Float, Double> =
-        engine.recordDisplayTick(SystemClock.elapsedRealtime(), screenBrightness)
+    fun onDisplayFrameTick(screenBrightness: Double): Pair<Float, Double> {
+        if (_ui.value.analyzing) return 0f to -1.0
+        return synchronized(engine) {
+            val now = SystemClock.elapsedRealtime()
+            val state = live.value
+            if (_ui.value.analyzing || state.stage == LabStage.COMPLETED || state.stage == LabStage.IDLE ||
+                (benchEndMs?.let { now >= it } == true)) 0f to -1.0 else engine.recordDisplayTick(now, screenBrightness)
+        }
+    }
 
     fun confirmStageReady() {
-        engine.confirmStageReady(SystemClock.elapsedRealtime())
+        val now = SystemClock.elapsedRealtime()
+        val current = ui.value
+        if (current.workspace == LabWorkspace.BENCH && live.value.stageWaitingConfirm) {
+            benchEndMs = now + current.config.nearDurationSec * 1_000L + current.config.reactionBufferMs
+        }
+        synchronized(engine) { if (!_ui.value.analyzing) engine.confirmStageReady(now) }
     }
 
     fun confirmFarReady() = confirmStageReady()
 
     fun manualAdvanceCover() {
-        engine.manualAdvanceCover(SystemClock.elapsedRealtime())
+        synchronized(engine) { if (!_ui.value.analyzing) engine.manualAdvanceCover(SystemClock.elapsedRealtime()) }
         if (live.value.stage == LabStage.COMPLETED) {
             finishEarlyAndAnalyze()
         }
     }
 
     fun skipStage() {
-        engine.skipCurrentStage(SystemClock.elapsedRealtime())
+        synchronized(engine) { if (!_ui.value.analyzing) engine.skipCurrentStage(SystemClock.elapsedRealtime()) }
         if (live.value.stage == LabStage.COMPLETED) {
             finishEarlyAndAnalyze()
         }
     }
 
     fun finishEarlyAndAnalyze() {
-        if (_ui.value.analyzing) return
-        _ui.update { it.copy(analyzing = true) }
+        synchronized(engine) {
+            if (_ui.value.analyzing) return
+            _ui.update { it.copy(analyzing = true) }
+        }
         viewModelScope.launch(Dispatchers.Default) {
-            val report = engine.stopAndBuildReport(SystemClock.elapsedRealtime())
+            val report = synchronized(engine) { engine.stopAndBuildReport(SystemClock.elapsedRealtime()) }
             handleCompleted(report)
         }
     }
 
     fun cancelCapture() {
         val nowMs = SystemClock.elapsedRealtime()
-        val cancelled = engine.cancelAndBuildReport(nowMs, "USER_CANCELLED")
+        val cancelled = synchronized(engine) {
+            if (_ui.value.analyzing) return
+            engine.cancelAndBuildReport(nowMs, "USER_CANCELLED")
+        }
         _ui.update { it.copy(destination = LabDestination.CONSOLE, analyzing = false) }
         if (cancelled != null) {
             viewModelScope.launch(Dispatchers.IO) {
@@ -205,7 +283,7 @@ class LabViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun backToConsole() {
-        engine.resetToIdle()
+        synchronized(engine) { engine.resetToIdle() }
         _ui.update { it.copy(destination = LabDestination.CONSOLE) }
     }
 

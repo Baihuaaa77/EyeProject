@@ -128,6 +128,7 @@ final class StrabismusLabVideoRecorder {
     private var sourceWidth = 0
     private var sourceHeight = 0
     private var stamps: [RecordedFrameStamp] = []
+    private var checkpointCount = 0
 
     private struct PendingFrame {
         let buffer: CVPixelBuffer
@@ -162,6 +163,7 @@ final class StrabismusLabVideoRecorder {
             self.sourceWidth = 0
             self.sourceHeight = 0
             self.stamps.removeAll(keepingCapacity: true)
+            self.checkpointCount = 0
         }
     }
 
@@ -282,12 +284,21 @@ final class StrabismusLabVideoRecorder {
                 rightCandidates: item.rightCandidates,
                 telemetry: item.telemetry
             ))
+            if !highQualityDatasetMode, stamps.count - checkpointCount >= 30, let dir = sessionDirectory {
+                // 录制中每约一秒单独追加帧表，正常结束再原子写入完整版本。
+                let url = dir.appendingPathComponent("video_frames.jsonl")
+                let saved = Self.writeVideoFramesJsonl(stamps: Array(stamps[checkpointCount...]),
+                    sourceWidth: sourceWidth, sourceHeight: sourceHeight, videoWidth: videoWidth,
+                    videoHeight: videoHeight, to: url, offset: checkpointCount)
+                if saved { checkpointCount = stamps.count }
+            }
         }
     }
 
     private func setupWriter(url: URL, width: Int, height: Int) -> Bool {
         do {
             let w = try AVAssetWriter(outputURL: url, fileType: .mp4)
+            if !highQualityDatasetMode { w.movieFragmentInterval = CMTime(value: 1, timescale: 1) }
             let bitrate = highQualityDatasetMode ? 14_000_000 : 6_500_000
             let keyFrameInterval = highQualityDatasetMode ? 15 : 30
             let settings: [String: Any] = [
@@ -391,14 +402,16 @@ final class StrabismusLabVideoRecorder {
         }
     }
 
+    @discardableResult
     private static func writeVideoFramesJsonl(
         stamps: [RecordedFrameStamp],
         sourceWidth: Int,
         sourceHeight: Int,
         videoWidth: Int,
         videoHeight: Int,
-        to url: URL
-    ) {
+        to url: URL,
+        offset: Int = 0
+    ) -> Bool {
         func num(_ v: Float?) -> String {
             guard let v = v, v.isFinite else { return "null" }
             return String(format: "%.4f", v)
@@ -425,12 +438,22 @@ final class StrabismusLabVideoRecorder {
         for (idx, s) in stamps.enumerated() {
             let t = s.telemetry
             let line = """
-            {"videoFrameIndex":\(idx),"ptsMs":\(s.ptsMs),"engineFrameIndex":\(s.frameIndex),"stage":\(snum(t?.stage)),"hostTimeMs":\(inum(t?.hostTimeMs)),"sourceTimestampMs":\(inum(t?.sourceTimestampMs)),"exposureSec":\(dnum(t?.exposureSec)),"exposureLocked":\((t?.exposureLocked ?? false) ? "true" : "false"),"distanceCm":\(num(t?.distanceCm)),"rawDistanceCm":\(num(t?.rawDistanceCm)),"trueDepthCm":\(num(t?.trueDepthCm)),"distanceSource":\(snum(t?.distanceSource)),"fps":\(num(t?.fps)),"sourceWidth":\(sourceWidth),"sourceHeight":\(sourceHeight),"videoWidth":\(videoWidth),"videoHeight":\(videoHeight),"yawDeg":\(num(t?.yawDeg)),"pitchDeg":\(num(t?.pitchDeg)),"rollDeg":\(num(t?.rollDeg)),"leftIrisX":\(num(t?.leftIrisX)),"leftIrisY":\(num(t?.leftIrisY)),"leftIrisDiameterPx":\(num(t?.leftIrisDiameterPx)),"rightIrisX":\(num(t?.rightIrisX)),"rightIrisY":\(num(t?.rightIrisY)),"rightIrisDiameterPx":\(num(t?.rightIrisDiameterPx)),"stimulusIntensity":\(num(t?.stimulusIntensity)),"stimulusCode":\(dnum(t?.stimulusCode)),"activeLightSlot":\(intOpt(t?.activeLightSlot)),"activeLightOffsetXMm":\(dnum(t?.activeLightOffsetXMm)),"activeLightOffsetYMm":\(dnum(t?.activeLightOffsetYMm))}
+            {"videoFrameIndex":\(idx + offset),"ptsMs":\(s.ptsMs),"engineFrameIndex":\(s.frameIndex),"stage":\(snum(t?.stage)),"hostTimeMs":\(inum(t?.hostTimeMs)),"sourceTimestampMs":\(inum(t?.sourceTimestampMs)),"exposureSec":\(dnum(t?.exposureSec)),"exposureLocked":\((t?.exposureLocked ?? false) ? "true" : "false"),"distanceCm":\(num(t?.distanceCm)),"rawDistanceCm":\(num(t?.rawDistanceCm)),"trueDepthCm":\(num(t?.trueDepthCm)),"distanceSource":\(snum(t?.distanceSource)),"fps":\(num(t?.fps)),"sourceWidth":\(sourceWidth),"sourceHeight":\(sourceHeight),"videoWidth":\(videoWidth),"videoHeight":\(videoHeight),"yawDeg":\(num(t?.yawDeg)),"pitchDeg":\(num(t?.pitchDeg)),"rollDeg":\(num(t?.rollDeg)),"leftIrisX":\(num(t?.leftIrisX)),"leftIrisY":\(num(t?.leftIrisY)),"leftIrisDiameterPx":\(num(t?.leftIrisDiameterPx)),"rightIrisX":\(num(t?.rightIrisX)),"rightIrisY":\(num(t?.rightIrisY)),"rightIrisDiameterPx":\(num(t?.rightIrisDiameterPx)),"stimulusIntensity":\(num(t?.stimulusIntensity)),"stimulusCode":\(dnum(t?.stimulusCode)),"activeLightSlot":\(intOpt(t?.activeLightSlot)),"activeLightOffsetXMm":\(dnum(t?.activeLightOffsetXMm)),"activeLightOffsetYMm":\(dnum(t?.activeLightOffsetYMm))}
             """
             lines.append(line)
         }
         let body = lines.joined(separator: "\n") + (lines.isEmpty ? "" : "\n")
-        try? body.write(to: url, atomically: true, encoding: .utf8)
+        do {
+            if offset == 0 {
+                try body.write(to: url, atomically: true, encoding: .utf8)
+            } else {
+                let file = try FileHandle(forWritingTo: url)
+                defer { try? file.close() }
+                try file.seekToEnd()
+                try file.write(contentsOf: Data(body.utf8))
+            }
+            return true
+        } catch { return false }
     }
 
     /// 结束原始视频封箱，随后离线渲染 1280×720 四联科研拼接视频 `annotated.mp4`。
@@ -438,8 +461,9 @@ final class StrabismusLabVideoRecorder {
     func finishAndRenderAnnotated(
         report: LabSessionReport,
         directory: URL,
+        initialStatus: LabCaptureStatus,
         onProgress: @escaping (Double) -> Void,
-        completion: @escaping (URL?, URL?) -> Void
+        completion: @escaping (URL?, URL?, LabCaptureStatus) -> Void
     ) {
         lock.lock()
         active = false
@@ -471,25 +495,31 @@ final class StrabismusLabVideoRecorder {
             }
         }
 
-        queue.async { [weak self] in
+        queue.async { [self] in
             defer { endBg() }
-            guard let self = self else {
-                DispatchQueue.main.async { completion(nil, nil) }
-                return
-            }
-            if let lastPending = lastPending {
-                self.encodeFrame(lastPending)
-            }
-            guard let rawURL = self.outputURL, let w = self.writer, let inp = self.input else {
-                DispatchQueue.main.async { completion(nil, nil) }
-                return
-            }
+            var status = initialStatus
+            if let lastPending = lastPending { self.encodeFrame(lastPending) }
             let capturedStamps = self.stamps
             let srcW = self.sourceWidth > 0 ? self.sourceWidth : Int(report.sourceWidth)
             let srcH = self.sourceHeight > 0 ? self.sourceHeight : Int(report.sourceHeight)
             let vidW = self.videoWidth
             let vidH = self.videoHeight
-
+            // 先写引擎帧与编码帧的映射。MP4 封装失败也能独立找回亮暗眼区。
+            status.indexedFrames = capturedStamps.count
+            status.indexComplete = !capturedStamps.isEmpty && Self.writeVideoFramesJsonl(
+                stamps: capturedStamps, sourceWidth: srcW, sourceHeight: srcH,
+                videoWidth: vidW, videoHeight: vidH, to: directory.appendingPathComponent("video_frames.jsonl"))
+            if !status.indexComplete { status.errors.append("index") }
+            status.write(in: directory)
+            guard let rawURL = self.outputURL, let w = self.writer, let inp = self.input,
+                  w.status == .writing, !capturedStamps.isEmpty else {
+                status.errors.append(self.writer?.error?.localizedDescription ?? "no_video_frames")
+                status.finished = true
+                status.write(in: directory)
+                let failed = status
+                DispatchQueue.main.async { completion(nil, nil, failed) }
+                return
+            }
             inp.markAsFinished()
             let sema = DispatchSemaphore(value: 0)
             w.finishWriting { sema.signal() }
@@ -502,20 +532,17 @@ final class StrabismusLabVideoRecorder {
             self.sessionDirectory = nil
             self.stamps.removeAll()
 
-            guard ok, FileManager.default.fileExists(atPath: rawURL.path) else {
-                DispatchQueue.main.async { completion(nil, nil) }
+            guard ok, FileManager.default.fileExists(atPath: rawURL.path),
+                  !AVURLAsset(url: rawURL).tracks(withMediaType: .video).isEmpty else {
+                status.errors.append(w.error?.localizedDescription ?? "raw_video")
+                status.finished = true
+                status.write(in: directory)
+                let failed = status
+                DispatchQueue.main.async { completion(nil, nil, failed) }
                 return
             }
-
-            // P0-1：主流程同步落盘与 original.mp4 解码帧 1:1 绑定的精确帧映射表，保证离线消融零丢帧错位
-            Self.writeVideoFramesJsonl(
-                stamps: capturedStamps,
-                sourceWidth: srcW,
-                sourceHeight: srcH,
-                videoWidth: vidW,
-                videoHeight: vidH,
-                to: directory.appendingPathComponent("video_frames.jsonl")
-            )
+            status.rawComplete = true
+            status.write(in: directory)
 
             let annotatedURL = directory.appendingPathComponent("annotated.mp4")
             let tmpURL = directory.appendingPathComponent("annotated.tmp.mp4")
@@ -538,8 +565,14 @@ final class StrabismusLabVideoRecorder {
             } else {
                 try? FileManager.default.removeItem(at: tmpURL)
             }
+            status.annotatedComplete = finalAnnotated != nil
+            if finalAnnotated == nil { status.errors.append("annotation") }
+            status.finished = true
+            status.write(in: directory)
+            let finalStatus = status
+            let result = finalAnnotated
             DispatchQueue.main.async {
-                completion(rawURL, finalAnnotated)
+                completion(rawURL, result, finalStatus)
             }
         }
     }
@@ -607,6 +640,7 @@ final class StrabismusLabVideoRecorder {
 
         let totalCount = max(1, stamps.count)
         var frameIdx = 0
+        var encoded = 0
 
         while true {
             var keepGoing = true
@@ -678,7 +712,7 @@ final class StrabismusLabVideoRecorder {
                             coverEvents: coverEvents,
                             colorSpace: colorSpace
                         )
-                        adaptor.append(dstBuf, withPresentationTime: pts)
+                        if adaptor.append(dstBuf, withPresentationTime: pts) { encoded += 1 }
                     }
                 }
 
@@ -691,6 +725,10 @@ final class StrabismusLabVideoRecorder {
             if !keepGoing { break }
         }
 
+        guard reader.status == .completed, writer.status == .writing, encoded == stamps.count else {
+            if writer.status == .writing { writer.cancelWriting() }
+            return false
+        }
         writeInput.markAsFinished()
         let sema = DispatchSemaphore(value: 0)
         writer.finishWriting { sema.signal() }
@@ -1014,7 +1052,7 @@ final class StrabismusLabVideoRecorder {
             let v3dStr = f.vde3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—"
             let linStr = f.hdePrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—"
             let rollStr = f.rollCorrectionDeg.map { String(format: "%+.1f°", $0.doubleValue) } ?? "—"
-            drawText("3D 水平 HDE（抵消 κ 角）", at: CGPoint(x: 960, y: 406), color: colSub, size: 12)
+            drawText("3D 水平不对称量（未校准）", at: CGPoint(x: 960, y: 406), color: colSub, size: 12)
             drawText(hde3dStr, at: CGPoint(x: 960, y: 424), color: colCyan, size: 28, bold: true, mono: true)
             drawText("3D VDE \(v3dStr)  ·  线性 \(linStr)", at: CGPoint(x: 960, y: 462), color: colInk, size: 13, mono: true)
             drawText("Roll 旋正：\(rollStr)", at: CGPoint(x: 960, y: 484), color: colSub, size: 12, mono: true)
