@@ -126,3 +126,4 @@
 - 2026-12-25：加入 `ScreeningSessionContext`、有界逐帧处理和 Android/iOS 轻量检查点，补充会话上下文测试。
 - 2026-12-25：新增 [`docs/AGENT_CONTEXT.md`](docs/AGENT_CONTEXT.md)，规定 agent 接手顺序、事实来源、实验记录和交接模板。
 - 2026-12-25：本地 `python scripts/ios/check_project.py`、共享 `ScreeningSessionContextTest`（2/2）和 `RuleRevisionTest`（31/31）通过；工作流 Run `#202` 对应提交 `75f3df79`，共用 JVM 回归通过，Android 原有功能回归以 exit code 1 结束，iOS job 当时仍在排队。未取得完整 Gradle 日志前，不把 Android 失败归因于业务代码，也不把旧 IPA 当作本轮产物。
+- 2026-12-25：Run `#203` 对应提交 `93952230` 的共用 JVM 回归通过，Android 原有功能回归仍在 Gradle 主步骤以 exit code 1 结束；iOS 共用算法模拟器测试通过，但 `scripts/ios/verify.sh` 失败，导致原流程跳过 unsigned IPA。已修改 workflow 让 iOS 回归或 IPA 构建失败时仍上传可用日志/包并在汇总步骤保留失败状态，等待下一次 CI 验证。

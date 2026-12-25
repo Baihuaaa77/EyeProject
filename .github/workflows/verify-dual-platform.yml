@@ -67,7 +67,12 @@ jobs:
         with: {ruby-version: "3.3", working-directory: iosApp, bundler-cache: true}
       - run: brew install xcodegen
       - run: chmod +x gradlew && ./gradlew -p shared :domain:iosSimulatorArm64Test :screening:iosSimulatorArm64Test
-      - run: ./scripts/ios/verify.sh
+      - name: iOS 模拟器与页面回归
+        id: ios_verify
+        # 回归失败时仍尝试生成 unsigned IPA，便于在真机上复现并区分模拟器问题。
+        # 末尾汇总步骤会依据 outcome 重新让 job 失败，不会把回归失败伪装成成功。
+        continue-on-error: true
+        run: ./scripts/ios/verify.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -78,10 +83,20 @@ jobs:
             shared/domain/build/reports/tests/
             shared/screening/build/bin/iosSimulatorArm64/debugFramework/EyeScreening.framework/Headers/
       - name: 生成未签名真机安装包（个人 Apple ID 免费签名安装用）
+        id: ios_ipa
+        continue-on-error: true
         run: chmod +x scripts/ios/unsigned-ipa.sh && ./scripts/ios/unsigned-ipa.sh
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: ios-unsigned-ipa-game
           path: iosApp/build/unsigned/EyeProject-Game-unsigned.ipa
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
+      - name: 汇总 iOS 验证状态
+        if: always()
+        run: |
+          if [[ "${{ steps.ios_verify.outcome }}" != "success" || "${{ steps.ios_ipa.outcome }}" != "success" ]]; then
+            echo "iOS 验证或 unsigned IPA 构建失败，已保留可用日志和 artifact。"
+            exit 1
+          fi
