@@ -132,6 +132,21 @@ class EyeCareEngineTest {
         assertEquals(10, report.factors.first { it.key == "dry-test" }.points)
     }
 
+    @Test fun uncertainDryEyeResultIsNotPresentedAsLowRisk() {
+        val entries = listOf(
+            LocalRecordEntry("dry_1792600000000.json", "DRY_EYE", "干眼自测", 1_792_600_000_000L,
+                "UNCERTAIN", "低风险", emptyList(), subjectRelation = "SELF"),
+        )
+        val report = EyeCareEngine.report(
+            LedgerData(),
+            EyeCareContext(today, 10, tests = EyeCareTests.from(entries, 480)),
+        )
+        val consult = report.consults.first()
+        assertEquals("干眼自测结果待确认", consult.title)
+        assertEquals("眼科", consult.department)
+        assertTrue("不作低风险结论" in consult.detail)
+    }
+
     @Test fun checkInSymptomsHaveSeverityWeightsAndKeepUrgentConsults() {
         val cases = listOf("眼睛干涩" to 10, "眼睛酸胀" to 10, "看东西模糊" to 20,
             "头痛" to 10, "眼睛疼痛" to 25, "突然重影或看不清" to 30)

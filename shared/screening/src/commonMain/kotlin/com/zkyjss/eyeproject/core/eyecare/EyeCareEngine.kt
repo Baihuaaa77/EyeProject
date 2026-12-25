@@ -394,7 +394,9 @@ object EyeCareEngine {
             when (t.level) {
                 "HIGH" -> add(EyeConsult("干眼自测提示高风险", "建议 1–2 周内到眼科就诊，做泪膜等检查。", "眼科，可选角膜病或眼表门诊", false))
                 "MEDIUM" -> add(EyeConsult("干眼自测提示中风险", "先调整用眼习惯，2 周后复测；不适持续请到眼科检查。", "眼科", false))
-                "UNCERTAIN" -> add(EyeConsult("干眼自测提示低风险", "部分指标在测量误差范围内，换到光线均匀的地方，放松后再测一次。", "暂不需要就医", false))
+                // UNCERTAIN 是“结果待确认”，不能在护眼首页被解释为已确认的低风险。
+                // 保留温和的复测建议，同时把持续或加重的症状导向眼科，避免漏掉就诊需求。
+                "UNCERTAIN" -> add(EyeConsult("干眼自测结果待确认", "部分指标落在测量误差范围内，本次不作低风险结论。请在光线均匀、放松后复测；症状持续或加重请到眼科检查。", "眼科", false))
             }
         }
         latest["PRESBYOPIA"]?.let { t ->

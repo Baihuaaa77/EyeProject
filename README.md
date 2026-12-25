@@ -17,6 +17,8 @@ Android 用 Compose，iOS 用 SwiftUI。干眼、老视、眼位（斜视）、�
 
 ## 按任务找代码
 
+当前游戏版的科研、临床验证与工程改进路线见根目录 [PLAN.md](PLAN.md)。其中的研究假设、数据字典和验证门槛随代码版本维护。
+
 | 要改什么 | 先看哪里 |
 |---|---|
 | 四项自测、协议、评分、记录 | [服务页](feature/services/SERVICES.md) → [共享核心](shared/SHARED.md) → [引擎实现](shared/screening/src/commonMain/kotlin/com/zkyjss/eyeproject/feature/services/) |

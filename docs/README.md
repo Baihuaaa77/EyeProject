@@ -4,6 +4,8 @@
 
 ## 开发与发布
 
+| 总体路线 | [游戏版科研与工程计划](../PLAN.md) |
+
 | 场景 | 位置 |
 |---|---|
 | 加页面、改依赖 | [分层与导航](NIA项目开发规范.md) · [构建约定](../build-logic/CONVENTIONS.md) · [模块注册](../settings.gradle.kts) |
