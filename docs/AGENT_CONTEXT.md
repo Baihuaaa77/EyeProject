@@ -101,7 +101,8 @@ git diff --check
 | 2026-12-25 | 全局 Gradle wrapper 的 `.zip.lck` 文件拒绝访问 | 改用工作树 `.gradle-local` 缓存启动 Gradle，未改变产品代码 | 在 CI 和后续真机编译中复核 |
 | 2026-12-25 | 检查点是否能完整恢复进程死亡前测试 | 当前只验证了轻量检查点和顺序写入 | 后续设计阶段恢复协议和用户可见的恢复/放弃选择 |
 | 2026-12-25 | 干眼与临床标签关系 | 没有金标准数据，不能训练或宣称诊断模型 | 先完成量表、临床标签和重测协议 |
-| 2026-12-25 | CI Run `#203` 的 Android 与 iOS 回归 | 共用 JVM 和 iOS 模拟器 Gradle 测试通过；Android Gradle 主步骤失败，iOS `scripts/ios/verify.sh` 失败，公开页面没有具体日志 | workflow 已改为保留失败状态并继续尝试上传 iOS unsigned IPA，下一次 Run 需要核对产物和失败步骤 |
+| 2026-12-25 | CI Run `#203` 的 Android 与 iOS 回归 | 共用 JVM 和 iOS 模拟器 Gradle 测试通过；Android Gradle 主步骤失败，iOS `scripts/ios/verify.sh` 失败，公开页面没有具体日志 | workflow 已改为保留失败状态并继续尝试上传 iOS unsigned IPA |
+| 2026-12-25 | CI Run `#204` 的 IPA 容错验证 | iOS 回归步骤失败，但 unsigned-IPA 构建与 `ios-unsigned-ipa-game` artifact 上传成功；job 仍按汇总步骤失败 | 下载该 artifact 在 iPhone 上测试，同时登录 GitHub 查看 `verify.sh` 的完整日志 |
 
 ## 8.1 上下文管理健康度
 
@@ -115,7 +116,7 @@ git diff --check
 - **可审计**：用户结果保留规则版本、质量字段、证据族和原始等级；研究结果区分 `observed`、`derived` 与 `hypothesis`。
 - **有边界**：进程死亡后的完整相机恢复、跨设备临床泛化和诊断性能仍是未完成事项，任何 agent 都必须先检查这些限制再扩展结论。
 
-本轮代码提交 `75f3df79` 和文档提交 `93952230` 已推送。CI Run `#203` 的公开状态显示共用 JVM 回归成功，Android 原有功能回归失败，iOS 模拟器 Gradle 测试成功但 `verify.sh` 失败。Android 和 iOS 的具体失败行需要登录后查看日志或下载报告后才能定因。最新 workflow 调整尚未在 CI 验证，不能把“会继续生成 IPA”写成已证实事实。
+本轮代码提交 `75f3df79`、文档提交 `93952230` 和 workflow 提交 `e2042297` 已推送。CI Run `#204` 已证实 iOS 回归失败时仍能生成并上传 unsigned IPA，但 Android 主步骤和 iOS `verify.sh` 的具体失败行仍需要登录后查看日志或下载报告才能定因。IPA 可用于真机复现，不能作为双端回归全绿的证据。
 
 ## 9. 交接模板
 
