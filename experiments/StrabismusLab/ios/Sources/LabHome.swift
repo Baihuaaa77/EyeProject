@@ -133,7 +133,7 @@ private struct LabAssistance: View {
             Button {
                 feedback.activateSession()
                 feedback.play(.confirm)
-                feedback.speak("请看白灯中央的小蓝点，灯闪时继续看小点。")
+                feedback.speak("请看蓝色小点。白灯闪烁时，继续看小点。")
             } label: {
                 Label("试听与测试触感", systemImage: "speaker.wave.2").frame(maxWidth: .infinity, minHeight: 48)
             }.background(LabPalette.accentSoft, in: RoundedRectangle(cornerRadius: 12))
@@ -177,13 +177,36 @@ struct ClinicalSetup: View {
                         set: { v in store.updateConfig { copyConfig($0, glassesState: v) } })) {
                         ForEach(["裸眼", "框架眼镜", "隐形眼镜"], id: \.self) { Text($0).tag($0) }
                     }.pickerStyle(.segmented)
-                    Toggle("加做遮盖对照（可选）", isOn: Binding(
-                        get: { store.config.includeCover },
-                        set: { flag in store.updateConfig { copyConfig($0, includeCover: flag) } }
-                    )).font(LabFont.body)
-                    if store.config.includeCover {
-                        Text("请准备不透光的小卡片，按语音遮住右眼、移开，再换左眼。")
-                            .font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+                    if store.invalidPilot {
+                        Text("本批编号为 P16-G01 至 G04 或 P16-N01 至 N04")
+                            .font(LabFont.body).foregroundColor(LabPalette.caution)
+                    } else if let step = store.pilot {
+                        VStack(alignment: .leading, spacing: 9) {
+                            Text(store.historyLoading ? "正在核对已录条目" : step.title).font(LabFont.section)
+                            Text(step.order).font(LabFont.metricMono).foregroundColor(LabPalette.accent)
+                            if !step.finished && store.config.glassesState != step.correction {
+                                Text("请核对编号和矫正方式，本组为" + step.correction)
+                                    .font(LabFont.body).foregroundColor(LabPalette.caution)
+                            } else {
+                                Text(step.instruction).font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(16).background(LabPalette.surface, in: RoundedRectangle(cornerRadius: 16))
+                    } else {
+                        if store.quickNear {
+                            Picker("灯位", selection: $store.fixedDual) {
+                                Text("固定双灯").tag(true)
+                                Text("中心单灯").tag(false)
+                            }.pickerStyle(.segmented).frame(minHeight: 44)
+                        }
+                        Toggle("加做遮盖对照（可选）", isOn: Binding(
+                            get: { store.config.includeCover },
+                            set: { flag in store.updateConfig { copyConfig($0, includeCover: flag) } }
+                        )).font(LabFont.body)
+                        if store.config.includeCover {
+                            Text("请准备不透光的小卡片，按语音遮住右眼、移开，再换左眼。")
+                                .font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+                        }
                     }
                     TextField(store.quickNear ? "眼镜编号或备注（选填）" : "参考检查与备注（选填）", text: Binding(get: { store.config.clinicalNote },
                         set: { v in store.updateConfig { copyConfig($0, clinicalNote: v) } }))
@@ -193,7 +216,7 @@ struct ClinicalSetup: View {
                         .font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
                 }
             }.scrollDismissesKeyboard(.interactively)
-            let ready = store.cameraAuthorized && store.cameraError == nil &&
+            let ready = store.cameraAuthorized && store.cameraError == nil && store.pilotReady &&
                 !store.config.subjectId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             Button(action: store.startCapture) {
                 Label("进入对准", systemImage: "viewfinder").font(LabFont.section)

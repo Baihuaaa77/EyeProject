@@ -32,12 +32,15 @@ class LabRepository(private val context: Context) {
     private val rootDir: File
         get() = File(context.filesDir, "strabismus_lab").apply { mkdirs() }
 
-    fun save(report: LabSessionReport): LabSessionEntry {
+    fun save(report: LabSessionReport, patches: List<String> = emptyList()): LabSessionEntry {
         val dir = File(rootDir, sanitize(report.sessionId)).apply { mkdirs() }
         File(dir, "session_summary.json").writeText(report.toJson(pretty = true), Charsets.UTF_8)
         File(dir, "frames.jsonl").writeText(report.toFramesJsonl(), Charsets.UTF_8)
         File(dir, "display_events.jsonl").writeText(report.toDisplayEventsJsonl(), Charsets.UTF_8)
         File(dir, "frames.csv").writeText(report.toFramesCsv(), Charsets.UTF_8)
+        if (report.fixedPlan != null) File(dir, "eye_patches.jsonl").bufferedWriter().use { out ->
+            patches.forEach { out.appendLine(it) }
+        }
         return LabSessionEntry(report.sessionId, dir, report)
     }
 
@@ -81,7 +84,7 @@ class LabRepository(private val context: Context) {
                 val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
                 val zipFile = File(exportDir, "${sanitize(report.sessionId)}_strabismus_lab.zip")
                 ZipOutputStream(zipFile.outputStream().buffered()).use { zip ->
-                    listOf(jsonFile, jsonlFile, displayEventsFile, csvFile).forEach { f ->
+                    listOf(jsonFile, jsonlFile, displayEventsFile, csvFile, File(dir, "eye_patches.jsonl")).forEach { f ->
                         if (f.exists()) {
                             zip.putNextEntry(ZipEntry(f.name))
                             f.inputStream().use { it.copyTo(zip) }

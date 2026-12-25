@@ -119,6 +119,24 @@ final class StrabismusLabStore: ObservableObject {
     @Published var renderingVideo = false
     @Published var archiveStatus: LabCaptureStatus?
     @Published private(set) var quickNear = false
+    @Published var fixedDual = true
+    @Published private(set) var captureDual = true
+    @Published private(set) var historyLoading = false
+    private var pilotMask: Int32 {
+        let key = config.subjectId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return history.reduce(Int32(0)) { bits, entry in
+            entry.report.config.subjectId == key ? bits | entry.report.pilotBit : bits
+        }
+    }
+    var pilot: LabPilotStep? {
+        quickNear ? LabPilot.shared.next(subjectId: config.subjectId, mask: pilotMask) : nil
+    }
+    var invalidPilot: Bool { quickNear && LabPilot.shared.invalidId(subjectId: config.subjectId) }
+    var pilotReady: Bool {
+        guard !invalidPilot, !config.subjectId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        guard let step = pilot else { return true }
+        return !historyLoading && step.ready(glasses: config.glassesState)
+    }
     private var quickConfig: LabProtocolConfig?
     private var eyeJournal: LabEyeJournal?
     private var guidedRecorder: StrabismusLabVideoRecorder?
@@ -614,7 +632,10 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     func startCapture() {
-        let runConfig = copyConfig(config, includePursuit: false)
+        guard pilotReady else { return }
+        let pilotStep = pilot
+        captureDual = pilotStep?.dual ?? fixedDual
+        let runConfig = copyConfig(config, includeCover: pilotStep == nil && config.includeCover, includePursuit: false)
         config = runConfig
         guard !runConfig.activeStages.isEmpty else { return }
         feedback.activateSession()
@@ -623,7 +644,9 @@ final class StrabismusLabStore: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true
         resetFeedbackTrackers()
 
-        let sessionId = engine.startResearchSession(newConfig: runConfig, nowMs: uptimeMs())
+        let sessionId = quickNear
+            ? engine.startFixedNearSession(newConfig: runConfig, nowMs: uptimeMs(), dual: captureDual, pilotMask: pilotMask)
+            : engine.startResearchSession(newConfig: runConfig, nowMs: uptimeMs())
         interruptedDuringAnalysis = false
         archiveStatus = nil
         renderingVideo = false
@@ -641,7 +664,7 @@ final class StrabismusLabStore: ObservableObject {
             if runConfig.codingScheme.usesTemporalCode {
                 eyeJournal = LabEyeJournal(directory: dir)
             }
-            recorder.startSession(sessionId: sessionId, directory: dir)
+            recorder.startSession(sessionId: sessionId, directory: dir, fixedNear: quickNear)
         }
         let nextLive = engine.live.value as! LabLiveState
         live = nextLive
@@ -670,7 +693,8 @@ final class StrabismusLabStore: ObservableObject {
         let pair = engine.recordDisplayTick(hostTimeMs: now, screenBrightness: Double(UIScreen.main.brightness))
         let intensity = pair.first?.floatValue ?? 1.0
         lastPresentedCode = pair.second?.doubleValue ?? 1.0
-        let lower = live.stage == .coverTest && (pair.second?.doubleValue ?? 1) < 0
+        let lower = (live.stage == .coverTest && (pair.second?.doubleValue ?? 1) < 0) ||
+            (destination == .capture && quickNear && live.stage == .nearFixation && engine.activeFixedSlot == 2)
         if lower != lowerCoverLamp { lowerCoverLamp = lower }
         renderedIntensity = intensity
         if destination == .datasetCapture && datasetPhase == .recording {
@@ -850,7 +874,7 @@ final class StrabismusLabStore: ObservableObject {
             codingScheme: .mSequence, searchRadiusFraction: 0.80, chipDurationMs: 125,
             stimulusDiameterMm: 32, fixationDotDiameterMm: 2.8,
             includeNear: true, includeFar: false, includeCover: false, includePursuit: false,
-            lightOffsetXMm: Self.defaultLightOffsetXMm(for: hardwareModelId), lightOffsetYMm: 27,
+            lightOffsetXMm: Self.defaultLightOffsetXMm(for: hardwareModelId), lightOffsetYMm: 47,
             targetDistanceCm: 33, distanceToleranceCm: 3, autoStartWhenReady: true, reactionBufferMs: 500) }
         destination = .clinical
     }
@@ -1973,6 +1997,9 @@ final class StrabismusLabStore: ObservableObject {
                 stimulusIntensity: renderedIntensity,
                 stimulusCode: lastPresentedCode,
                 stage: engine.lastLoggedStage?.name,
+                activeLightSlot: engine.lastFixedSlot?.intValue,
+                activeLightOffsetXMm: engine.lastFixedXMm?.doubleValue,
+                activeLightOffsetYMm: engine.lastFixedYMm?.doubleValue,
                 distanceSource: "RGB_IRIS"
             )
             if let journal = eyeJournal, let line = engine.eyePatchRecord(frame: frame) { journal.append(line) }
@@ -2837,6 +2864,7 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     func refreshHistory() {
+        historyLoading = true
         historyRefreshGeneration += 1
         let gen = historyRefreshGeneration
         let root = sessionsRoot()
@@ -2848,7 +2876,7 @@ final class StrabismusLabStore: ObservableObject {
             for dir in dirs {
                 let file = dir.appendingPathComponent("session_summary.json")
                 guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
-                let report = LabSessionReport.companion.fromJson(json: text)
+                guard let report = LabSessionReport.companion.fromJsonOrNull(json: text) else { continue }
                 let hasAnn = fm.fileExists(atPath: dir.appendingPathComponent("annotated.mp4").path)
                 let hasOrig = fm.fileExists(atPath: dir.appendingPathComponent("original.mp4").path)
                 items.append(StoredSession(
@@ -2863,6 +2891,7 @@ final class StrabismusLabStore: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self = self, self.historyRefreshGeneration == gen else { return }
                 self.history = sorted
+                self.historyLoading = false
             }
         }
     }

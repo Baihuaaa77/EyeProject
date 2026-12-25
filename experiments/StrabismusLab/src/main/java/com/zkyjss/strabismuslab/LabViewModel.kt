@@ -10,6 +10,7 @@ import com.zkyjss.eyeproject.core.model.FaceLandmarkFrame
 import com.zkyjss.eyeproject.strabismuslab.LabCameraIntrinsics
 import com.zkyjss.eyeproject.strabismuslab.LabCodingScheme
 import com.zkyjss.eyeproject.strabismuslab.LabFrameCaptureMeta
+import com.zkyjss.eyeproject.strabismuslab.LabPilot
 import com.zkyjss.eyeproject.strabismuslab.LabLiveState
 import com.zkyjss.eyeproject.strabismuslab.LabProtocolConfig
 import com.zkyjss.eyeproject.strabismuslab.LabSessionReport
@@ -26,6 +27,7 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
 
 enum class LabWorkspace(val title: String, val detail: String) {
+    NEAR("看近采集", "固定双灯 · 33 cm · 8 秒"),
     INTERNAL("内部采集", "近距 8 秒 · 编码、常亮与暗场"),
     BENCH("台架实验", "单灯时序与曝光核验"),
     CLINICAL("临床采集", "流程试运行 · 看近与看远，遮盖可选"),
@@ -38,8 +40,9 @@ enum class LabWorkspace(val title: String, val detail: String) {
             glassesState = if (this == BENCH) "台架" else base.glassesState,
             lightingCondition = if (this == BENCH) "台架" else base.lightingCondition,
             targetDistanceCm = 33f,
-            distanceToleranceCm = if (this == INTERNAL) 3f else 2f,
-            autoStartWhenReady = this == INTERNAL,
+            distanceToleranceCm = if (this == INTERNAL || this == NEAR) 3f else 2f,
+            autoStartWhenReady = this == INTERNAL || this == NEAR,
+            lightOffsetYMm = if (this == NEAR) 47.0 else 27.0,
             includeNear = true,
             includeFar = this == CLINICAL,
             includeCover = false,
@@ -67,7 +70,19 @@ data class LabAppUiState(
     val analyzing: Boolean = false,
     val cameraError: String? = null,
     val statusBanner: String? = null,
-)
+    val fixedDual: Boolean = true,
+    val historyReady: Boolean = false,
+) {
+    val pilotMask: Int get() {
+        val key = config.subjectId.trim().uppercase()
+        return history.fold(0) { mask, record ->
+            if (record.report.config.subjectId == key) mask or record.report.pilotBit else mask
+        }
+    }
+    val pilot get() = if (workspace == LabWorkspace.NEAR) LabPilot.next(config.subjectId, pilotMask) else null
+    val invalidPilot: Boolean get() = workspace == LabWorkspace.NEAR && LabPilot.invalidId(config.subjectId)
+    val pilotReady: Boolean get() = !invalidPilot && (pilot?.let { historyReady && it.ready(config.glassesState) } ?: true)
+}
 
 private data class QueuedCameraFrame(
     val frame: FaceLandmarkFrame,
@@ -77,6 +92,7 @@ private data class QueuedCameraFrame(
 
 class LabViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = LabRepository(application)
+    private val fixedPatches = mutableListOf<String>()
     private val intrinsics = CameraIntrinsicsProvider(application)
     private val engine = StrabismusLabEngine(
         platformName = "Android ${Build.VERSION.RELEASE}",
@@ -129,7 +145,11 @@ class LabViewModel(application: Application) : AndroidViewModel(application) {
                 val completed = synchronized(engine) {
                     if (_ui.value.analyzing) return@synchronized null
                     if (engine.analysisDue(nowMs)) _ui.update { it.copy(analyzing = true) }
+                    val before = engine.lastLoggedFrameIndex
                     val report = engine.onFrameWithAudit(frame, camIntrinsics, nowMs, captureMeta)
+                    if (_ui.value.workspace == LabWorkspace.NEAR && engine.lastLoggedFrameIndex > before) {
+                        engine.eyePatchRecord(frame)?.let { fixedPatches += it }
+                    }
                     if (report != null || _ui.value.analyzing) _ui.update { it.copy(analyzing = report != null) }
                     report
                 }
@@ -165,6 +185,7 @@ class LabViewModel(application: Application) : AndroidViewModel(application) {
     fun setSearchRadius(radius: Float) = updateConfig { it.copy(searchRadiusFraction = radius.coerceIn(0.55f, 0.95f)) }
     fun setChipDurationMs(ms: Long) = updateConfig { it.copy(chipDurationMs = ms.coerceIn(125L, 500L)) }
     fun setPreviewOverlay(enabled: Boolean) { _ui.update { it.copy(showPreviewOverlay = enabled) } }
+    fun setFixedDual(dual: Boolean) { _ui.update { it.copy(fixedDual = dual) } }
 
     private val configs = mutableMapOf<LabWorkspace, LabProtocolConfig>()
 
@@ -188,29 +209,37 @@ class LabViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startCapture() {
         benchEndMs = null
-        val cfg = _ui.value.config
+        val ui = _ui.value
+        if (!ui.pilotReady || ui.config.subjectId.isBlank()) return
+        val cfg = if (ui.pilot != null) ui.config.copy(includeCover = false) else ui.config
         if (cfg.activeStages.isEmpty()) {
             _ui.update { it.copy(statusBanner = "请至少启用一个测试阶段") }
             return
         }
         configs[_ui.value.workspace] = cfg
         synchronized(engine) {
-            if (_ui.value.workspace == LabWorkspace.BENCH) {
+            fixedPatches.clear()
+            if (ui.workspace == LabWorkspace.NEAR) {
+                engine.startFixedNearSession(cfg, SystemClock.elapsedRealtime(), ui.fixedDual, ui.pilotMask)
+            } else if (ui.workspace == LabWorkspace.BENCH) {
                 engine.startSession(cfg, SystemClock.elapsedRealtime())
             } else {
                 engine.startResearchSession(cfg, SystemClock.elapsedRealtime())
             }
         }
-        _ui.update { it.copy(destination = LabDestination.CAPTURE, statusBanner = null, activeReport = null) }
+        _ui.update { it.copy(destination = LabDestination.CAPTURE, statusBanner = null, activeReport = null, config = cfg) }
     }
 
-    fun onDisplayFrameTick(screenBrightness: Double): Pair<Float, Double> {
-        if (_ui.value.analyzing) return 0f to -1.0
+    fun onDisplayFrameTick(screenBrightness: Double): Triple<Float, Double, Boolean> {
+        if (_ui.value.analyzing) return Triple(0f, -1.0, false)
         return synchronized(engine) {
             val now = SystemClock.elapsedRealtime()
             val state = live.value
             if (_ui.value.analyzing || state.stage == LabStage.COMPLETED || state.stage == LabStage.IDLE ||
-                (benchEndMs?.let { now >= it } == true)) 0f to -1.0 else engine.recordDisplayTick(now, screenBrightness)
+                (benchEndMs?.let { now >= it } == true)) Triple(0f, -1.0, false) else {
+                val (brightness, code) = engine.recordDisplayTick(now, screenBrightness)
+                Triple(brightness, code, engine.activeFixedSlot == 2)
+            }
         }
     }
 
@@ -256,12 +285,13 @@ class LabViewModel(application: Application) : AndroidViewModel(application) {
             if (_ui.value.analyzing) return
             engine.cancelAndBuildReport(nowMs, "USER_CANCELLED")
         }
-        _ui.update { it.copy(destination = LabDestination.CONSOLE, analyzing = false) }
+        val patches = synchronized(engine) { fixedPatches.toList().also { fixedPatches.clear() } }
+        _ui.update { it.copy(destination = LabDestination.CONSOLE, analyzing = false, historyReady = cancelled == null) }
         if (cancelled != null) {
             viewModelScope.launch(Dispatchers.IO) {
-                repository.save(cancelled)
+                repository.save(cancelled, patches)
                 val entries = repository.listAll()
-                _ui.update { it.copy(history = entries) }
+                _ui.update { it.copy(history = entries, historyReady = true) }
             }
         }
     }
@@ -291,12 +321,14 @@ class LabViewModel(application: Application) : AndroidViewModel(application) {
         repository.shareExport(report, format)
 
     private suspend fun handleCompleted(report: LabSessionReport) {
-        withContext(Dispatchers.IO) { repository.save(report) }
+        val patches = synchronized(engine) { fixedPatches.toList().also { fixedPatches.clear() } }
+        withContext(Dispatchers.IO) { repository.save(report, patches) }
         val entries = withContext(Dispatchers.IO) { repository.listAll() }
         _ui.update {
             it.copy(
                 activeReport = report,
                 history = entries,
+                historyReady = true,
                 destination = LabDestination.DASHBOARD,
                 analyzing = false,
             )
@@ -306,7 +338,7 @@ class LabViewModel(application: Application) : AndroidViewModel(application) {
     private fun refreshHistory() {
         viewModelScope.launch(Dispatchers.IO) {
             val entries = repository.listAll()
-            _ui.update { it.copy(history = entries) }
+            _ui.update { it.copy(history = entries, historyReady = true) }
         }
     }
 

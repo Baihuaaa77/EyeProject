@@ -164,6 +164,9 @@ data class LabDisplayEventRecord(
     val chip: Int,
     val elapsedSec: Double,
     val screenBrightness: Double = 1.0,
+    val activeLightSlot: Int? = null,
+    val activeLightOffsetXMm: Double? = null,
+    val activeLightOffsetYMm: Double? = null,
 ) {
     fun toDisplayEvent(): LabDisplayEvent = LabDisplayEvent(
         hostTimeSec = hostTimeSec,
@@ -173,6 +176,9 @@ data class LabDisplayEventRecord(
         chip = chip,
         elapsedSec = elapsedSec,
         screenBrightness = screenBrightness,
+        activeLightSlot = activeLightSlot,
+        activeLightOffsetXMm = activeLightOffsetXMm,
+        activeLightOffsetYMm = activeLightOffsetYMm,
     )
 }
 
@@ -285,6 +291,10 @@ data class LabFrameLog(
     val rightCenterAdjustment: LabCenterAdjustment? = null,
     /** 被重测替换的帧仍保留初始剔除原因，避免只剩统一的重测标签。 */
     val originalRejection: String? = null,
+    val exposureLocked: Boolean? = null,
+    /** 仅表示回调时的灯位。曝光相位按相机时间戳和显示事件重新对齐。 */
+    val displaySlotAtCallback: Int? = null,
+    val alignedSlot: Int? = null,
 )
 
 @Serializable
@@ -423,20 +433,31 @@ data class LabSessionReport(
     val frames: List<LabFrameLog> = emptyList(),
     val displayEvents: List<LabDisplayEventRecord> = emptyList(),
     val attempts: List<LabStageAttempt> = emptyList(),
+    val fixedPlan: LabFixedPlan? = null,
+    val fixedReview: LabFixedReview? = null,
 ) {
     // 把采集完整性和风险判读分开。没有单眼零位时，保留原始聚散量，不要求做遮盖。
-    val guidedReport: Boolean get() = algorithmVersion == RESEARCH_VERSION
+    val guidedReport: Boolean get() = algorithmVersion == RESEARCH_VERSION || algorithmVersion == FIXED_VERSION
+    /** 确认后进入正式 8 秒才占预排位置，取消与失败记录照常归档。 */
+    val pilotBit: Int get() {
+        val index = fixedPlan?.pilotIndex?.takeIf { it in 1..4 } ?: return 0
+        val start = attempts.firstOrNull { it.stage == LabStage.NEAR_FIXATION }?.startMs ?: return 0
+        return if (frames.any { it.stage == LabStage.NEAR_FIXATION && it.timestampMs >= start }) 1 shl (index - 1) else 0
+    }
     val captureComplete: Boolean get() = sessionStatus == LabSessionStatus.COMPLETED &&
         (!config.includeNear || nearMetrics != null) && (!config.includeFar || farMetrics != null) &&
         (!config.includeCover || attempts.any { it.stage == LabStage.COVER_TEST && it.accepted })
     val captureLabel: String get() = when {
         !guidedReport -> riskGrade.label
         sessionStatus == LabSessionStatus.CANCELLED -> "已取消"
+        fixedReview != null && !fixedReview.usable -> "已录满 · 待复核"
+        fixedReview?.eight?.warnings?.isNotEmpty() == true -> "已录满 · 有复核项"
         captureComplete -> "采集完成"
         nearMetrics != null || farMetrics != null -> "部分完成"
         else -> "未通过"
     }
     val captureDetail: String get() {
+        fixedReview?.let { return it.detail }
         val near = attempts.lastOrNull { it.stage == LabStage.NEAR_FIXATION && it.accepted }
         val source = when (near?.selectedMode) {
             LabNearAnalysis.TAIL -> "看近后 6 秒配准"
@@ -481,7 +502,8 @@ data class LabSessionReport(
                 "l_iris_px,l_ear,l_vis_contrast,l_glint_x,l_glint_y,l_rel_x,l_rel_y,l_conf,l_source,l_phase," +
                 "r_iris_px,r_ear,r_vis_contrast,r_glint_x,r_glint_y,r_rel_x,r_rel_y,r_conf,r_source,r_phase," +
                 "hde_prism,vde_prism,hde_3d_prism,vde_3d_prism,hde_verg_3d_prism,roll_corr_deg,covered_eye,l_cands,r_cands," +
-                "source_ts_ms,exposure_ms,exposure_source,cover_l_shift_y_px,cover_r_shift_y_px",
+                "source_ts_ms,exposure_ms,exposure_source,cover_l_shift_y_px,cover_r_shift_y_px" +
+                if (fixedPlan != null) ",exposure_locked,display_slot,aligned_slot" else "",
         )
         for (f in frames) {
             append(f.index).append(',')
@@ -532,13 +554,21 @@ data class LabSessionReport(
             append(f.exposureSec?.let { fmt3(it * 1000.0) } ?: "").append(',')
             append(f.exposureSource).append(',')
             append(f.coverLeftShiftPx?.let { fmt3(it) } ?: "").append(',')
-            append(f.coverRightShiftPx?.let { fmt3(it) } ?: "").append('\n')
+            append(f.coverRightShiftPx?.let { fmt3(it) } ?: "")
+            if (fixedPlan != null) {
+                append(',').append(f.exposureLocked?.toString().orEmpty())
+                append(',').append(f.displaySlotAtCallback?.toString().orEmpty())
+                append(',').append(f.alignedSlot?.toString().orEmpty())
+            }
+            append('\n')
         }
     }
 
     companion object {
         private val codec = Json { ignoreUnknownKeys = true; encodeDefaults = true }
         fun fromJson(json: String): LabSessionReport = codec.decodeFromString(json)
+        /** 旧版或中断写入的历史文件不应把解码异常抛到 Swift。 */
+        fun fromJsonOrNull(json: String): LabSessionReport? = runCatching { fromJson(json) }.getOrNull()
     }
 }
 

@@ -40,8 +40,18 @@ func verifyArchive() throws {
     status.rawComplete = true
     precondition(!status.saved)
     status.annotatedComplete = true
+    precondition(!status.saved && status.description.contains("32/35"))
+    status.indexedFrames = 35
     status.write(in: dir)
     precondition(LabCaptureStatus.read(in: dir)?.saved == true)
+    let cause = NSError(domain: "input", code: -10)
+    let error = NSError(domain: "writer", code: -1, userInfo: [NSUnderlyingErrorKey: cause])
+    status.writerIssue = LabWriterIssue("append", frame: 31, time: 920, error: error)
+    status.write(in: dir)
+    let issue = LabCaptureStatus.read(in: dir)?.writerIssue
+    precondition(issue?.frame == 31 && issue?.code == -1 && issue?.underlyingCode == -10)
+    precondition(!status.saved)
+    status.writerIssue = nil
     status.patchFrames -= 1
     precondition(!status.saved)
 

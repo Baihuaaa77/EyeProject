@@ -46,7 +46,7 @@ internal fun LabHomeScreen(
             Text("StrabismusLab", style = LabType.title)
             Text("斜视研究采集工作台", style = LabType.body, color = LabColors.inkSecondary)
         }
-        listOf(LabWorkspace.INTERNAL, LabWorkspace.BENCH, LabWorkspace.CLINICAL).forEachIndexed { i, section ->
+        listOf(LabWorkspace.NEAR, LabWorkspace.INTERNAL, LabWorkspace.BENCH, LabWorkspace.CLINICAL).forEachIndexed { i, section ->
             val accent = when (section) {
                 LabWorkspace.BENCH -> LabColors.caution
                 LabWorkspace.CLINICAL -> LabColors.verified

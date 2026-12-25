@@ -1,5 +1,28 @@
 import Foundation
 
+/// 只记失败位置与错误码，不把本地路径或用户信息写进异常描述。
+struct LabWriterIssue: Codable {
+    let step: String
+    let frame: Int32?
+    let hostTimeMs: Int64?
+    let domain: String?
+    let code: Int?
+    let underlyingDomain: String?
+    let underlyingCode: Int?
+
+    init(_ step: String, frame: Int32? = nil, time: Int64? = nil, error: Error? = nil) {
+        let cause = error as NSError?
+        let underlying = cause?.userInfo[NSUnderlyingErrorKey] as? NSError
+        self.step = step
+        self.frame = frame
+        self.hostTimeMs = time
+        self.domain = cause?.domain
+        self.code = cause?.code
+        self.underlyingDomain = underlying?.domain
+        self.underlyingCode = underlying?.code
+    }
+}
+
 /// 报告、眼区、帧表、原片、叠加片各自落盘。读历史时不以文件存在代替写入完成。
 struct LabCaptureStatus: Codable {
     var requested: Bool
@@ -15,11 +38,15 @@ struct LabCaptureStatus: Codable {
     var annotatedComplete = false
     var finished = false
     var errors: [String] = []
+    var writerIssue: LabWriterIssue?
+    var writerBusyFrames: Int?
+    var queueReplacements: Int?
+    var fullIndex: Bool { indexComplete && indexedFrames > 0 && engineFrames == indexedFrames }
 
     var saved: Bool {
         finished && errors.isEmpty && summary && tables &&
             (!patchRequested || (patchComplete && patchFrames == engineFrames && engineFrames > 0)) &&
-            (!requested || (indexComplete && indexedFrames > 0 && rawComplete && annotatedComplete))
+            (!requested || (fullIndex && rawComplete && annotatedComplete && writerIssue == nil))
     }
 
     var description: String {
@@ -28,8 +55,11 @@ struct LabCaptureStatus: Codable {
         if requested {
             if patchRequested { rows.append(patchComplete ? "眼区 \(patchFrames) 帧" : "眼区记录不完整") }
             rows.append(rawComplete ? "原片已保存" : (finished ? "原片未完成" : "原片尚未确认"))
-            if indexComplete { rows.append("索引 \(indexedFrames) 帧") }
+            if indexComplete { rows.append("录像索引 \(indexedFrames)/\(engineFrames) 帧") }
             else if finished { rows.append("索引不完整") }
+            if let issue = writerIssue {
+                rows.append(issue.frame.map { "编码异常始于第 \($0) 帧" } ?? "视频封装异常")
+            }
             rows.append(annotatedComplete ? "叠加片已保存" : (finished ? "叠加片未完成" : "叠加片尚未确认"))
         }
         if errors.contains("status") { rows.append("归档状态未保存") }

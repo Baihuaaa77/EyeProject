@@ -129,6 +129,10 @@ final class StrabismusLabVideoRecorder {
     private var sourceHeight = 0
     private var stamps: [RecordedFrameStamp] = []
     private var checkpointCount = 0
+    private var fixedRecording = false
+    private var firstIssue: LabWriterIssue?
+    private var writerBusyFrames = 0
+    private var replacements = 0
 
     private struct PendingFrame {
         let buffer: CVPixelBuffer
@@ -142,13 +146,14 @@ final class StrabismusLabVideoRecorder {
     private var pending: PendingFrame?
     private var draining = false
 
-    func startSession(sessionId: String, directory: URL, highQualityDatasetMode: Bool = false) {
+    func startSession(sessionId: String, directory: URL, highQualityDatasetMode: Bool = false, fixedNear: Bool = false) {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent(filePrefix + "original.mp4")
         lock.lock()
         self.active = true
         self.sessionId = sessionId
         self.highQualityDatasetMode = highQualityDatasetMode
+        self.replacements = 0
         self.pending = nil
         lock.unlock()
 
@@ -164,6 +169,9 @@ final class StrabismusLabVideoRecorder {
             self.sourceHeight = 0
             self.stamps.removeAll(keepingCapacity: true)
             self.checkpointCount = 0
+            self.firstIssue = nil
+            self.writerBusyFrames = 0
+            self.fixedRecording = fixedNear
         }
     }
 
@@ -206,6 +214,7 @@ final class StrabismusLabVideoRecorder {
             lock.unlock()
             return
         }
+        if pending != nil { replacements += 1 }
         pending = PendingFrame(
             buffer: buffer,
             frameIndex: frameIndex,
@@ -240,11 +249,17 @@ final class StrabismusLabVideoRecorder {
         }
     }
 
+    private func noteIssue(_ step: String, _ item: PendingFrame, _ error: Error? = nil) {
+        if firstIssue == nil {
+            firstIssue = LabWriterIssue(step, frame: item.frameIndex, time: item.timeMs, error: error)
+        }
+    }
+
     private func encodeFrame(_ item: PendingFrame) {
-        guard let url = outputURL else { return }
+        guard let url = outputURL else { return noteIssue("url", item) }
         let srcW = CVPixelBufferGetWidth(item.buffer)
         let srcH = CVPixelBufferGetHeight(item.buffer)
-        guard srcW > 0, srcH > 0 else { return }
+        guard srcW > 0, srcH > 0 else { return noteIssue("dimensions", item) }
 
         if writer == nil {
             sourceWidth = srcW
@@ -253,21 +268,24 @@ final class StrabismusLabVideoRecorder {
             let scale = min(1.0, 1920.0 / Double(max(srcW, srcH)))
             videoWidth = max(2, Int((Double(srcW) * scale / 2.0).rounded()) * 2)
             videoHeight = max(2, Int((Double(srcH) * scale / 2.0).rounded()) * 2)
-            guard setupWriter(url: url, width: videoWidth, height: videoHeight) else { return }
+            guard setupWriter(url: url, width: videoWidth, height: videoHeight, item: item) else { return }
             baseTimeMs = item.timeMs
             lastPtsMs = -1
         }
 
         guard let writer = writer, let input = input, let adaptor = adaptor,
-              writer.status == .writing, input.isReadyForMoreMediaData else { return }
+              writer.status == .writing else { return noteIssue("state", item, self.writer?.error) }
+        guard input.isReadyForMoreMediaData else { writerBusyFrames += 1; return }
 
         var ptsMs = max(0, item.timeMs - baseTimeMs)
         if ptsMs <= lastPtsMs { ptsMs = lastPtsMs + 1 }
-        guard let pool = adaptor.pixelBufferPool else { return }
+        guard let pool = adaptor.pixelBufferPool else { return noteIssue("pool", item, writer.error) }
 
         var outBuffer: CVPixelBuffer?
         let status = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &outBuffer)
-        guard status == kCVReturnSuccess, let dst = outBuffer else { return }
+        guard status == kCVReturnSuccess, let dst = outBuffer else {
+            return noteIssue("buffer", item, NSError(domain: "CoreVideo", code: Int(status)))
+        }
 
         let sx = CGFloat(videoWidth) / CGFloat(srcW)
         let sy = CGFloat(videoHeight) / CGFloat(srcH)
@@ -292,15 +310,19 @@ final class StrabismusLabVideoRecorder {
                     videoHeight: videoHeight, to: url, offset: checkpointCount)
                 if saved { checkpointCount = stamps.count }
             }
+        } else {
+            noteIssue("append", item, writer.error)
         }
     }
 
-    private func setupWriter(url: URL, width: Int, height: Int) -> Bool {
+    private func setupWriter(url: URL, width: Int, height: Int, item: PendingFrame) -> Bool {
         do {
             let w = try AVAssetWriter(outputURL: url, fileType: .mp4)
-            if !highQualityDatasetMode { w.movieFragmentInterval = CMTime(value: 1, timescale: 1) }
-            let bitrate = highQualityDatasetMode ? 14_000_000 : 6_500_000
-            let keyFrameInterval = highQualityDatasetMode ? 15 : 30
+            // 新看近沿用已在数据集入口使用的非分片封装，保留独立逐秒索引和逐帧灰度日志。
+            let fullQuality = highQualityDatasetMode || fixedRecording
+            if !fullQuality { w.movieFragmentInterval = CMTime(value: 1, timescale: 1) }
+            let bitrate = fullQuality ? 14_000_000 : 6_500_000
+            let keyFrameInterval = fullQuality ? 15 : 30
             let settings: [String: Any] = [
                 AVVideoCodecKey: AVVideoCodecType.h264,
                 AVVideoWidthKey: width,
@@ -320,15 +342,22 @@ final class StrabismusLabVideoRecorder {
                 kCVPixelBufferIOSurfacePropertiesKey as String: [:],
             ]
             let adp = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: inp, sourcePixelBufferAttributes: attrs)
-            guard w.canAdd(inp) else { return false }
+            guard w.canAdd(inp) else {
+                noteIssue("add_input", item, w.error)
+                return false
+            }
             w.add(inp)
-            guard w.startWriting() else { return false }
+            guard w.startWriting() else {
+                noteIssue("start", item, w.error)
+                return false
+            }
             w.startSession(atSourceTime: .zero)
             self.writer = w
             self.input = inp
             self.adaptor = adp
             return true
         } catch {
+            noteIssue("setup", item, error)
             return false
         }
     }
@@ -469,6 +498,7 @@ final class StrabismusLabVideoRecorder {
         active = false
         let lastPending = pending
         pending = nil
+        let replacedFrames = replacements
         lock.unlock()
 
         var bgTask: UIBackgroundTaskIdentifier = .invalid
@@ -499,6 +529,9 @@ final class StrabismusLabVideoRecorder {
             defer { endBg() }
             var status = initialStatus
             if let lastPending = lastPending { self.encodeFrame(lastPending) }
+            status.writerIssue = self.firstIssue
+            status.writerBusyFrames = self.writerBusyFrames
+            status.queueReplacements = replacedFrames
             let capturedStamps = self.stamps
             let srcW = self.sourceWidth > 0 ? self.sourceWidth : Int(report.sourceWidth)
             let srcH = self.sourceHeight > 0 ? self.sourceHeight : Int(report.sourceHeight)
@@ -513,7 +546,8 @@ final class StrabismusLabVideoRecorder {
             status.write(in: directory)
             guard let rawURL = self.outputURL, let w = self.writer, let inp = self.input,
                   w.status == .writing, !capturedStamps.isEmpty else {
-                status.errors.append(self.writer?.error?.localizedDescription ?? "no_video_frames")
+                status.writerIssue = status.writerIssue ?? LabWriterIssue("before_finish", error: self.writer?.error)
+                status.errors.append("no_video_frames")
                 status.finished = true
                 status.write(in: directory)
                 let failed = status
@@ -523,8 +557,9 @@ final class StrabismusLabVideoRecorder {
             inp.markAsFinished()
             let sema = DispatchSemaphore(value: 0)
             w.finishWriting { sema.signal() }
-            sema.wait()
-            let ok = (w.status == .completed)
+            let timedOut = sema.wait(timeout: .now() + 45) == .timedOut
+            if timedOut && w.status == .writing { w.cancelWriting() }
+            let ok = !timedOut && w.status == .completed
             self.writer = nil
             self.input = nil
             self.adaptor = nil
@@ -534,7 +569,8 @@ final class StrabismusLabVideoRecorder {
 
             guard ok, FileManager.default.fileExists(atPath: rawURL.path),
                   !AVURLAsset(url: rawURL).tracks(withMediaType: .video).isEmpty else {
-                status.errors.append(w.error?.localizedDescription ?? "raw_video")
+                status.writerIssue = status.writerIssue ?? LabWriterIssue(timedOut ? "timeout" : "finish", error: w.error)
+                status.errors.append("raw_video")
                 status.finished = true
                 status.write(in: directory)
                 let failed = status
@@ -709,6 +745,7 @@ final class StrabismusLabVideoRecorder {
                             sourceW: sourceWidth,
                             sourceH: sourceHeight,
                             searchRadius: searchRadius,
+                            fixed: report.fixedReview,
                             coverEvents: coverEvents,
                             colorSpace: colorSpace
                         )
@@ -764,6 +801,7 @@ final class StrabismusLabVideoRecorder {
         sourceW: Int,
         sourceH: Int,
         searchRadius: CGFloat,
+        fixed: LabFixedReview?,
         coverEvents: [(Double, String, String)],
         colorSpace: CGColorSpace
     ) {
@@ -1010,7 +1048,31 @@ final class StrabismusLabVideoRecorder {
             UIColor(white: 0.14, alpha: 1).setFill()
             UIBezierPath(roundedRect: island, cornerRadius: 5).fill()
 
-            if f.stage.usesOpticalStimulus {
+            let fixedNear = f.stage == .nearFixation ? fixed : nil
+            if let fixedNear = fixedNear {
+                // 画曝光对齐后的实际灯位。空值表示时序不明，与暗码分开。
+                let slot = f.alignedSlot?.intValue
+                let mid = CGPoint(x: phoneOuter.midX, y: phoneOuter.minY + 106)
+                let dual = fixedNear.plan.dual
+                for id in (dual ? [1, 2] : [1]) {
+                    let cy = mid.y + CGFloat(dual ? (id == 1 ? -40 : 40) : 0)
+                    let circle = CGRect(x: mid.x - 32, y: cy - 32, width: 64, height: 64)
+                    ctx.setStrokeColor(colHairline.cgColor)
+                    ctx.strokeEllipse(in: circle)
+                    if slot == id {
+                        ctx.setFillColor(UIColor.white.cgColor)
+                        ctx.fillEllipse(in: circle)
+                    }
+                }
+                ctx.setFillColor(UIColor.black.cgColor)
+                ctx.fillEllipse(in: CGRect(x: mid.x - 5, y: mid.y - 5, width: 10, height: 10))
+                ctx.setFillColor(colCyan.cgColor)
+                ctx.fillEllipse(in: CGRect(x: mid.x - 3, y: mid.y - 3, width: 6, height: 6))
+                let name = slot.map { $0 == 0 ? "暗码" : (dual ? ($0 == 2 ? "下灯" : "上灯") : "中心灯") }
+                drawText(name ?? "时序待核", at: CGPoint(x: phoneOuter.minX + 55, y: phoneOuter.maxY - 49),
+                         color: colCyan, size: 13, mono: true)
+                drawText("曝光对齐", at: CGPoint(x: phoneOuter.minX + 55, y: phoneOuter.maxY - 27), color: colSub, size: 12)
+            } else if f.stage.usesOpticalStimulus {
                 let lum = CGFloat(min(1, max(0, f.stimulusIntensity)))
                 let dotR: CGFloat = 24
                 let dotRect = CGRect(x: phoneOuter.midX - dotR, y: phoneOuter.minY + 26, width: dotR * 2, height: dotR * 2)
@@ -1052,10 +1114,17 @@ final class StrabismusLabVideoRecorder {
             let v3dStr = f.vde3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—"
             let linStr = f.hdePrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—"
             let rollStr = f.rollCorrectionDeg.map { String(format: "%+.1f°", $0.doubleValue) } ?? "—"
-            drawText("3D 水平不对称量（未校准）", at: CGPoint(x: 960, y: 406), color: colSub, size: 12)
-            drawText(hde3dStr, at: CGPoint(x: 960, y: 424), color: colCyan, size: 28, bold: true, mono: true)
-            drawText("3D VDE \(v3dStr)  ·  线性 \(linStr)", at: CGPoint(x: 960, y: 462), color: colInk, size: 13, mono: true)
-            drawText("Roll 旋正：\(rollStr)", at: CGPoint(x: 960, y: 484), color: colSub, size: 12, mono: true)
+            if let check = fixedNear {
+                drawText("8 秒整段复核", at: CGPoint(x: 960, y: 406), color: colSub, size: 12)
+                drawText(check.mainLabel, at: CGPoint(x: 960, y: 426), color: colCyan, size: 18, bold: true)
+                drawText(check.lampLabel, at: CGPoint(x: 960, y: 457), color: colInk, size: 13)
+                drawText(check.irisLabel, at: CGPoint(x: 960, y: 480), color: colSub, size: 13)
+            } else {
+                drawText("3D 水平不对称量（未校准）", at: CGPoint(x: 960, y: 406), color: colSub, size: 12)
+                drawText(hde3dStr, at: CGPoint(x: 960, y: 424), color: colCyan, size: 28, bold: true, mono: true)
+                drawText("3D VDE \(v3dStr)  ·  线性 \(linStr)", at: CGPoint(x: 960, y: 462), color: colInk, size: 13, mono: true)
+                drawText("Roll 旋正：\(rollStr)", at: CGPoint(x: 960, y: 484), color: colSub, size: 12, mono: true)
+            }
 
             let lVis = f.leftVisibilityContrast.map { String(format: "%.0f", $0.floatValue) } ?? "-"
             let rVis = f.rightVisibilityContrast.map { String(format: "%.0f", $0.floatValue) } ?? "-"

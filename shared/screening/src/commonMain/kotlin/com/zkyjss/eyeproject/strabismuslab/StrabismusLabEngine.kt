@@ -191,6 +191,12 @@ class StrabismusLabEngine(
     private var coverEvidence = LabCoverEvidence()
     private var firstAttemptIndex = 0
     private var nearAnalysis: LabNearAnalysis.Result? = null
+    private var fixedPlan: LabFixedPlan? = null
+    private var fixedReview: LabFixedReview? = null
+    private var fixedCamera: LabCameraIntrinsics? = null
+    /** 双端在同一个显示回调里取灯位与亮度，不能用回调次数推算灯次。 */
+    var activeFixedSlot: Int = 0
+        private set
     private var stopReason: String? = null
     private var distanceRecovery = false
     private var distanceBadSince: Long? = null
@@ -222,6 +228,9 @@ class StrabismusLabEngine(
     /** 最近一次写入帧日志的帧号（供视频录制器把视频帧与 report.frames 精确一一对应）。 */
     val lastLoggedFrameIndex: Int get() = frameCounter
     val lastLoggedStage: LabStage? get() = frameLogs.lastOrNull()?.stage
+    val lastFixedSlot: Int? get() = frameLogs.lastOrNull()?.displaySlotAtCallback
+    val lastFixedXMm: Double? get() = fixedPlan?.fixationXMm?.takeIf { (lastFixedSlot ?: 0) > 0 }
+    val lastFixedYMm: Double? get() = lastFixedSlot?.takeIf { it > 0 }?.let { fixedPlan?.yMm(it) }
 
     fun noteGuidanceReplay(nowMs: Long, message: String) {
         if (research && stageWaiting) cues += LabActionCue(nowMs, message, source = "REPLAY")
@@ -262,10 +271,33 @@ class StrabismusLabEngine(
     fun startResearchSession(newConfig: LabProtocolConfig, nowMs: Long): String =
         beginSession(newConfig, nowMs, useGuidance = true, useResearch = true)
 
+    /** 显式开启固定固视看近，对照组只改发光点的位置。台架、临床和自定义协议不走这个入口。 */
+    fun startFixedNearSession(newConfig: LabProtocolConfig, nowMs: Long, dual: Boolean, pilotMask: Int = 0): String {
+        val pilot = LabPilot.next(newConfig.subjectId, pilotMask)
+        require(newConfig.subjectId.isNotBlank() && !LabPilot.invalidId(newConfig.subjectId))
+        require(pilot == null || pilot.ready(newConfig.glassesState))
+        val plan = LabFixedPlan(pilot?.dual ?: dual, newConfig.lightOffsetXMm, pilot?.index ?: 0)
+        val cfg = newConfig.copy(
+            subjectId = if (pilot != null) newConfig.subjectId.trim().uppercase() else newConfig.subjectId.trim(),
+            codingScheme = LabCodingScheme.M_SEQUENCE, chipDurationMs = plan.chipMs.toLong(),
+            stimulusDiameterMm = plan.diameterMm, fixationDotDiameterMm = 2.8,
+            lightOffsetYMm = plan.fixationYMm, targetDistanceCm = 33f, distanceToleranceCm = 3f, searchRadiusFraction = .8f,
+            includeNear = true, nearDurationSec = 8, includeFar = false, includePursuit = false,
+            includeCover = pilot == null && newConfig.includeCover,
+        )
+        return beginSession(cfg, nowMs, useGuidance = true, useResearch = true, fixed = plan)
+    }
+
     fun startSession(newConfig: LabProtocolConfig, nowMs: Long): String =
         beginSession(newConfig, nowMs, useGuidance = false, useResearch = false)
 
-    private fun beginSession(newConfig: LabProtocolConfig, nowMs: Long, useGuidance: Boolean, useResearch: Boolean): String {
+    private fun beginSession(
+        newConfig: LabProtocolConfig, nowMs: Long, useGuidance: Boolean, useResearch: Boolean, fixed: LabFixedPlan? = null,
+    ): String {
+        fixedPlan = fixed
+        fixedReview = null
+        fixedCamera = null
+        activeFixedSlot = 0
         guided = useGuidance && newConfig.codingScheme.usesTemporalCode
         research = useResearch && guided
         attempts.clear()
@@ -310,7 +342,11 @@ class StrabismusLabEngine(
     private fun stageRunningPrompt(stage: LabStage): String {
         val distInt = config.targetDistanceCm.coerceIn(18f, 45f).toInt()
         return when (stage) {
-            LabStage.NEAR_FIXATION -> if (config.codingScheme == LabCodingScheme.DARK) "保持正视" else "盯住灯中央的小点 · 保持 $distInt cm"
+            LabStage.NEAR_FIXATION -> when {
+                fixedPlan != null -> "一直看蓝色小点 · 保持 $distInt cm"
+                config.codingScheme == LabCodingScheme.DARK -> "保持正视"
+                else -> "盯住灯中央的小点 · 保持 $distInt cm"
+            }
             LabStage.FAR_FIXATION -> "越屏注视 6 m 远目标 · 手机稳在 $distInt cm"
             LabStage.COVER_TEST -> coverSteps.getOrNull(coverIndex)?.label ?: "动态遮盖"
             LabStage.PURSUIT -> "头部不动，双眼平滑跟随橙点"
@@ -436,6 +472,10 @@ class StrabismusLabEngine(
     }
 
     fun resetToIdle() {
+        fixedPlan = null
+        fixedCamera = null
+        fixedReview = null
+        activeFixedSlot = 0
         currentStageIdx = -1
         stageWaiting = false
         readyHoldStartMs = null
@@ -457,13 +497,21 @@ class StrabismusLabEngine(
     /** 显示刷新帧回调（由 Compose / SwiftUI 60Hz 帧时钟触发），写入真实绘制时间戳供 v0.8 解调。 */
     fun recordDisplayTick(hostTimeMs: Long, screenBrightness: Double = 1.0): Pair<Float, Double> {
         val stage = _live.value.stage
+        val plan = fixedPlan.takeIf { stage == LabStage.NEAR_FIXATION }
+        activeFixedSlot = 0
+        if (fixedPlan != null && (stage == LabStage.IDLE || stage == LabStage.COMPLETED)) return 0f to -1.0
         if (stageWaiting || hostTimeMs < stageStartMs) {
+            if (plan != null) activeFixedSlot = 1
             return 1f to 1.0
         }
         val elapsedSec = max(0.0, (hostTimeMs - stageStartMs) / 1000.0)
         val chipSec = config.chipDurationMs / 1000.0
         val cover = stage == LabStage.COVER_TEST
         val chip = if (cover) ((hostTimeMs-stageStartMs)/CodedCover.CHIP_MS).toInt() else (elapsedSec / chipSec).toInt()
+        if (plan != null) {
+            if (chip !in plan.slots.indices) return 0f to -1.0
+            activeFixedSlot = plan.slot(chip)
+        }
         val scheme = activeCodingScheme(stage)
         val code = if (cover) (if (CodedCover.high(chip)) 1.0 else -1.0)
             else StimulusCodeV8.codeValue(elapsedSec, chipSec, scheme)
@@ -481,6 +529,9 @@ class StrabismusLabEngine(
                 chip = chip,
                 elapsedSec = elapsedSec,
                 screenBrightness = screenBrightness,
+                activeLightSlot = plan?.let { activeFixedSlot },
+                activeLightOffsetXMm = plan?.fixationXMm?.takeIf { activeFixedSlot > 0 },
+                activeLightOffsetYMm = plan?.yMm(activeFixedSlot)?.takeIf { activeFixedSlot > 0 },
             )
         }
         return intensity.toFloat() to code
@@ -691,6 +742,10 @@ class StrabismusLabEngine(
             "FPS_APPROX"
         }
         lastExposureSource = frameExposureSource
+        if (fixedPlan != null && stage == LabStage.NEAR_FIXATION && fixedCamera == null) {
+            // 冻结确认时的内参，后来的重新对焦或遮盖帧不影响前六秒。
+            fixedCamera = mergedIntrinsics
+        }
 
         // 反应缓冲期（默认前 0.5s）：给受试者收手、锁瞳与进入状态的时间，此段帧保持 1:1 视频同步与硬件丢帧审计，但不参与任何分析计算
         if (nowMs < stageStartMs) {
@@ -770,7 +825,8 @@ class StrabismusLabEngine(
 
         val elapsedStageSec = max(0.0, (nowMs - stageStartMs) / 1000.0)
         val stageScheme = activeCodingScheme(stage)
-        val (stimIntensity, stimCode) = if (stage == LabStage.COVER_TEST) {
+        val fixedNear = fixedPlan != null && stage == LabStage.NEAR_FIXATION
+        val (stimIntensity, stimCode) = if (stage == LabStage.COVER_TEST || fixedNear) {
             val ev = stageDisplayEvents[stage]?.lastOrNull()
             (ev?.intensity ?: 0.0) to (ev?.code ?: 0.0)
         } else if (stage.usesOpticalStimulus) {
@@ -786,7 +842,7 @@ class StrabismusLabEngine(
         val hardMinDist = (targetDist - 8f).coerceAtLeast(15f)
         val hardMaxDist = (targetDist + 15f).coerceAtMost(55f)
         val rejection = when {
-            blinkPaused -> "眨眼，暂停测距"
+            blinkPaused || (fixedNear && blinking) -> "眨眼，暂停测距"
             face == null -> "未检测到人脸"
             stage != LabStage.COVER_TEST && (leftEye == null || rightEye == null) -> "双眼关键点不完整"
             distCm !in hardMinDist..hardMaxDist -> "距离越界（${fmt1(distCm.toDouble())} cm，目标 ${targetDist.toInt()} cm）"
@@ -972,7 +1028,7 @@ class StrabismusLabEngine(
             targetNormY = if (stage == LabStage.PURSUIT) targetY else null,
             leftIrisX = leftCenter?.x,
             leftIrisY = leftCenter?.y,
-            leftIrisDiameterPx = leftEye?.irisDiameterPx,
+            leftIrisDiameterPx = if (fixedNear) leftOpt?.irisDiameterPx else leftEye?.irisDiameterPx,
             leftEar = leftEar,
             leftVisibilityContrast = leftOpt?.irisVisibilityContrast,
             leftGlintX = lBest?.x,
@@ -983,7 +1039,7 @@ class StrabismusLabEngine(
             leftRelY = lRelY,
             rightIrisX = rightCenter?.x,
             rightIrisY = rightCenter?.y,
-            rightIrisDiameterPx = rightEye?.irisDiameterPx,
+            rightIrisDiameterPx = if (fixedNear) rightOpt?.irisDiameterPx else rightEye?.irisDiameterPx,
             rightEar = rightEar,
             rightVisibilityContrast = rightOpt?.irisVisibilityContrast,
             rightGlintX = rBest?.x,
@@ -1004,6 +1060,8 @@ class StrabismusLabEngine(
             sourceTimestampMs = captureMeta?.sourceTimestampMs ?: frame.sourceElapsedRealtimeMs,
             exposureSec = effectiveExposureSec,
             exposureSource = frameExposureSource,
+            exposureLocked = if (fixedNear) captureMeta?.exposureLocked else null,
+            displaySlotAtCallback = if (fixedNear) activeFixedSlot else null,
         )
 
         val stageTotalSec = when (stage) {
@@ -1030,6 +1088,21 @@ class StrabismusLabEngine(
             val timeout = stage == LabStage.COVER_TEST && !coverHolding && nowMs - coverActionWaitStartMs >= 9_000L
             if (stageFinished || timeout) {
                 stageDurationsSec[stage] = elapsedStageSec
+                if (fixedNear) {
+                    val rows = frameLogs.subList(firstAttemptIndex, frameLogs.size)
+                    val review = LabFixedAnalysis.analyze(
+                        requireNotNull(fixedPlan), fixedCamera ?: LabCameraIntrinsics(),
+                        stageLeftObs[stage].orEmpty(), stageRightObs[stage].orEmpty(), stageDisplayEvents[stage].orEmpty(),
+                        rows.mapNotNull { f -> f.sourceTimestampMs?.let { f.index to it } }.toMap(), stageStartMs,
+                    )
+                    fixedReview = review
+                    val passed = review.usable
+                    recordAttempt(stage, nowMs, if (passed) "ACCEPTED" else "REVIEW",
+                        if (!review.doseComplete) "DISPLAY_INCOMPLETE" else if (passed) null else review.eight.reason,
+                        if (passed) null else review.mainLabel)
+                    // 完整录制与可读性分开。复核项只写入报告，不打断用户，也不提前出数。
+                    return if (advanceStage(nowMs)) buildReport(nowMs) else null
+                }
                 val problem = if (timeout) "遮盖动作等待超时" else checkCurrentStage(stage)
                 if (problem != null) {
                     val reason = when {
@@ -1151,7 +1224,8 @@ class StrabismusLabEngine(
             leftVisible = stageLeftObs[stage].orEmpty().count { it.visible },
             rightVisible = stageRightObs[stage].orEmpty().count { it.visible },
             conflictFrames = coverEvidence.conflicts, prefix = result?.prefix,
-            windows = result?.windows.orEmpty(), selectedMode = result?.selected?.quality?.mode,
+            windows = result?.windows.orEmpty(), selectedMode = if (stage == LabStage.NEAR_FIXATION && fixedReview != null)
+                "FIXED_8S" else result?.selected?.quality?.mode,
             accepted = outcome == "ACCEPTED", leftCover = cover?.left?.audit(), rightCover = cover?.right?.audit(),
         )
     }
@@ -1292,6 +1366,8 @@ class StrabismusLabEngine(
             LabStage.NEAR_FIXATION -> Triple(
                 "看近光码 · ${config.nearDurationSec} 秒",
                 when {
+                    fixedPlan?.dual == true -> "一直看中间的蓝色小点。上下白灯交替时，眼睛不要跟着移动。"
+                    fixedPlan != null -> "一直看蓝色小点。白灯闪烁时，小点位置不变。"
                     config.codingScheme == LabCodingScheme.DARK -> "手机保持在眼前 $distInt 厘米，保持正视。"
                     canAuto -> "盯住灯中央的小点，保持 $distInt 厘米，稳住即自动开始。"
                     else -> "手机保持在眼前 $distInt 厘米，全程盯住灯中央的小点。"
@@ -1508,9 +1584,33 @@ class StrabismusLabEngine(
             LabStage.FAR_FIXATION to ((farL?.irisRefineRelX ?: 0.0) to (farL?.irisRefineRelY ?: 0.0) to ((farR?.irisRefineRelX ?: 0.0) to (farR?.irisRefineRelY ?: 0.0))),
         )
 
-        val intrinsics = lastIntrinsics?.takeIf { it.isValid }
+        val intrinsics = (fixedCamera ?: lastIntrinsics)?.takeIf { it.isValid }
         val kPrismPerRadius = StrabismusProtocol.PRISM_PER_IRIS_UNIT * 0.5
+        val fixedSlots = fixedReview?.let { review ->
+            val stage = LabStage.NEAR_FIXATION
+            val t = attempts.first { it.stage == stage }.startMs
+            val clock = FixedClock(stageDisplayEvents[stage].orEmpty(),
+                frameLogs.mapNotNull { f -> f.sourceTimestampMs?.let { f.index to it } }.toMap(), t, review.plan)
+            (clock.align(stageLeftObs[stage].orEmpty(), 0, 8000) + clock.align(stageRightObs[stage].orEmpty(), 0, 8000))
+                .associate { it.row.frameIndex to it.slot }
+        }.orEmpty()
         val enrichedFrames = frameLogs.map { f ->
+            if (fixedPlan != null && f.stage == LabStage.NEAR_FIXATION) {
+                // 候选列表和原始眼区仍在。窗口峰不能冒充每帧都实测到的映光。
+                val slot = fixedSlots[f.index]
+                val phase = when (slot) {
+                    null -> LabEmissionPhase.UNKNOWN
+                    0 -> LabEmissionPhase.OFF
+                    else -> LabEmissionPhase.ON
+                }
+                return@map f.copy(
+                    alignedSlot = slot, leftEmissionPhase = phase, rightEmissionPhase = phase,
+                    leftGlintX = null, leftGlintY = null, leftGlintConfidence = null,
+                    rightGlintX = null, rightGlintY = null, rightGlintConfidence = null,
+                    leftRelX = null, leftRelY = null, rightRelX = null, rightRelY = null,
+                    leftGlintSource = LabGlintSource.UNAVAILABLE, rightGlintSource = LabGlintSource.UNAVAILABLE,
+                )
+            }
             val le = leftEstimateByFrame[f.index]
             val re = rightEstimateByFrame[f.index]
             val stageRefine = irisRefineByStage[f.stage]
@@ -1858,7 +1958,17 @@ class StrabismusLabEngine(
             )
         }
 
-        val nearMetrics = computeAlignment(LabStage.NEAR_FIXATION, nearL, nearR)
+        val nearMetrics = if (fixedPlan == null) computeAlignment(LabStage.NEAR_FIXATION, nearL, nearR)
+            else fixedReview?.takeIf { it.usable }?.eight?.let { e ->
+                val value = requireNotNull(e.full)
+                LabAlignmentMetrics(
+                    stage = LabStage.NEAR_FIXATION, rawAsymmetryPrism = value.h,
+                    hdeVergence3dPrism = value.c, vde3dPrism = value.v,
+                    stableOnOnly = true, validBinocularFrames = e.jointFrames,
+                    totalStageFrames = frameLogs.count { it.stage == LabStage.NEAR_FIXATION },
+                    leftCodeVerified = true, rightCodeVerified = true,
+                )
+            }
         val farMetrics = computeAlignment(LabStage.FAR_FIXATION, farL, farR)
         val nearVerifiedBoth = (nearL?.codeVerified == true && nearR?.codeVerified == true)
         val nearOrthoConfirmed = nearVerifiedBoth &&
@@ -1930,6 +2040,7 @@ class StrabismusLabEngine(
         val verticalCorroborated = nearHAbnormal || coverAbnormal
         val highRiskTriggered = nearHAbnormal || (nearVAbnormal && verticalCorroborated)
         val riskGrade = when {
+            fixedPlan != null -> LabRiskGrade.INCONCLUSIVE
             research && zero == null -> LabRiskGrade.INCONCLUSIVE
             guided && (status != LabSessionStatus.COMPLETED ||
                 (config.includeCover && (!calibration.verified || zero == null)) ||
@@ -1962,12 +2073,18 @@ class StrabismusLabEngine(
             add("搜索半径 ${fmt2(config.searchRadiusFraction.toDouble())} R · ${config.codingScheme.label} · ${config.chipDurationMs} ms" +
                 if (config.includeCover) " · 遮盖上下灯分时编码" else "")
             if (research) {
-                if (zero == null && nearMetrics != null) add("水平聚散量未做单眼零位校准，仅供研究对照。")
+                if ((fixedPlan != null || zero == null) && nearMetrics != null) add("水平聚散量未做单眼零位校准，仅供研究对照。")
                 attempts.filter { it.outcome == "REJECTED" || it.outcome == "RETRY" }.forEach {
                     add("${it.stage.title}第 ${it.number} 次 · ${it.prompt ?: it.reason.orEmpty()}")
                 }
             }
-            nearMetrics?.let { nm ->
+            fixedReview?.let {
+                add(it.detail)
+                if (it.warningLabel.isNotEmpty()) add(it.warningLabel)
+                add("灯序回调 ${it.shownChips}/64 · ${it.shadowLabel}")
+                if (!it.usable) add(it.mainLabel)
+            }
+            nearMetrics?.takeIf { fixedPlan == null }?.let { nm ->
                 val ver = if (nearVerified) "双眼光码通过" else "光码未全过"
                 val onTag = if (nm.stableOnOnly) "稳定ON帧" else "全测帧"
                 val sigmaTag = nm.sigmaGeomHdePrism?.let { " ±σ_geom ${fmt1(it)}Δ" } ?: ""
@@ -2015,6 +2132,9 @@ class StrabismusLabEngine(
                         chip = ev.chip,
                         elapsedSec = ev.elapsedSec,
                         screenBrightness = ev.screenBrightness,
+                        activeLightSlot = ev.activeLightSlot,
+                        activeLightOffsetXMm = ev.activeLightOffsetXMm,
+                        activeLightOffsetYMm = ev.activeLightOffsetYMm,
                     )
                 }
             }
@@ -2043,8 +2163,10 @@ class StrabismusLabEngine(
 
         return LabSessionReport(
             sessionId = sessionId,
-            schemaVersion = if (research) 3 else 2,
-            algorithmVersion = if (research) RESEARCH_VERSION else "lab-vergence-m15-v2",
+            schemaVersion = if (fixedPlan != null) 4 else if (research) 3 else 2,
+            algorithmVersion = if (fixedPlan != null) FIXED_VERSION else if (research) RESEARCH_VERSION else "lab-vergence-m15-v2",
+            fixedPlan = fixedPlan,
+            fixedReview = fixedReview,
             attempts = attempts.toList(),
             coverCoding = if (config.includeCover) CodedCover.SCHEME else null,
             coverCodeVerified = calibration.verified,
@@ -2067,6 +2189,10 @@ class StrabismusLabEngine(
             confidenceScore = confidenceScore,
             headline = when {
                 status == LabSessionStatus.CANCELLED -> "本次已取消，保留已采记录"
+                fixedPlan != null && fixedReview == null -> "看近未录满 8 秒，保留原始记录"
+                fixedPlan != null && nearMetrics == null -> "看近已录满 8 秒 · 读数待复核"
+                fixedPlan != null && config.includeCover && !coverAccepted -> "看近已录满，遮盖对照未完成"
+                fixedPlan != null -> "看近已录满 8 秒 · 水平聚散量未校准"
                 research && config.includeNear && nearMetrics == null -> attempts.lastOrNull { it.stage == LabStage.NEAR_FIXATION }
                     ?.prompt?.let { "看近未通过 · $it" } ?: "看近未完成，未输出度数"
                 research && nearMetrics != null && config.includeFar && farMetrics == null -> "看近通过，看远未完成"

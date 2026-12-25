@@ -193,6 +193,7 @@ class LabActivity : ComponentActivity() {
                             refreshCamera(ui.destination, ui.config.searchRadiusFraction, force = true)
                         },
                         onUpdateConfig = viewModel::updateConfig,
+                        onFixedDual = viewModel::setFixedDual,
                         onToggleOverlay = viewModel::setPreviewOverlay,
                         onStart = viewModel::startCapture,
                         onOpenHistory = viewModel::openHistory,
@@ -200,6 +201,7 @@ class LabActivity : ComponentActivity() {
 
                     LabDestination.CAPTURE -> CaptureStageScreen(
                         bench = ui.workspace == LabWorkspace.BENCH,
+                        fixedDual = if (ui.workspace == LabWorkspace.NEAR) ui.pilot?.dual ?: ui.fixedDual else null,
                         live = live,
                         config = ui.config,
                         analyzing = ui.analyzing,
@@ -318,6 +320,7 @@ private fun ConsoleScreen(
     onRequestPermission: () -> Unit,
     onAttachPreview: (PreviewView) -> Unit,
     onUpdateConfig: ((LabProtocolConfig) -> LabProtocolConfig) -> Unit,
+    onFixedDual: (Boolean) -> Unit,
     onToggleOverlay: (Boolean) -> Unit,
     onStart: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -327,6 +330,8 @@ private fun ConsoleScreen(
     val custom = ui.workspace == LabWorkspace.CUSTOM
     val clinical = ui.workspace == LabWorkspace.CLINICAL
     val bench = ui.workspace == LabWorkspace.BENCH
+    val near = ui.workspace == LabWorkspace.NEAR
+    val pilot = ui.pilot
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -370,11 +375,12 @@ private fun ConsoleScreen(
             if (!custom) {
                 val hint = when {
                     clinical -> "手机保持 33 cm，先看近，再注视 6 m 外的目标。"
+                    near -> "保持 33 cm，稳定后自动开始。全程看蓝色小点。"
                     bench -> "手动开始 8 秒单灯测试。保存显示时序和曝光日志。"
                     else -> "看近 8 秒，稳定后自动开始。配对录像请用 iPhone。"
                 }
                 Text(hint, style = LabType.body, color = LabColors.inkSecondary)
-                if (!bench && cfg.codingScheme.usesTemporalCode) {
+                if (!bench && pilot == null && cfg.codingScheme.usesTemporalCode) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("加做遮盖对照（可选）", style = LabType.body, modifier = Modifier.weight(1f))
                         androidx.compose.material3.Switch(checked = cfg.includeCover, onCheckedChange = { value ->
@@ -509,7 +515,7 @@ private fun ConsoleScreen(
                         SelectPill(g, cfg.glassesState == g) { onUpdateConfig { it.copy(glassesState = g) } }
                     }
                 }
-                if (!bench) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!bench && !near) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("室内自然光", "背窗强反光", "诊室强光", "暗室").forEach { l ->
                         SelectPill(l, cfg.lightingCondition == l) { onUpdateConfig { it.copy(lightingCondition = l) } }
                     }
@@ -517,7 +523,23 @@ private fun ConsoleScreen(
             }
 
             // 光码与算法参数（v0.8 + 0.80R）
-            if (!clinical && !custom) {
+            if (ui.invalidPilot) {
+                Text("本批编号为 P16-G01 至 G04 或 P16-N01 至 N04", style = LabType.body, color = LabColors.caution)
+            } else if (near && pilot != null) {
+                LabCard(if (ui.historyReady) pilot.title else "正在核对已录条目") {
+                    Text(pilot.order, style = LabType.metricMono, color = LabColors.accent)
+                    if (!pilot.finished && cfg.glassesState != pilot.correction) {
+                        Text("请核对编号和矫正方式，本组为" + pilot.correction, style = LabType.body, color = LabColors.caution)
+                    } else Text(pilot.instruction, style = LabType.body)
+                }
+            } else if (near) {
+                LabCard("灯位") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SelectPill("固定双灯", ui.fixedDual) { onFixedDual(true) }
+                        SelectPill("中心单灯", !ui.fixedDual) { onFixedDual(false) }
+                    }
+                }
+            } else if (!clinical && !custom) {
                 LabCard("单灯对照") {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(LabCodingScheme.M_SEQUENCE to "编码", LabCodingScheme.STEADY to "常亮",
@@ -617,7 +639,7 @@ private fun ConsoleScreen(
         ) {
             Button(
                 onClick = if (hasPermission) onStart else onRequestPermission,
-                enabled = !hasPermission || (cfg.activeStages.isNotEmpty() && cfg.subjectId.isNotBlank()),
+                enabled = !hasPermission || (cfg.activeStages.isNotEmpty() && cfg.subjectId.isNotBlank() && ui.pilotReady),
                 shape = LabShapes.control,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = LabColors.accent,
@@ -647,11 +669,12 @@ private fun ConsoleScreen(
 @Composable
 private fun CaptureStageScreen(
     bench: Boolean,
+    fixedDual: Boolean?,
     live: LabLiveState,
     config: LabProtocolConfig,
     analyzing: Boolean,
     feedback: LabAndroidFeedback,
-    onDisplayTick: () -> Pair<Float, Double>,
+    onDisplayTick: () -> Triple<Float, Double, Boolean>,
     onConfirmStage: () -> Unit,
     onManualCover: () -> Unit,
     onSkipStage: () -> Unit,
@@ -730,8 +753,8 @@ private fun CaptureStageScreen(
         if (analyzing || live.stageWaitingConfirm) return@LaunchedEffect
         while (isActive) {
             withFrameNanos {
-                val (intensity, code) = onDisplayTick()
-                lowerLamp = live.stage == LabStage.COVER_TEST && code < 0.0
+                val (intensity, code, lower) = onDisplayTick()
+                lowerLamp = lower || (live.stage == LabStage.COVER_TEST && code < 0.0)
                 renderedIntensity = intensity
             }
         }
@@ -751,15 +774,17 @@ private fun CaptureStageScreen(
         val isDarkControl = config.codingScheme == LabCodingScheme.DARK && live.stage != LabStage.COVER_TEST
         val priming = live.stageWaitingConfirm || live.inReactionBuffer
         val showLight = !isDarkControl && live.stage.usesOpticalStimulus && (!bench || !live.stageWaitingConfirm)
-        if (live.stage == LabStage.COVER_TEST && showLight) {
+        val fixed = fixedDual != null && live.stage == LabStage.NEAR_FIXATION
+        if ((fixed || live.stage == LabStage.COVER_TEST) && showLight) {
             // 两灯相距 40 mm。注视点固定，不随灯位移动。
             Canvas(Modifier.fillMaxSize()) {
                 val radius = dotDiameterDp.toPx() / 2
                 val top = Offset(size.width / 2, radius + 6.dp.toPx())
                 val gap = (40 * 6.3).dp.toPx()
                 val middle = top + Offset(0f, gap / 2)
-                val lamp = if (!priming && lowerLamp) top + Offset(0f, gap) else top
-                drawCircle(LabColors.stimulusWhite, radius, lamp)
+                val lamp = if (fixed && fixedDual == false) middle else if (!priming && lowerLamp) top + Offset(0f, gap) else top
+                if (!fixed || !analyzing && (priming || renderedIntensity > .5f)) drawCircle(LabColors.stimulusWhite, radius, lamp)
+                if (fixed) drawCircle(LabColors.stimulusBlack, fixDiameterDp.toPx() / 2, middle)
                 drawCoverFocus(middle, fixDiameterDp.toPx() / 2)
             }
         } else if (showLight) {
@@ -806,7 +831,7 @@ private fun CaptureStageScreen(
         // 准备与测量共享上面的光源和固视点。小屏只滚动说明，不移动灯位和开始按钮。
         val reserved = when {
             !showLight -> 0.dp
-            live.stage == LabStage.COVER_TEST -> dotDiameterDp + (40 * 6.3 + 12).dp
+            fixed || live.stage == LabStage.COVER_TEST -> dotDiameterDp + (40 * 6.3 + 12).dp
             else -> dotDiameterDp + 20.dp
         }
         Column(
@@ -830,6 +855,7 @@ private fun CaptureStageScreen(
                     live.stage == LabStage.FAR_FIXATION -> "越过手机，看 6 米外的目标"
                     live.stage == LabStage.PURSUIT -> "跟随橙点移动"
                     isDarkControl -> "保持正视"
+                    fixed -> "一直看蓝色小点"
                     else -> "看白灯中央的小蓝点"
                 }
                 Text(instruction, style = LabType.title)
@@ -837,6 +863,7 @@ private fun CaptureStageScreen(
                     bench -> "确认手机已固定，再开始记录。"
                     live.retryAvailable -> "还能再试一次 · ${live.stageBriefingBody}"
                     live.stage == LabStage.COVER_TEST -> "先睁开双眼，听到口令再遮眼。"
+                    fixed && fixedDual == true -> "白灯上下交替，视线留在中间。可以正常眨眼。"
                     live.stage == LabStage.NEAR_FIXATION && !isDarkControl -> "灯闪时继续看这个点，可以正常眨眼。"
                     else -> live.stageBriefingBody
                 }
@@ -1050,7 +1077,8 @@ private fun HistoryScreen(
                                 style = LabType.caption,
                             )
                             Text(
-                                text = if (bench || !completed) "相机 " + r.frames.size + " 帧 · 显示 " + r.displayEvents.size + " 次"
+                                text = if (r.fixedPlan != null) r.fixedReview?.detail ?: "保留未录满记录"
+                                    else if (bench || !completed) "相机 " + r.frames.size + " 帧 · 显示 " + r.displayEvents.size + " 次"
                                     else "看近 HDE ${r.nearMetrics?.hde3dPrism?.let { String.format("%.1fΔ", it) } ?: "—"} · " +
                                     "光码 L:${if (r.nearLeftCode?.codeVerified == true) "✓" else "×"} R:${if (r.nearRightCode?.codeVerified == true) "✓" else "×"} · ${r.validFrames}/${r.totalFrames} 帧",
                                 style = LabType.microMono,

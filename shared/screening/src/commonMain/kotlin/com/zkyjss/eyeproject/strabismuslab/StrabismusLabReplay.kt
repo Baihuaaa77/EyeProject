@@ -88,7 +88,9 @@ object StrabismusLabReplay {
         leftAnchor: Point2f?,
         rightAnchor: Point2f?,
     ): LabStageReplayResult? {
-        val research = report.algorithmVersion == RESEARCH_VERSION
+        // 双灯按灯位和灰度图复算，旧的候选点回放不能将两盏拼成一个中心光源。
+        if (report.fixedPlan != null && stage == LabStage.NEAR_FIXATION) return null
+        val research = report.guidedReport
         val accepted = report.attempts.lastOrNull { it.stage == stage && it.accepted }
         if (research && stage.usesOpticalStimulus && accepted == null) return null
         val offset = accepted?.windows?.firstOrNull { it.mode == accepted.selectedMode }?.offsetMs ?: 0L

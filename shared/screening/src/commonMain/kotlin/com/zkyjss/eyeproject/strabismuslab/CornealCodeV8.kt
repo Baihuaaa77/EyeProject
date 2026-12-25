@@ -120,6 +120,9 @@ data class LabDisplayEvent(
     val chip: Int,
     val elapsedSec: Double,
     val screenBrightness: Double = 1.0,
+    val activeLightSlot: Int? = null,
+    val activeLightOffsetXMm: Double? = null,
+    val activeLightOffsetYMm: Double? = null,
 )
 
 @Serializable

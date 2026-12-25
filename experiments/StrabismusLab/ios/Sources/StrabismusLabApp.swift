@@ -368,8 +368,9 @@ struct LabCaptureStageView: View {
         TimelineView(.animation) { context in
             VStack(spacing: 0) {
                 LabCaptureTarget(stage: store.live.stage, config: store.config,
-                                 intensity: priming ? 1 : store.renderedIntensity,
-                                 lowerLamp: !priming && store.lowerCoverLamp)
+                                 intensity: store.analyzing ? 0 : (priming ? 1 : store.renderedIntensity),
+                                 lowerLamp: !priming && store.lowerCoverLamp,
+                                 fixedDual: store.quickNear ? store.captureDual : nil)
                     .layoutPriority(1)
                 if store.analyzing {
                     Spacer()
@@ -405,6 +406,7 @@ struct LabCaptureStageView: View {
 
     private var targetHint: String {
         if cover { return "看两灯之间的小蓝点" }
+        if store.quickNear { return "一直看蓝色小点" }
         if store.live.stage == .farFixation { return "越过手机，看 6 米外的目标" }
         return store.config.codingScheme == .dark ? "保持正视" : "看白灯中央的小蓝点"
     }
@@ -418,6 +420,7 @@ struct LabCaptureStageView: View {
                     .foregroundColor(LabPalette.caution).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text(cover ? "先睁开双眼，听到口令再遮眼。" :
+                     store.quickNear && store.captureDual ? "白灯上下交替，视线留在中间。可以正常眨眼。" :
                      store.live.stage == .farFixation ? "保持手机位置不动。" :
                         store.config.codingScheme == .dark ? "此轮不亮灯。" : "灯闪时继续看这个点，可以正常眨眼。")
                     .font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
@@ -556,7 +559,11 @@ struct LabDashboardView: View {
                     if tab == 0 {
                         overviewContent
                     } else if tab == 1 {
-                        codedContent
+                        if let review = report.fixedReview {
+                            LabFixedSummary(review: review)
+                        } else {
+                            codedContent
+                        }
                     } else if tab == 2 {
                         debugContent
                     } else if tab == 3 {
@@ -613,10 +620,14 @@ struct LabDashboardView: View {
                         .background(captureColor(report).opacity(0.16))
                         .clipShape(Capsule())
                     Spacer()
-                    Text(report.guidedReport ? report.captureDetail : "置信 \(Int(report.confidenceScore * 100))%")
+                    Text(report.fixedPlan?.title ?? (report.guidedReport ? report.captureDetail : "置信 \(Int(report.confidenceScore * 100))%"))
                         .font(LabFont.microMono).foregroundColor(LabPalette.inkSecondary)
                 }
                 Text(report.headline).font(LabFont.section).foregroundColor(LabPalette.inkPrimary)
+                if let check = report.fixedReview {
+                    Text(check.lampLabel + " · " + check.irisLabel)
+                        .font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+                }
                 if let status = store.archiveStatus {
                     Text(status.description)
                         .font(LabFont.caption)
@@ -651,7 +662,7 @@ struct LabDashboardView: View {
                 }.labCard()
             }
 
-            if let nm = report.nearMetrics, nm.hdeVergence3dPrism != nil {
+            if report.fixedPlan == nil, let nm = report.nearMetrics, nm.hdeVergence3dPrism != nil {
                 DisclosureGroup("查看几何与线性对照") {
                     auditRow("水平眼位 / 原始聚散", "\(nm.hde3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—") / \(nm.hdeVergence3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—")")
                     auditRow("线性 175.5 HDE / 3D SD", "\(nm.hdePrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—") / ±\(nm.hde3dSdPrism.map { String(format: "%.1fΔ", $0.doubleValue) } ?? "—")")
@@ -668,17 +679,18 @@ struct LabDashboardView: View {
                 .labCard()
             }
 
-            VStack(alignment: .leading, spacing: 10) {
-                Text("双目虹膜归一化角膜映光靶图").font(LabFont.section).foregroundColor(LabPalette.inkPrimary)
-                LabBinocularTargetMap(
-                    leftPoints: report.leftScatter,
-                    rightPoints: report.rightScatter,
-                    leftAnchor: (report.nearLeftCode?.referenceRelX?.doubleValue, report.nearLeftCode?.referenceRelY?.doubleValue),
-                    rightAnchor: (report.nearRightCode?.referenceRelX?.doubleValue, report.nearRightCode?.referenceRelY?.doubleValue),
-                    searchRadius: report.config.searchRadiusFraction
-                )
+            if report.fixedPlan == nil {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("双目虹膜归一化角膜映光靶图").font(LabFont.section).foregroundColor(LabPalette.inkPrimary)
+                    LabBinocularTargetMap(
+                        leftPoints: report.leftScatter,
+                        rightPoints: report.rightScatter,
+                        leftAnchor: (report.nearLeftCode?.referenceRelX?.doubleValue, report.nearLeftCode?.referenceRelY?.doubleValue),
+                        rightAnchor: (report.nearRightCode?.referenceRelX?.doubleValue, report.nearRightCode?.referenceRelY?.doubleValue),
+                        searchRadius: report.config.searchRadiusFraction
+                    )
+                }.labCard()
             }
-            .labCard()
         }
     }
 
@@ -999,6 +1011,41 @@ struct LabShareSheet: UIViewControllerRepresentable {
 
 // MARK: - Helpers
 
+private struct LabFixedSummary: View {
+    let review: LabFixedReview
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(review.plan.title + " · 8 秒").font(LabFont.section)
+            auditRow("显示码元", "\(review.shownChips) / 64")
+            auditRow("亮码分布", review.displayLabel)
+            auditRow("前 2 秒", review.prefixLabel)
+            Divider().background(LabPalette.hairline)
+            Text(review.mainLabel).font(LabFont.section)
+                .foregroundColor(review.usable && review.eight.warnings.isEmpty ? LabPalette.verified : LabPalette.caution)
+            auditRow("映光", review.lampLabel)
+            if review.plan.dual {
+                Text("整段上下灯纵向位移 · 实测 / 预期").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+                auditRow("左眼", review.leftMotion)
+                auditRow("右眼", review.rightMotion)
+            }
+            auditRow("虹膜", review.irisLabel)
+            if !review.warningLabel.isEmpty {
+                Text(review.warningLabel).font(LabFont.caption).foregroundColor(LabPalette.caution)
+            }
+            auditRow("前后 4 秒最大差", review.eight.gapLabel)
+            Divider().background(LabPalette.hairline)
+            Text("提前结束试算").font(LabFont.section)
+            auditRow("前后 3 秒最大差", review.six.gapLabel)
+            auditRow("前 6 秒", review.six.statusLabel)
+            Text(review.shadowLabel).font(LabFont.metricMono)
+                .foregroundColor(review.suggestStopAtSix && !review.shadowAgrees ? LabPalette.caution : LabPalette.accent)
+            Text("实际保留 8 秒。试算只使用前 6 秒，不改变本次结果。")
+                .font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+        }.labCard()
+    }
+}
+
 private extension View {
     func labCard() -> some View {
         self
@@ -1066,6 +1113,7 @@ private func auditRow(_ label: String, _ value: String) -> some View {
 }
 
 private func captureColor(_ report: LabSessionReport) -> Color {
+    if report.fixedReview?.eight.warnings.isEmpty == false { return LabPalette.caution }
     if report.guidedReport { return report.captureComplete ? LabPalette.verified : LabPalette.caution }
     let grade = report.riskGrade
     switch grade {

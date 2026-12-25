@@ -7,6 +7,7 @@ struct LabCaptureTarget: View {
     let config: LabProtocolConfig
     let intensity: Float
     let lowerLamp: Bool
+    var fixedDual: Bool? = nil
 
     private var diameter: CGFloat { CGFloat(min(220, max(28, config.stimulusDiameterMm * 6.05))) }
     private var gap: CGFloat { 40 * 6.05 }
@@ -15,7 +16,25 @@ struct LabCaptureTarget: View {
     private var dark: Bool { !cover && config.codingScheme == .dark }
 
     var body: some View {
-        if stage.usesOpticalStimulus && !dark {
+        if near, let dual = fixedDual {
+            // 无论单双灯，固视靶始终位于两灯中点，且与遮盖环节同形同位。
+            let fix = CGFloat(config.fixationDotDiameterMm * 6.05)
+            let middle = (diameter + gap) / 2
+            let offset = dual ? (lowerLamp ? gap : 0) : gap / 2
+            ZStack(alignment: .top) {
+                Circle().fill(Color(white: Double(min(1, max(0, intensity)))))
+                    .frame(width: diameter, height: diameter).offset(y: offset)
+                ZStack {
+                    Circle().fill(LabPalette.stimulusBlack)
+                    LabCoverFocus(diameter: fix)
+                }.frame(width: fix, height: fix).offset(y: middle - fix / 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .top)
+            .frame(height: diameter + gap, alignment: .top)
+            .padding(.top, 9)
+            .transaction { $0.animation = nil }
+            .accessibilityHidden(true)
+        } else if stage.usesOpticalStimulus && !dark {
             let fix = CGFloat(min(26, max(cover ? 4 : 0, config.fixationDotDiameterMm * 6.05)))
             ZStack(alignment: .top) {
                 if near {

@@ -205,6 +205,7 @@ private fun BenchSummary(report: LabSessionReport) {
 private fun OverviewTab(report: LabSessionReport) {
     val gradeColor = when {
         !report.guidedReport -> riskColor(report.riskGrade)
+        report.fixedReview?.eight?.warnings?.isNotEmpty() == true -> LabColors.caution
         report.captureComplete -> LabColors.verified
         else -> LabColors.caution
     }
@@ -275,7 +276,7 @@ private fun OverviewTab(report: LabSessionReport) {
         }
 
         // 双目虹膜角膜映光靶图
-        LabCard("双目虹膜归一化角膜映光靶图") {
+        if (report.fixedPlan == null) LabCard("双目虹膜归一化角膜映光靶图") {
             BinocularGlintTargetMap(
                 leftPoints = report.leftScatter,
                 rightPoints = report.rightScatter,
@@ -325,6 +326,36 @@ private fun AlignmentSummary(title: String, metrics: com.zkyjss.eyeproject.strab
 
 @Composable
 private fun CodedVerificationTab(report: LabSessionReport) {
+    report.fixedReview?.let { review ->
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            LabCard(review.plan.title + " · 8 秒") {
+                AuditRow("显示码元", "${review.shownChips} / 64")
+                AuditRow("亮码分布", review.displayLabel)
+                AuditRow("前 2 秒", review.prefixLabel)
+                AuditRow("全段", review.mainLabel)
+                AuditRow("映光", review.lampLabel)
+                AuditRow("虹膜", review.irisLabel)
+                if (review.warningLabel.isNotBlank()) {
+                    Text(review.warningLabel, style = LabType.body, color = LabColors.caution)
+                }
+                if (review.plan.dual) {
+                    Text("整段上下灯纵向位移 · 实测 / 预期", style = LabType.body, color = LabColors.inkSecondary)
+                    AuditRow("左眼", review.leftMotion)
+                    AuditRow("右眼", review.rightMotion)
+                }
+                AuditRow("前后 4 秒最大差", review.eight.gapLabel)
+            }
+            LabCard("提前结束试算") {
+                AuditRow("前后 3 秒最大差", review.six.gapLabel)
+                AuditRow("前 6 秒", review.six.statusLabel)
+                Text(review.shadowLabel, style = LabType.body, color =
+                    if (review.suggestStopAtSix && !review.shadowAgrees) LabColors.caution else LabColors.accent)
+                Text("实际保留 8 秒。试算只使用前 6 秒，不改变本次结果。", style = LabType.caption)
+            }
+        }
+        return
+    }
     var stageChoice by remember { mutableIntStateOf(0) } // 0 = 看近, 1 = 看远
     var eyeChoice by remember { mutableIntStateOf(0) }   // 0 = 左眼, 1 = 右眼
     val activeResult: CornealCodeV8Result? = when (stageChoice) {

@@ -127,6 +127,18 @@ object CornealOptics3D {
         intrinsics: LabCameraIntrinsics,
         nasalSign: Double,
         farFixation: Boolean,
+    ): Binocular3DResult? = solveAtFixation(
+        leftIrisX, leftIrisY, leftGlintX, leftGlintY, leftIrisDiameterPx,
+        rightIrisX, rightIrisY, rightGlintX, rightGlintY, rightIrisDiameterPx,
+        intrinsics, nasalSign, farFixation, intrinsics.lightOffsetXMm, intrinsics.lightOffsetYMm,
+    )
+
+    /** 反射定律用实际发光位置，预期视轴用固定目标。原调用保持光源和目标重合。 */
+    internal fun solveAtFixation(
+        leftIrisX: Double, leftIrisY: Double, leftGlintX: Double, leftGlintY: Double, leftIrisDiameterPx: Double,
+        rightIrisX: Double, rightIrisY: Double, rightGlintX: Double, rightGlintY: Double, rightIrisDiameterPx: Double,
+        intrinsics: LabCameraIntrinsics, nasalSign: Double, farFixation: Boolean,
+        fixationXMm: Double, fixationYMm: Double,
     ): Binocular3DResult? {
         if (intrinsics.fx <= 10.0 || intrinsics.fy <= 10.0) return null
         if (leftIrisDiameterPx < 10.0 || rightIrisDiameterPx < 10.0) return null
@@ -151,6 +163,7 @@ object CornealOptics3D {
         val eV = (eZ cross eH).normalized() // 指向图像下方
 
         val light = Vec3(intrinsics.lightOffsetXMm, intrinsics.lightOffsetYMm, 0.0)
+        val target = Vec3(fixationXMm, fixationYMm, 0.0)
 
         val leftEye3d = solveSingleEye(
             irisX = leftIrisX,
@@ -164,6 +177,7 @@ object CornealOptics3D {
             eV = eV,
             nasalAxisSign = nasalSign,
             farFixation = farFixation,
+            target = target,
         ) ?: return null
 
         val rightEye3d = solveSingleEye(
@@ -178,6 +192,7 @@ object CornealOptics3D {
             eV = eV,
             nasalAxisSign = -nasalSign,
             farFixation = farFixation,
+            target = target,
         ) ?: return null
 
         val leftNasalPrism = radToPrism(leftEye3d.nasalDeviationRad)
@@ -230,6 +245,7 @@ object CornealOptics3D {
         eV: Vec3,
         nasalAxisSign: Double,
         farFixation: Boolean,
+        target: Vec3 = light,
     ): EyeOptical3D? {
         val rIris = Vec3((irisX - intrinsics.cx) / intrinsics.fx, (irisY - intrinsics.cy) / intrinsics.fy, 1.0).normalized()
         val rGlint = Vec3((glintX - intrinsics.cx) / intrinsics.fx, (glintY - intrinsics.cy) / intrinsics.fy, 1.0).normalized()
@@ -265,11 +281,11 @@ object CornealOptics3D {
         }
         val opticalAxis = (pLimbus - center).normalized() // 指向相机前方（z < 0）
 
-        // 预期视线方向（从角膜曲率中心指向目标）：看近指向屏幕白点 L，看远平行指向 -z
+        // 看近指向固定目标，看远平行指向 -z。
         val expectedAxis = if (farFixation) {
             Vec3(0.0, 0.0, -1.0)
         } else {
-            (light - center).normalized()
+            (target - center).normalized()
         }
 
         // 投影到 Roll 旋正后的头部坐标系 (eH, eV, -eZ)
