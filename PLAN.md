@@ -10,7 +10,7 @@
 
 ## 1. 当前基线（2026-12-25）
 
-- 本轮接手时游戏版基线提交为 `bfb031a5`，当前工作树包含本轮未提交的运行时上下文、测试和文档改动。提交号和验证结果以交付时更新的记录为准。独立斜视研究树有大量未提交实验改动，本计划不在该树上操作。
+- 本轮接手时游戏版基线提交为 `bfb031a5`，运行时上下文、测试和文档改动已提交为 `75f3df79` 并推送到 `origin/feat/gamified-screenings`。独立斜视研究树有大量未提交实验改动，本计划不在该树上操作。
 - 四项自测共用 `shared/screening`。干眼、老视、眼位的协议和评分均带版本号，记录保存逐题答案与特征。
 - 干眼已有按时间拟合视觉稳定性的 `VisualStability`、帧率门控、未作答段剔除和证据族合成。仍需把症状问卷与 TFOS 标准量表对齐，验证短时任务下的眨眼和视力指标。
 - 老视已有近视力、多距离曲线、单眼移近法和远近切换。移近法仍受前摄测距个体差异、主观模糊终点和反应延迟影响，日常戴镜路径与标准调节幅度路径必须严格区分。
@@ -125,3 +125,4 @@
 - 2026-12-25：确认当前工作树为 `feat/gamified-screenings`，不修改独立斜视研究树。
 - 2026-12-25：加入 `ScreeningSessionContext`、有界逐帧处理和 Android/iOS 轻量检查点，补充会话上下文测试。
 - 2026-12-25：新增 [`docs/AGENT_CONTEXT.md`](docs/AGENT_CONTEXT.md)，规定 agent 接手顺序、事实来源、实验记录和交接模板。
+- 2026-12-25：本地 `python scripts/ios/check_project.py`、共享 `ScreeningSessionContextTest`（2/2）和 `RuleRevisionTest`（31/31）通过；工作流 Run `#202` 对应提交 `75f3df79`，共用 JVM 回归通过，Android 原有功能回归以 exit code 1 结束，iOS job 当时仍在排队。未取得完整 Gradle 日志前，不把 Android 失败归因于业务代码，也不把旧 IPA 当作本轮产物。
