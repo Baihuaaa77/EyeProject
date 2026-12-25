@@ -22,6 +22,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     internal val helpSession = TestHelpSession(platform)
     internal val diagnostics = StrabismusDiagnostics(platform)
     internal val platform: ScreeningPlatform = helpSession
+    private var sessionContext: ScreeningSessionContext? = null
     fun setHelpPresented(presented: Boolean) {
         helpSession.setPresented(presented)
         // 演示会冻结计时，返回时不能把暂停前的距离当作刚刚采集到的。
@@ -33,7 +34,8 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
 
     internal val _state = MutableStateFlow(ScreeningState())
     val state: StateFlow<ScreeningState> = _state.asStateFlow()
-    internal val frames = Channel<Triple<Long, ScreeningStep, FaceLandmarkFrame>>(Channel.UNLIMITED)
+    // 相机回调不能无限堆积。满载时拒收新帧，质量统计会把丢帧写入结果。
+    internal val frames = Channel<Triple<Long, ScreeningStep, FaceLandmarkFrame>>(capacity = 64)
     internal val samples = mutableListOf<EyeMotionSample>()
     internal val voiceGuard = VoiceRepeatGuard()
     private val gestureGate = GestureAnswerGate()
@@ -145,6 +147,9 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     internal val opticalContrasts = mutableListOf<Float>()
     internal val opticalIrisPx = mutableListOf<Float>()
     internal var cachedGeometry: CameraGeometry? = null
+    private var receivedFrames = 0
+    private var droppedFrames = 0
+    internal var processedFrames = 0
     // Android 在分析线程投递。若点按赶在最新帧处理之前，不能拿上一帧作答。
     @Volatile private var latestPushFrameMs = 0L
     internal val pushFramePending get() = latestPushFrameMs > lastCameraFrameMs
@@ -152,7 +157,8 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         val time = frame.analysisElapsedRealtimeMs ?: platform.nowMs()
         val step = _state.value.step
         if (step == ScreeningStep.PUSH_UP) latestPushFrameMs = time
-        frames.trySend(Triple(time, step, frame))
+        receivedFrames += 1
+        if (frames.trySend(Triple(time, step, frame)).isFailure) droppedFrames += 1
     }
     internal val cameraErrorObserver: (Throwable) -> Unit = { error ->
         _state.update { it.copy(warning = "相机错误：${error.message}", trackingStatus = "相机启动失败") }
@@ -177,8 +183,36 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     }
 
     fun configure(kind: ScreeningKind) {
-        if (_state.value.kind != kind) _state.value = ScreeningState(kind = kind)
+        if (_state.value.kind != kind || _state.value.sessionId.isBlank()) {
+            sessionContext?.clear()
+            receivedFrames = 0
+            droppedFrames = 0
+            processedFrames = 0
+            val now = platform.epochMs()
+            val id = newScreeningSessionId(kind.name, now)
+            _state.value = ScreeningState(kind = kind, sessionId = id, sessionStartedAtMs = now,
+                contextEvent = "SESSION_CREATED", contextEventAtMs = now)
+            sessionContext = ScreeningSessionContext(platform, scope, kind.name, id)
+            recordContextEvent("SESSION_CREATED", ScreeningStep.PROFILE.name, "ACTIVE")
+        }
     }
+
+    internal fun recordContextEvent(type: String, phase: String, status: String, reason: String? = null) {
+        val now = platform.epochMs()
+        _state.update { it.copy(contextEvent = type, contextEventAtMs = now,
+            receivedFrameCount = receivedFrames, droppedFrameCount = droppedFrames) }
+        sessionContext?.record(type, phase, status, reason, mapOf(
+            "subjectId" to _state.value.subject?.id,
+            "profileSkipped" to _state.value.profileSkipped,
+            "answers" to _state.value.answers.size,
+            "nearPoints" to _state.value.nearPoints.size,
+            "curvePoints" to _state.value.curvePoints.size,
+            "receivedFrames" to receivedFrames,
+            "droppedFrames" to droppedFrames,
+        ))
+    }
+
+    internal fun clearSessionCheckpoint() { sessionContext?.clear() }
 
     fun setField(key: String, value: String) = _state.update { it.copy(fields = it.fields + (key to value)) }
 
@@ -198,6 +232,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         opticalIrisReferenceFrames = 0
         val light = platform.startLight { lux -> _state.update { it.copy(lux = lux) } }
         _state.update { it.copy(lightSensorAvailable = light, trackingStatus = "等待相机帧") }
+        recordContextEvent("CAMERA_STARTED", _state.value.step.name, "ACTIVE")
         platform.startCamera(frameObserver, cameraErrorObserver)
         cameraWatchdog?.cancel()
         cameraWatchdog = scope.launch {
@@ -238,6 +273,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     fun useSubject(profile: SubjectProfile) {
         _state.update { it.copy(fields = SubjectProfiles.testFields(profile, platform.epochMs()),
             subject = TestSubject(profile.id, profile.nickname, profile.relation), profileSkipped = false, warning = null) }
+        recordContextEvent("SUBJECT_SELECTED", _state.value.step.name, "ACTIVE")
     }
 
     /** 测前快问答完：本次答案并入测试字段（只写入这次记录），进入环境检查。没答完返回 false。 */
@@ -245,6 +281,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         val kind = _state.value.kind.name
         if (_state.value.step != ScreeningStep.PROFILE || _state.value.subject == null || !PreTestCheck.complete(kind, answers)) return false
         _state.update { it.copy(fields = it.fields + PreTestCheck.clean(kind, answers)) }
+        recordContextEvent("PRETEST_CONFIRMED", _state.value.step.name, "ACTIVE")
         nextFromProfile()
         return _state.value.step == ScreeningStep.ENVIRONMENT
     }
@@ -629,6 +666,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         val current = _state.value
         if (current.step == ScreeningStep.PROFILE || current.step == ScreeningStep.RESULT) return
         if (current.kind != ScreeningKind.PRESBYOPIA || current.step == ScreeningStep.ENVIRONMENT) {
+            recordContextEvent("BACKGROUND_INTERRUPTED", current.step.name, "INTERRUPTED", "连续测量不能跨后台恢复")
             interruptTest()
             return
         }
@@ -646,6 +684,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
                 warning = "已暂停并保留当前进度，点击「继续测试」即可接续当前环节",
             )
         }
+        recordContextEvent("BACKGROUND_PAUSED", current.step.name, "PAUSED", "应用进入后台或屏幕熄灭")
     }
 
     /** 从后台/锁屏暂停中恢复当前老视测试环节，不丢失已测成绩。 */
@@ -654,6 +693,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         if (!current.pausedForBackground) return
         startCamera()
         _state.update { it.copy(pausedForBackground = false, warning = null) }
+        recordContextEvent("BACKGROUND_RESUMED", current.step.name, "ACTIVE")
         if (current.step == ScreeningStep.FLIPPER && !current.guidePending && !current.flipperCheck && current.secondsLeft > 0) {
             val remaining = current.secondsLeft
             timer?.cancel()
@@ -683,8 +723,10 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         // 环境检查尚未开始计时，切后台只需释放相机，不提示「测试已中断」。
         _state.value = ScreeningState(kind = current.kind, fields = current.fields, subject = current.subject,
             profileSkipped = current.profileSkipped, mode = current.mode, presbyopiaPath = current.presbyopiaPath,
+            sessionId = current.sessionId, sessionStartedAtMs = current.sessionStartedAtMs,
             step = ScreeningStep.ENVIRONMENT,
             warning = if (current.step == ScreeningStep.ENVIRONMENT) null else "测试已中断，请重新开始")
+        recordContextEvent("SESSION_INTERRUPTED", ScreeningStep.ENVIRONMENT.name, "INTERRUPTED", current.warning)
     }
 
     fun restart() {
@@ -696,7 +738,10 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         distanceTracker.clear(); coverDetector.clear()
         renderedTargets.clear(); reflectionCode.clear(); resetGazeWindow()
         stability.clear(); stabilityStep = null; stabilityCounts = null
-        _state.value = ScreeningState(kind = _state.value.kind)
+        val current = _state.value
+        _state.value = ScreeningState(kind = current.kind, sessionId = current.sessionId,
+            sessionStartedAtMs = current.sessionStartedAtMs)
+        recordContextEvent("SESSION_RESTARTED", ScreeningStep.PROFILE.name, "ACTIVE")
     }
 
     /**
@@ -724,7 +769,14 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     internal fun distanceStable(target: Float, tolerance: Float): Boolean =
         distanceTracker.stable(target, tolerance, platform.nowMs())
 
-    private fun processFrame(time: Long, step: ScreeningStep, frame: FaceLandmarkFrame) { if (!helpSession.paused) frameProcessor.processFrame(time, step, frame) }
+    private fun processFrame(time: Long, step: ScreeningStep, frame: FaceLandmarkFrame) {
+        if (helpSession.paused) return
+        frameProcessor.processFrame(time, step, frame)
+        processedFrames += 1
+        if (processedFrames % 15 == 0) {
+            _state.update { it.copy(processedFrameCount = processedFrames, receivedFrameCount = receivedFrames, droppedFrameCount = droppedFrames) }
+        }
+    }
 
 
 

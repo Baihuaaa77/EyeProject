@@ -19,7 +19,15 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
     private val platform: ScreeningPlatform = helpSession
     fun setHelpPresented(presented: Boolean) = helpSession.setPresented(presented)
 
-    private val _uiState = MutableStateFlow(DryEyeTestUiState())
+    private val sessionId = newScreeningSessionId("DRY_EYE", platform.epochMs())
+    private val sessionStartedAtMs = platform.epochMs()
+    private val sessionContext = ScreeningSessionContext(platform, scope, "DRY_EYE", sessionId)
+    private val _uiState = MutableStateFlow(DryEyeTestUiState(
+        sessionId = sessionId,
+        sessionStartedAtMs = sessionStartedAtMs,
+        contextEvent = "SESSION_CREATED",
+        contextEventAtMs = sessionStartedAtMs,
+    ))
     val uiState: StateFlow<DryEyeTestUiState> = _uiState.asStateFlow()
 
     /** 按时间判定眨眼（与帧率无关）+ 个人自适应阈值，见 [BlinkDetector]。 */
@@ -56,32 +64,62 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
     var lastRecordJson: String? = null
         private set
 
-    private val frameObserver: (FaceLandmarkFrame) -> Unit = { frame -> scope.launch { handleFrame(frame) } }
+    // 相机帧统一进入单一消费者，保证 EAR、眨眼事件和距离状态按时间顺序更新。
+    private val frames = Channel<FaceLandmarkFrame>(capacity = 64)
+    private var receivedFrames = 0
+    private var droppedFrames = 0
+    private var processedFrames = 0
+    private val frameObserver: (FaceLandmarkFrame) -> Unit = { frame ->
+        receivedFrames += 1
+        if (frames.trySend(frame).isFailure) droppedFrames += 1
+    }
     private val errorObserver: (Throwable) -> Unit = { error ->
         _uiState.update { it.copy(error = error.message ?: "相机不可用", gateReady = false) }
     }
 
+    private fun recordContextEvent(type: String, phase: DryEyePhase = _uiState.value.phase,
+        status: String = "ACTIVE", reason: String? = null) {
+        val now = platform.epochMs()
+        _uiState.update { it.copy(contextEvent = type, contextEventAtMs = now,
+            receivedFrameCount = receivedFrames, droppedFrameCount = droppedFrames) }
+        sessionContext.record(type, phase.name, status, reason, mapOf(
+            "subjectId" to _uiState.value.subject?.id,
+            "profileSkipped" to _uiState.value.profileSkipped,
+            "trialCount" to _uiState.value.trialCount,
+            "phase1Blinks" to _uiState.value.phase1BlinkCount,
+            "phase2Blinks" to _uiState.value.phase2BlinkCount,
+            "receivedFrames" to receivedFrames,
+            "droppedFrames" to droppedFrames,
+        ))
+    }
+
     // region 被测者
+
+    init {
+        sessionContext.record("SESSION_CREATED", DryEyePhase.Profile.name, "ACTIVE")
+        scope.launch { for (frame in frames) handleFrame(frame) }
+    }
 
     /** 选定被测者：带入其资料（含由出生年份换算的年龄），不再逐题填写问卷。 */
     /** 选定被测者：带入长期资料，留在开始页回答测前快问（[PreTestCheck]），答完 [confirmCheck] 再进入准备。 */
     fun useSubject(profile: SubjectProfile) = _uiState.update {
         it.copy(fields = SubjectProfiles.testFields(profile, platform.epochMs()),
             subject = TestSubject(profile.id, profile.nickname, profile.relation), profileSkipped = false, error = null)
-    }
+    }.also { recordContextEvent("SUBJECT_SELECTED") }
 
     /** 测前快问答完：本次答案并入测试字段（只写入这次记录），进入准备。没答完返回 false。 */
     fun confirmCheck(answers: Map<String, String>): Boolean {
         val state = _uiState.value
         if (state.phase != DryEyePhase.Profile || state.subject == null || !PreTestCheck.complete("DRY_EYE", answers)) return false
         _uiState.update { it.copy(phase = DryEyePhase.Setup, fields = it.fields + PreTestCheck.clean("DRY_EYE", answers), error = null) }
+        recordContextEvent("PRETEST_CONFIRMED", DryEyePhase.Setup)
         return true
     }
 
     /** 不选成员直接测试；症状相关的风险判断按「未报告症状」处理，记录中注明跳过。 */
     fun skipProfile() = _uiState.update {
         it.copy(phase = DryEyePhase.Setup, fields = emptyMap(), subject = null, profileSkipped = true, error = null)
-    }
+    }.also { recordContextEvent("PROFILE_SKIPPED", DryEyePhase.Setup) }
 
     /** 访客模式填完干眼症状快问后进入准备页：保留症状字段，记录仍标记未选成员。 */
     fun confirmGuestCheck(answers: Map<String, String>): Boolean {
@@ -96,6 +134,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
                 error = null,
             )
         }
+        recordContextEvent("GUEST_PRETEST_CONFIRMED", DryEyePhase.Setup)
         return true
     }
 
@@ -107,6 +146,9 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         if (phase in setOf(DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open, DryEyePhase.OpenCue)) {
             backgroundPaused = true
             pause("已切回后台或熄屏，测试已自动暂停；回到约 40 cm 后点「继续测试」接着测")
+            recordContextEvent("BACKGROUND_PAUSED", phase, "PAUSED", "应用进入后台或屏幕熄灭")
+        } else {
+            recordContextEvent("BACKGROUND_INTERRUPTED", phase, "INTERRUPTED", "当前阶段不可跨后台恢复")
         }
     }
 
@@ -129,6 +171,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         blinkDetector.reset()
         blinkDetector.onBlink = { blinkEvents.add(platform.nowMs()) }
         platform.startLight { lux -> _uiState.update { it.copy(lux = lux) } }
+        recordContextEvent("CAMERA_STARTED")
         platform.startCamera(frameObserver, errorObserver)
         watchdog = scope.launch {
             while (isActive) {
@@ -153,6 +196,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         platform.feedback(ScreeningFeedbackCue.START)
         val next = if (theaterMode) DryEyePhase.FormalGuide else DryEyePhase.PracticeGuide
         _uiState.update { it.copy(phase = next, naturalSeconds = DryEyeProtocol.NATURAL_SECONDS, afterRest = false, error = null) }
+        recordContextEvent("TEST_STARTED", next)
     }
 
     fun confirmPracticeGuide() {
@@ -258,20 +302,27 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         formalStartMs = 0L
         monitoringGate = true
         _uiState.update {
-            DryEyeTestUiState(phase = DryEyePhase.Setup, fields = it.fields, subject = it.subject,
-                profileSkipped = it.profileSkipped, lux = it.lux, error = message)
+            DryEyeTestUiState(phase = DryEyePhase.Setup, sessionId = it.sessionId,
+                sessionStartedAtMs = it.sessionStartedAtMs, fields = it.fields, subject = it.subject,
+                profileSkipped = it.profileSkipped, lux = it.lux, error = message,
+                contextEvent = "BACK_TO_SETUP", contextEventAtMs = platform.epochMs(),
+                receivedFrameCount = receivedFrames, droppedFrameCount = droppedFrames)
         }
+        recordContextEvent("BACK_TO_SETUP", DryEyePhase.Setup, "ACTIVE", message)
     }
 
     fun restartAll() {
         backToSetup()
         lastSession = null
         staircase = DryEyeStaircase()
+        recordContextEvent("SESSION_RESTARTED", DryEyePhase.Setup)
     }
 
     fun close() {
         testJob?.cancel()
         stopMonitoring()
+        recordContextEvent("SESSION_CLOSED", _uiState.value.phase, "CLOSED")
+        frames.close()
     }
 
     private suspend fun runPractice() {
@@ -617,6 +668,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         gateLostSinceMs = 0L
         platform.feedback(ScreeningFeedbackCue.RECOVER)
         _uiState.update { it.copy(paused = false, pauseReason = null) }
+        recordContextEvent("MEASUREMENT_RESUMED", _uiState.value.phase)
         return true
     }
 
@@ -625,6 +677,10 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
     /** 分析线程回调：只写 字段；准备阶段按「翻转立即、否则 500ms 节流」刷新门禁状态。 */
     private fun handleFrame(frame: FaceLandmarkFrame) {
         if (helpSession.paused) return
+        processedFrames += 1
+        if (processedFrames % 15 == 0) {
+            _uiState.update { it.copy(processedFrameCount = processedFrames, receivedFrameCount = receivedFrames, droppedFrameCount = droppedFrames) }
+        }
         lastFrameMs = platform.nowMs()
         val face = frame.faces.firstOrNull()
         val eyesDetected = face != null && face.leftEye != null && face.rightEye != null
@@ -697,6 +753,12 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
                 val data = RecordObject().apply {
                     put("protocolVersion", 1)
                     put("kind", "DRY_EYE")
+                    put("sessionId", snapshot.sessionId)
+                    put("sessionStartedAtMs", snapshot.sessionStartedAtMs)
+                    put("contextEvent", snapshot.contextEvent ?: RecordObject.NULL)
+                    put("receivedFrameCount", receivedFrames)
+                    put("processedFrameCount", processedFrames)
+                    put("droppedFrameCount", droppedFrames)
                     put("assessmentVersion", DryEyeAssessment.VERSION)
                     savedReport?.let { put("report", it) }
                     put("platform", platform.platformName)
@@ -748,8 +810,14 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
                 if (_uiState.value.report === snapshot.report) lastRecordJson = json
                 platform.saveRecord(name, json)
                 name
-            }.onSuccess { name -> _uiState.update { if (it.report === snapshot.report) it.copy(savedFile = name) else it } }
-                .onFailure { error -> _uiState.update { if (it.report === snapshot.report) it.copy(saveError = saveFailureText(error)) else it } }
+            }.onSuccess { name ->
+                _uiState.update { if (it.report === snapshot.report) it.copy(savedFile = name) else it }
+                recordContextEvent("RECORD_SAVED", DryEyePhase.Result, "COMPLETED")
+                sessionContext.clear()
+            }.onFailure { error ->
+                _uiState.update { if (it.report === snapshot.report) it.copy(saveError = saveFailureText(error)) else it }
+                recordContextEvent("RECORD_SAVE_FAILED", DryEyePhase.Result, "SAVE_FAILED", error.message)
+            }
         }
     }
 

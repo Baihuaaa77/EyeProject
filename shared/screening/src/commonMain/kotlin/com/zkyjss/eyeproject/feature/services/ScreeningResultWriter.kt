@@ -108,6 +108,12 @@ internal class ScreeningResultWriter(private val host: ScreeningEngine) {
                         }
                         if (s.kind == ScreeningKind.STRABISMUS) put("coverDetectionVersion", "camera-cover-3-completion")
                         put("kind", s.kind.name)
+                        put("sessionId", s.sessionId)
+                        put("sessionStartedAtMs", s.sessionStartedAtMs)
+                        put("contextEvent", s.contextEvent ?: RecordObject.NULL)
+                        put("receivedFrameCount", s.receivedFrameCount)
+                        put("processedFrameCount", host.processedFrames)
+                        put("droppedFrameCount", s.droppedFrameCount)
                         if (s.kind == ScreeningKind.STRABISMUS) put("diagnosticSessionId", capturedDiagnosticSessionId)
                         put("assessment", RecordObject().apply {
                             put("modelVersion", assessment.version)
@@ -228,8 +234,14 @@ internal class ScreeningResultWriter(private val host: ScreeningEngine) {
                     if (_state.value.result === resultState.result) lastRecordJson = json
                     platform.saveRecord(name, json)
                     name
-                }.onSuccess { name -> _state.update { if (it.step == ScreeningStep.RESULT && it.result === resultState.result) it.copy(savedFile = name) else it } }
-                    .onFailure { error -> _state.update { if (it.step == ScreeningStep.RESULT && it.result === resultState.result) it.copy(saveError = saveFailureText(error)) else it } }
+                }.onSuccess { name ->
+                    _state.update { if (it.step == ScreeningStep.RESULT && it.result === resultState.result) it.copy(savedFile = name) else it }
+                    recordContextEvent("RECORD_SAVED", ScreeningStep.RESULT.name, "COMPLETED")
+                    clearSessionCheckpoint()
+                }.onFailure { error ->
+                    _state.update { if (it.step == ScreeningStep.RESULT && it.result === resultState.result) it.copy(saveError = saveFailureText(error)) else it }
+                    recordContextEvent("RECORD_SAVE_FAILED", ScreeningStep.RESULT.name, "SAVE_FAILED", error.message)
+                }
             }
         }
     }

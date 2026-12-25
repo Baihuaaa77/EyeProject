@@ -86,6 +86,14 @@ data class AcquisitionInterruption(val step: ScreeningStep, val timeMs: Long, va
 
 data class ScreeningState(
     val kind: ScreeningKind = ScreeningKind.PRESBYOPIA,
+    /** 一次自测的稳定编号，跨页面和检查点保持不变。 */
+    val sessionId: String = "",
+    val sessionStartedAtMs: Long = 0L,
+    val contextEvent: String? = null,
+    val contextEventAtMs: Long = 0L,
+    val receivedFrameCount: Int = 0,
+    val processedFrameCount: Int = 0,
+    val droppedFrameCount: Int = 0,
     val step: ScreeningStep = ScreeningStep.PROFILE,
     val guidePending: Boolean = false,
     val fields: Map<String, String> = emptyMap(),

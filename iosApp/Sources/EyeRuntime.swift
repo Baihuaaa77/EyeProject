@@ -114,9 +114,34 @@ final class EyeRuntime: ObservableObject {
             // 登记待上传；登录并同意云端存储后自动上传
             CloudModel.shared.recordSaved(name)
         } catch { DispatchQueue.main.async { self?.error = "保存记录失败：\(error.localizedDescription)" } }
+    }, checkpointSaved: { [weak self] sessionId, text in
+        do {
+            let directory = Self.checkpointsDirectory
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let target = Self.checkpointURL(sessionId: sessionId)
+            let temporary = target.appendingPathExtension("tmp")
+            try Data(text.utf8).write(to: temporary, options: .atomic)
+            if FileManager.default.fileExists(atPath: target.path) {
+                _ = try FileManager.default.replaceItemAt(target, withItemAt: temporary)
+            } else {
+                try FileManager.default.moveItem(at: temporary, to: target)
+            }
+        } catch { DispatchQueue.main.async { self?.error = "保存测试进度失败：\(error.localizedDescription)" } }
+    }, checkpointCleared: { sessionId in
+        try? FileManager.default.removeItem(at: Self.checkpointURL(sessionId: sessionId))
+        try? FileManager.default.removeItem(at: Self.checkpointURL(sessionId: sessionId).appendingPathExtension("tmp"))
     })
     static var recordsDirectory: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Screening", isDirectory: true)
+    }
+    static var checkpointsDirectory: URL {
+        recordsDirectory.appendingPathComponent("checkpoints", isDirectory: true)
+    }
+    static func checkpointURL(sessionId: String) -> URL {
+        let safe = sessionId.map { character in
+            character.isLetter || character.isNumber || character == "_" || character == "-" || character == "." ? String(character) : "_"
+        }.joined()
+        return checkpointsDirectory.appendingPathComponent("\(safe).json")
     }
     /// 相机帧经信箱成批送到主线程；主线程忙时最多积压 8 帧（约 0.27 秒），不会越积越慢。
     /// 在 init 中建好（相机队列也会访问，不能用线程不安全的 lazy）。

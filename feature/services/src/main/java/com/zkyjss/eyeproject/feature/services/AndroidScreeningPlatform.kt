@@ -132,6 +132,26 @@ internal class AndroidScreeningPlatform(
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
     /** 经仓库落盘（文件名与位置不变，「与上次对比」照旧读取）并按同意状态排队上传。 */
     override suspend fun saveRecord(name: String, json: String) = records.saveRecord(name, json)
+    /** 运行中的检查点只保存在本机，不进入云端发件箱，也不包含原始视频。 */
+    override suspend fun saveCheckpoint(sessionId: String, json: String) = withContext(Dispatchers.IO) {
+        val directory = File(context.filesDir, "Screening/checkpoints")
+        directory.mkdirs()
+        val safeId = sessionId.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+        val target = File(directory, "$safeId.json")
+        val temporary = File(directory, "$safeId.json.tmp")
+        temporary.writeText(json)
+        if (!temporary.renameTo(target)) {
+            target.writeText(json)
+            temporary.delete()
+        }
+    }
+    override suspend fun clearCheckpoint(sessionId: String) {
+        withContext(Dispatchers.IO) {
+            val safeId = sessionId.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+            File(context.filesDir, "Screening/checkpoints/$safeId.json").delete()
+            File(context.filesDir, "Screening/checkpoints/$safeId.json.tmp").delete()
+        }
+    }
     override suspend fun compareHistory(state: ScreeningState, assessment: ScreeningAssessment) =
         withContext(Dispatchers.IO) { ScreeningHistory.compare(context, state, assessment) }
 }

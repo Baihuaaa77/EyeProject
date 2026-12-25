@@ -11,6 +11,14 @@ data class DryEyeDistanceSample(val tSec: Float, val cm: Float)
 
 data class DryEyeTestUiState(
     val phase: DryEyePhase = DryEyePhase.Profile,
+    /** 一次干眼自测的稳定编号，保存检查点和最终记录共用。 */
+    val sessionId: String = "",
+    val sessionStartedAtMs: Long = 0L,
+    val contextEvent: String? = null,
+    val contextEventAtMs: Long = 0L,
+    val receivedFrameCount: Int = 0,
+    val processedFrameCount: Int = 0,
+    val droppedFrameCount: Int = 0,
     val fields: Map<String, String> = emptyMap(),
     /** 本次被测者（在「我的」维护资料）；为空表示未选成员直接测试。 */
     val subject: TestSubject? = null,

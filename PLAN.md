@@ -10,7 +10,7 @@
 
 ## 1. 当前基线（2026-12-25）
 
-- 游戏版当前提交为 `9e850b19`，工作树干净。独立斜视研究树有大量未提交实验改动，本计划不在该树上操作。
+- 本轮接手时游戏版基线提交为 `bfb031a5`，当前工作树包含本轮未提交的运行时上下文、测试和文档改动。提交号和验证结果以交付时更新的记录为准。独立斜视研究树有大量未提交实验改动，本计划不在该树上操作。
 - 四项自测共用 `shared/screening`。干眼、老视、眼位的协议和评分均带版本号，记录保存逐题答案与特征。
 - 干眼已有按时间拟合视觉稳定性的 `VisualStability`、帧率门控、未作答段剔除和证据族合成。仍需把症状问卷与 TFOS 标准量表对齐，验证短时任务下的眨眼和视力指标。
 - 老视已有近视力、多距离曲线、单眼移近法和远近切换。移近法仍受前摄测距个体差异、主观模糊终点和反应延迟影响，日常戴镜路径与标准调节幅度路径必须严格区分。
@@ -105,6 +105,13 @@
 - 结果不确定时优先复测或延长测试。数据不足、设备不支持或分布外输入必须保持 UNKNOWN。
 - Android 先运行 `.gradlew.bat :app:compileDebugKotlin`，共享规则运行 `.gradlew.bat -p shared :screening:jvmTest`，服务页运行 `.gradlew.bat :feature:services:testDebugUnitTest`，再运行 `python scripts/ios/check_project.py`。iOS 真机需要云编译 unsigned IPA 后由用户在 iPhone 上验证。
 
+## 6.1 Agent 接手与上下文连续性
+
+- 后续 agent 先读 [`docs/AGENT_CONTEXT.md`](docs/AGENT_CONTEXT.md)，再按其中顺序核对工作树、提交号、验证日志和研究证据。
+- 运行中的自测现在有 `sessionId`、生命周期事件、帧接收/处理/丢弃统计和轻量检查点。检查点用于页面重建与研究审计，暂不承诺进程死亡后的完整恢复。
+- 检查点最多保留最近 64 个事件，Android 写入 `filesDir/Screening/checkpoints/`，iOS 写入 `Documents/Screening/checkpoints/`。成功保存结果后清理检查点，保存失败保留上下文以便诊断。
+- 文档中的“已证实事实”和“研究假设”必须分开写。没有临床金标准的数据不能用于宣称诊断性能，未通过真机或 CI 的结论必须标为待验证。
+
 ## 7. 当前待临床确认的问题
 
 1. 干眼采用 DEQ-5 还是 OSDI，中文授权量表和阈值如何定；手机表型与 TFOS DEWS III 诊断组合的金标准是什么。
@@ -116,3 +123,5 @@
 
 - 2026-12-25：建立游戏版主计划，记录研究假设、证据边界、临床验证路线和工程优先级。
 - 2026-12-25：确认当前工作树为 `feat/gamified-screenings`，不修改独立斜视研究树。
+- 2026-12-25：加入 `ScreeningSessionContext`、有界逐帧处理和 Android/iOS 轻量检查点，补充会话上下文测试。
+- 2026-12-25：新增 [`docs/AGENT_CONTEXT.md`](docs/AGENT_CONTEXT.md)，规定 agent 接手顺序、事实来源、实验记录和交接模板。

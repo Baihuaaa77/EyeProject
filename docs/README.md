@@ -18,6 +18,7 @@
 
 ## 协作
 
+- [Agent 上下文与科研交接](AGENT_CONTEXT.md)记录工作树事实、研究假设、验证证据、失败日志和交接模板。
 - [本地议题](agents/issue-tracker.md)放在 `.scratch/<feature-slug>/`，使用[五种状态](agents/triage-labels.md)。[领域文档](agents/domain.md)约定按需创建术语与决策记录。
 - [仓库技能](../.claude/skills/)按任务选用。新增页面看 `new-screen`，新增模块看 `new-module`，审查依赖看 `nia-check`，性能采集看 `perf-capture`。会话与记忆工具只在有对应任务时使用。
 - 模块说明记录当前入口、约束和测试。历史过程放入 [archive](archive/README.md)，避免在活动文档顶部累积变更日记。共用说明跨版本调整时，在两个产品工作树分别验证。`python scripts/ios/check_project.py` 检查协作文件一致性及三个入口的本地链接。

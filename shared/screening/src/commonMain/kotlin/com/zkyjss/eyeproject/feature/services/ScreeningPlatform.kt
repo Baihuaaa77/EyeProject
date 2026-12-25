@@ -32,6 +32,10 @@ interface ScreeningPlatform {
     fun feedback(cue: ScreeningFeedbackCue) {}
     fun startLight(onLux: (Float) -> Unit): Boolean
     suspend fun saveRecord(name: String, json: String)
+    /** 保存运行中的轻量检查点。默认空实现，保证旧平台测试替身仍可工作。 */
+    suspend fun saveCheckpoint(sessionId: String, json: String) {}
+    /** 清理已完成或主动放弃的检查点。 */
+    suspend fun clearCheckpoint(sessionId: String) {}
     suspend fun compareHistory(state: ScreeningState, assessment: ScreeningAssessment): List<String>
     /** 本机诊断事件；平台异步保存视频，不阻塞测试，也不上传原视频。 */
     fun diagnosticEvent(json: String) {}

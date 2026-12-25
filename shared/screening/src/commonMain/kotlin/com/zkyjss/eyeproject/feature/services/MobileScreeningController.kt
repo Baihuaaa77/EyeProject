@@ -19,6 +19,8 @@ internal fun focalChanged(current: Float, next: Float): Boolean =
 class MobileScreeningController(
     private val systemEvent: (String) -> Unit,
     private val recordSaved: (String, String) -> Unit,
+    private val checkpointSaved: (String, String) -> Unit = { _, _ -> },
+    private val checkpointCleared: (String) -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var networks: EyeNetworks? = null
@@ -58,6 +60,8 @@ class MobileScreeningController(
         override fun feedback(cue: ScreeningFeedbackCue) = feedbackSession.offer(cue)
         override fun startLight(onLux: (Float) -> Unit) = false
         override suspend fun saveRecord(name: String,json: String) { recordSaved(name,json) }
+        override suspend fun saveCheckpoint(sessionId: String, json: String) { checkpointSaved(sessionId, json) }
+        override suspend fun clearCheckpoint(sessionId: String) { checkpointCleared(sessionId) }
         override fun diagnosticEvent(json: String) { diagnosticObserver?.invoke(json) }
         override suspend fun compareHistory(state: ScreeningState,assessment: ScreeningAssessment) = emptyList<String>()
     }
