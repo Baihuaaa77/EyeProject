@@ -53,6 +53,7 @@ class CameraController @Inject constructor(
     private var boundCamera: Camera? = null
     @Volatile
     private var exposureLocked: Boolean = false
+    private val exposures = linkedMapOf<Long, Pair<Double?, Boolean>>()
     @Volatile
     var latestExposureSec: Double? = null
         private set
@@ -104,6 +105,7 @@ class CameraController @Inject constructor(
         opticalPrecision: Boolean = false,
         measureOptics: Boolean = true,
         screenGlintSearchRadius: Float = 0.60f,
+        onOpticalFrame: ((FaceLandmarkFrame, android.graphics.Bitmap, Long, Double?, Boolean, Int) -> Unit)? = null,
     ): Int {
         val myGeneration = ++generation
         releaseCamera()
@@ -123,6 +125,14 @@ class CameraController @Inject constructor(
                         opticalPrecision = opticalPrecision,
                         measureOptics = measureOptics,
                         screenGlintSearchRadius = screenGlintSearchRadius,
+                        onOpticalFrame = onOpticalFrame?.let { receive ->
+                            { frame, bitmap, sensorMs, skipped ->
+                                if (myGeneration == generation) {
+                                    val exposure = synchronized(exposures) { exposures.remove(sensorMs) }
+                                    receive(frame, bitmap, sensorMs, exposure?.first, exposure?.second == true, skipped)
+                                }
+                            }
+                        },
                         onSourceImage = { bitmap, time -> imageObservers.forEach { observer -> runCatching { observer(bitmap,time) } } },
                         onResult = { frame ->
                             runCatching { onFrame(frame) }
@@ -143,7 +153,7 @@ class CameraController @Inject constructor(
                             .setResolutionStrategy(ResolutionStrategy(analysisResolution,
                                 if (opticalPrecision) ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER else ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
                             .build())
-                    attachExposureObserver(analysisBuilder)
+                    attachExposureObserver(analysisBuilder, onOpticalFrame != null)
                     val analysis = analysisBuilder
                         .build()
                         .also { it.setAnalyzer(executor, eyeAnalyzer) }
@@ -186,7 +196,7 @@ class CameraController @Inject constructor(
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
-    private fun attachExposureObserver(builder: ImageAnalysis.Builder) {
+    private fun attachExposureObserver(builder: ImageAnalysis.Builder, matched: Boolean) {
         runCatching {
             Camera2Interop.Extender(builder).setSessionCaptureCallback(
                 object : CameraCaptureSession.CaptureCallback() {
@@ -198,6 +208,14 @@ class CameraController @Inject constructor(
                         val ns = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
                         if (ns != null && ns > 0L) {
                             latestExposureSec = ns / 1_000_000_000.0
+                        }
+                        // 只在临床录制时按传感器时间匹配，不用当前锁定请求冒充硬件返回值。
+                        if (matched) result.get(CaptureResult.SENSOR_TIMESTAMP)?.let { stamp ->
+                            synchronized(exposures) {
+                                exposures[stamp / 1_000_000L] =
+                                    ns?.takeIf { it > 0 }?.div(1_000_000_000.0) to (result.get(CaptureResult.CONTROL_AE_LOCK) == true)
+                                if (exposures.size > 32) exposures.remove(exposures.keys.first())
+                            }
                         }
                     }
                 },
@@ -260,6 +278,7 @@ class CameraController @Inject constructor(
         boundCamera = null
         exposureLocked = false
         latestExposureSec = null
+        synchronized(exposures) { exposures.clear() }
         cameraProvider?.unbindAll()
         cameraProvider = null
         analyzer?.close()

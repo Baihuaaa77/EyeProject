@@ -98,6 +98,8 @@ class StrabismusLabEngine(
     val live: StateFlow<LabLiveState> = _live.asStateFlow()
 
     private val distanceTracker = ScreeningDistanceTracker()
+    // 仅临床引导显式选用短窗。所有既有入口与正式录制仍走原跟踪器。
+    internal var alignmentWindow: AlignmentMedian? = null
     private val distanceBlinkGate = IrisBlinkGate()
     private var lastDistanceMs: Long? = null
     private var blinkPaused = false
@@ -333,6 +335,7 @@ class StrabismusLabEngine(
         coverMarks.clear()
         codedCover.clear()
         distanceTracker.clear()
+        alignmentWindow?.clear()
         coverDetector.clear()
 
         enterStage(stages[0], nowMs)
@@ -636,11 +639,13 @@ class StrabismusLabEngine(
             }
             lastDistanceMs = nowMs
             distanceTracker.add(nowMs, rawDist)
-            distanceTracker.estimate(nowMs)?.distanceCm ?: rawDist
+            (if (stageWaiting) alignmentWindow?.observe(nowMs, rawDist) else null)
+                ?: distanceTracker.estimate(nowMs)?.distanceCm ?: rawDist
         } else {
             // 当前帧失距或超出跟踪范围时，不沿用上一次测得的合格距离。
             lastDistanceMs = null
             distanceTracker.clear()
+            alignmentWindow?.clear()
             rawDist
         }
         val targetDist = config.targetDistanceCm.coerceIn(18f, 45f)

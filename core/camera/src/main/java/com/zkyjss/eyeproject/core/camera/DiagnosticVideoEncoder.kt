@@ -78,7 +78,7 @@ internal class DiagnosticEgl : AutoCloseable {
     }
 }
 
-internal class DiagnosticVideoEncoder(file: File, val width: Int, val height: Int, bitrate: Int, private val egl: DiagnosticEgl) : AutoCloseable {
+internal class DiagnosticVideoEncoder(file: File, val width: Int, val height: Int, bitrate: Int, private val egl: DiagnosticEgl, fps: Int = 12) : AutoCloseable {
     private val codec=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
     private val muxer=MediaMuxer(file.absolutePath,MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
     private lateinit var surface: android.view.Surface
@@ -90,7 +90,7 @@ internal class DiagnosticVideoEncoder(file: File, val width: Int, val height: In
     init {
         val format=MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,width,height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE,bitrate); setInteger(MediaFormat.KEY_FRAME_RATE,12); setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,2)
+            setInteger(MediaFormat.KEY_BIT_RATE,bitrate); setInteger(MediaFormat.KEY_FRAME_RATE,fps); setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,2)
         }
         try {
             codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE)

@@ -1,0 +1,69 @@
+name: StrabismusClinical
+options:
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "26.4"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.7.0"
+    CURRENT_PROJECT_VERSION: "30"
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) CLINICAL_S1"
+    FRAMEWORK_SEARCH_PATHS: "$(inherited) $(SRCROOT)/../../../../shared/screening/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)"
+    OTHER_LDFLAGS: "$(inherited) -framework EyeScreening -lc++"
+    DEAD_CODE_STRIPPING: YES
+    STRIP_INSTALLED_PRODUCT: YES
+    COPY_PHASE_STRIP: YES
+targets:
+  StrabismusClinical:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - path: ../../ios/Sources/StrabismusLabCamera.swift
+      - path: ../../ios/Sources/LabStagePreview.swift
+      - path: ../../ios/Sources/LabTheme.swift
+      - path: Assets.xcassets
+        buildPhase: resources
+      - path: ../../../../core/camera/src/main/assets/face_landmarker.task
+        buildPhase: resources
+      - path: ../voice/res/raw
+        buildPhase: resources
+      - path: ../../../../shared/feedback/res/raw/eye_count.wav
+        buildPhase: resources
+      - path: ../../../../shared/feedback/res/raw/eye_start.wav
+        buildPhase: resources
+      - path: ../../../../shared/feedback/res/raw/eye_complete.wav
+        buildPhase: resources
+      - path: ../../../../shared/feedback/res/raw/eye_warning.wav
+        buildPhase: resources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: 眼位采集
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LabGitCommit: "${GITHUB_SHA}"
+        NSCameraUsageDescription: 用前置相机测距并保存两段眼位研究视频。记录保存在本机，由医生导出。
+        UIUserInterfaceStyle: Dark
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UILaunchScreen: {}
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zkyjss.strabismusclinical
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+    preBuildScripts:
+      - name: 构建双端共用 KMP 采集引擎
+        script: |
+          set -eu
+          cd "$SRCROOT/../../../.."
+          ./gradlew -p shared :screening:embedAndSignAppleFrameworkForXcode
+        basedOnDependencyAnalysis: false

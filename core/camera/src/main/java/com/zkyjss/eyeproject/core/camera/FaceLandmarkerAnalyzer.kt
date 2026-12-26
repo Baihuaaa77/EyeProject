@@ -36,6 +36,7 @@ class FaceLandmarkerAnalyzer(
     private val onSourceImage: ((Bitmap, Long) -> Unit)? = null,
     private val measureOptics: Boolean = true,
     private val screenGlintSearchRadius: Float = 0.60f,
+    private val onOpticalFrame: ((FaceLandmarkFrame, Bitmap, Long, Int) -> Unit)? = null,
 ) : ImageAnalysis.Analyzer {
 
     private val faceLandmarker: FaceLandmarker
@@ -44,6 +45,7 @@ class FaceLandmarkerAnalyzer(
     }
 
     private var frameIndex = 0
+    private val skipped = java.util.concurrent.atomic.AtomicInteger()
     private var previousFrameNanos = 0L
     private var smoothedFps = 0f
 
@@ -88,6 +90,7 @@ class FaceLandmarkerAnalyzer(
             else { pendingFrames.clear(); false }
         }
         if (busy) {
+            if (onOpticalFrame != null) skipped.incrementAndGet()
             imageProxy.close()
             return
         }
@@ -162,8 +165,7 @@ class FaceLandmarkerAnalyzer(
                 val matrix = result.facialTransformationMatrixes().orElse(emptyList()).firstOrNull()
                 toFaceMetrics(lms, frame.sourceWidth, frame.sourceHeight, frame.bitmap, matrix)
             }
-            onResult(
-                FaceLandmarkFrame(
+            val analyzed = FaceLandmarkFrame(
                     faces = listOfNotNull(face),
                     sourceWidth = frame.sourceWidth,
                     sourceHeight = frame.sourceHeight,
@@ -173,7 +175,9 @@ class FaceLandmarkerAnalyzer(
                     imageBrightness = frame.imageBrightness,
                     analysisElapsedRealtimeMs = frame.analysisElapsedRealtimeMs,
                 )
-            )
+            // 同步借用推理所对应的原图。未检出人脸也有回调，调用方不可保留原位图。
+            onOpticalFrame?.invoke(analyzed, frame.bitmap, result.timestampMs(), skipped.getAndSet(0))
+            onResult(analyzed)
         } finally {
             if (frame.inferenceBitmap !== frame.bitmap) frame.inferenceBitmap.recycle()
             frame.bitmap.recycle()

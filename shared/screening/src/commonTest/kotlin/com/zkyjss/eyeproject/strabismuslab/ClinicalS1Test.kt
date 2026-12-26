@@ -1,0 +1,118 @@
+package com.zkyjss.eyeproject.strabismuslab
+
+import com.zkyjss.eyeproject.core.model.*
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.*
+
+class ClinicalS1Test {
+    private val intr = LabCameraIntrinsics(1000.0, 1000.0, 540.0, 960.0, 7.3, 47.0)
+    private fun run(take: Int = 1) = ClinicalRun("S1-0ABC-0001", true, take, "iOS", "TEST", "1.7.0", "TEST", 7.3, 1000)
+    private val visible = run {
+        fun eye(label: String, x: Float) = EyeLandmarks(label, emptyList(), listOf(Point2f(x, 910f)), 35.45f, 35.45f)
+        val face = FaceMetrics(BoundingBox(100f, 150f, 800f, 900f), eye("LEFT", 636f), eye("RIGHT", 444f),
+            OpticalEyeMeasurement(null, null, 35.45f, 0f, 0f, null, irisVisibilityContrast = 25f),
+            OpticalEyeMeasurement(null, null, 35.45f, 0f, 0f, null, irisVisibilityContrast = 25f))
+        FaceLandmarkFrame(listOf(face), 1080, 1920, 0L, 1L, 30f)
+    }
+    private val absent = visible.copy(faces = emptyList())
+    private val meta = LabFrameCaptureMeta(exposureSec = .020, exposureLocked = true)
+    private fun ready(run: ClinicalRun) {
+        for (time in 1000L..6000L step 50L) {
+            run.display(time, 1.0)
+            assertNull(run.frame(visible, intr, time, meta))
+        }
+        assertTrue(run.guide.ready)
+        assertEquals(-1L, run.pressedMs)
+        assertEquals(0, run.frameCount)
+    }
+
+    @Test fun threeFramesForAlignmentOnly() {
+        val meter = AlignmentMedian()
+        assertEquals(33f, meter.observe(0, 33f))
+        assertEquals(33f, meter.observe(33, 33f))
+        assertEquals(33f, meter.observe(66, 42f))
+        assertEquals(42f, meter.observe(99, 42f))
+        assertEquals(30f, meter.observe(4000, 30f))
+        val run = run()
+        ready(run)
+        val far = intr.copy(fx = 1300.0, fy = 1300.0)
+        run.frame(visible, far, 6050, meta)
+        assertTrue(run.guide.ready)
+        run.frame(visible, far, 6100, meta)
+        assertFalse(run.guide.ready)
+        assertFalse(run.press(6101, 3600L))
+    }
+
+    @Test fun manualAndFrozen() {
+        val run = run()
+        assertFalse(run.press(1000, 10))
+        ready(run)
+        assertFalse(run.press(6700, 10))
+        assertTrue(run.press(6001, 123))
+        assertFalse(run.press(6002, 124))
+        assertEquals("S1-0ABC-0001_33cm_glasses_123", run.sampleId)
+        assertEquals(listOf(3, 3, 2, 1, 0), listOf(0L, 999L, 1000L, 2999L, 3000L).map(ClinicalS1::countdown))
+        assertEquals(listOf(LabStage.NEAR_FIXATION), run.config.activeStages)
+        assertFalse(run.config.autoStartWhenReady)
+        assertEquals(32, (0..63).count { ClinicalS1.illuminated(3500L + it * 125) })
+        assertFalse(ClinicalS1.illuminated(11500L))
+        assertFails { run(3) }
+        assertFails { ClinicalS1.configuration("P16-G01", true, 0.0) }
+    }
+
+    @Test fun completeRefusalReplaysWithoutInventingEyes() {
+        val r = run(2)
+        ready(r)
+        assertTrue(r.press(6000, 123))
+        val journal = StringBuilder()
+        for (elapsed in 0L..11500L step 10L) {
+            val t = 6000 + elapsed
+            r.display(t, 1.0)
+            if (elapsed % 50L == 0L) {
+                val patch = r.frame(absent, intr, t, meta.copy(sourceTimestampMs = t - 28))
+                if (elapsed < 3000) assertNull(patch) else journal.appendLine(assertNotNull(patch))
+            }
+        }
+        val report = assertNotNull(r.report)
+        assertTrue(r.fullDuration())
+        assertEquals(171, report.frames.size)
+        assertEquals(64, report.displayEvents.distinctBy { it.chip }.size)
+        assertEquals("REVIEW", report.attempts.single().outcome)
+        assertFalse(report.fixedPlan!!.dual)
+        report.displayEvents.forEach { event ->
+            val ms = kotlin.math.round(event.hostTimeSec * 1000).toLong() - 6000
+            assertEquals(ClinicalS1.illuminated(ms), event.intensity > 0.5)
+            assertTrue(report.fixedPlan!!.matches(event.toDisplayEvent()))
+        }
+        assertNotNull(r.videoRow(0, 1, 9000, 0))
+        assertNull(r.videoRow(0, 1, 9001, 0))
+        assertTrue(Json.parseToJsonElement(r.status(171, 171, 1080, 1920, "")).jsonObject["complete"]!!.jsonPrimitive.content.toBoolean())
+        assertFalse(Json.parseToJsonElement(r.status(170, 171, 1080, 1920, "")).jsonObject["complete"]!!.jsonPrimitive.content.toBoolean())
+        val replay = LabFixedReplay.analyzeJson(report.toJson(false), journal.toString())
+        assertTrue(replay.contains("reason"))
+        assertFalse(assertNotNull(report.fixedReview).usable)
+    }
+
+    @Test fun interruptKeepsRows() {
+        val r = run()
+        ready(r)
+        assertTrue(r.press(6000, 123))
+        r.display(9500, 1.0)
+        assertNotNull(r.frame(visible, intr, 9510, meta))
+        r.interrupt(9650, "BACKGROUND")
+        assertFalse(r.fullDuration())
+        assertEquals(1, r.report!!.frames.size)
+        assertEquals(LabSessionStatus.CANCELLED, r.report!!.sessionStatus)
+    }
+
+    @Test fun guideDirectionAndBlink() {
+        fun guide(cm: Float) = ClinicalS1.guidance(LabLiveState(faceDetected = true, distanceCm = cm, distanceOk = cm in 30f..36f))
+        assertTrue(guide(29f).hint.contains("后退"))
+        assertTrue(guide(37f).hint.contains("靠近"))
+        assertEquals(0.5f, guide(33f).position)
+        assertFalse(guide(0f).ready)
+        assertEquals(-1f, guide(0f).position)
+    }
+}

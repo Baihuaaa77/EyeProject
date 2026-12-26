@@ -9,7 +9,7 @@ ROOT = TOOLS.parents[2]
 DATA = Path("E:/MyProjects/AierEye/StrabismusDataset")
 
 
-def run(batch, output):
+def compile_bridge(output, bridge):
     output = Path(output).resolve()
     if output.is_relative_to(DATA.resolve()):
         raise ValueError("请使用独立的 build 目录存放结果")
@@ -30,7 +30,13 @@ def run(batch, output):
     (output/"audit-jars.txt").write_text("".join(
         f"{sha256(f.read_bytes()).hexdigest()}  {f.name}\n" for f in jars), encoding="utf-8")
     subprocess.run(["javac", "-encoding", "UTF-8", "-cp", cp, "-d", str(classes),
-                    str(TOOLS/"FixedReplay.java")], check=True)
+                    str(TOOLS/bridge)], check=True)
+    return cp
+
+
+def run(batch, output):
+    output = Path(output).resolve()
+    cp = compile_bridge(output, "FixedReplay.java")
     manifest = output/"replay-inputs.tsv"
     items = [(Path(src).resolve(), Path(dst).resolve()) for src, dst in batch]
     if any(not dst.is_relative_to(output) or dst.is_relative_to(src) for src, dst in items):
