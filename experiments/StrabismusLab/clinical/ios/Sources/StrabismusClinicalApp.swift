@@ -169,7 +169,7 @@ private struct ClinicalExport: UIViewControllerRepresentable {
 private struct ClinicalCameraPage: View {
     @ObservedObject var store: ClinicalStore
     private var aligning: Bool { store.page == .guide }
-    @Environment(.dynamicTypeSize) private var typeSize
+    @Environment(\.dynamicTypeSize) private var typeSize: DynamicTypeSize
 
     var body: some View {
         GeometryReader { geo in
