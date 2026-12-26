@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       use_intel:
-        description: ARM 构建机排队超时时，改用 Intel Mac 交叉编译 iPhone 真机包
+        description: 使用 Intel Mac 编译 iPhone 真机包，关闭后使用 Apple 芯片构建机
         type: boolean
-        default: false
+        default: true
   push:
     branches:
       - "codex/strabismus-clinical-1-7"
@@ -17,7 +17,8 @@ concurrency:
 jobs:
   unsigned-ipa:
     name: 构建并核验未签名真机 IPA
-    runs-on: ${{ inputs.use_intel && 'macos-26-intel' || 'macos-26' }}
+    # 临床分支推送走 Intel 队列。手动构建可切换主机，产物始终核验真机 arm64。
+    runs-on: ${{ (github.event_name == 'push' || inputs.use_intel) && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
