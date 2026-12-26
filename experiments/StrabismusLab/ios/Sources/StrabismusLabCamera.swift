@@ -475,7 +475,12 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
             let (intrinsics, intrinsicsSource) = resolveIntrinsics(sampleBuffer, width: gray.width, height: gray.height)
             let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
             let ptsSec = CMTimeGetSeconds(pts)
-            let sourceTsMs: Int64 = ptsSec.isFinite && ptsSec > 0 ? Int64(ptsSec * 1000.0) : nowMs
+            #if CLINICAL_S1
+            // 临床记录缺少相机时间时保留空值，禁止借用到帧时间参与验码。
+            let sourceStamp: KotlinLong? = ptsSec.isFinite && ptsSec > 0 ? KotlinLong(value: Int64(ptsSec * 1000.0)) : nil
+            #else
+            let sourceStamp = KotlinLong(value: ptsSec.isFinite && ptsSec > 0 ? Int64(ptsSec * 1000.0) : nowMs)
+            #endif
             let measuredExposureSec: KotlinDouble? = device.flatMap { dev in
                 let sec = CMTimeGetSeconds(dev.exposureDuration)
                 return (sec.isFinite && sec > 0.0001 && sec < 0.25) ? KotlinDouble(value: sec) : nil
@@ -483,7 +488,7 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
             let captureMeta = LabFrameCaptureMeta(
                 exposureSec: measuredExposureSec,
                 exposureSource: measuredExposureSec != nil ? "AVCAPTURE_DEVICE" : "FPS_APPROX",
-                sourceTimestampMs: KotlinLong(value: sourceTsMs),
+                sourceTimestampMs: sourceStamp,
                 intrinsicsSource: intrinsicsSource,
                 mirrored: false,
                 cropNote: "\(activePresetTag)_\(gray.width)x\(gray.height)",
@@ -506,7 +511,7 @@ final class StrabismusLabCamera: NSObject, AVCaptureVideoDataOutputSampleBufferD
                 fps: smoothedFps,
                 imageBrightness: KotlinFloat(value: 0),
                 analysisElapsedRealtimeMs: KotlinLong(value: nowMs),
-                sourceElapsedRealtimeMs: KotlinLong(value: sourceTsMs)
+                sourceElapsedRealtimeMs: sourceStamp
             )
             onFrame?(frame, intrinsics, nowMs, captureMeta, buffer)
         } catch {

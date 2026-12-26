@@ -20,7 +20,6 @@ struct StrabismusClinicalApp: App {
             }
             .foregroundStyle(LabPalette.inkPrimary)
             .preferredColorScheme(.dark)
-            .statusBarHidden(store.page != .desk)
             .onChange(of: phase) { state in if state != .active { store.resign() } }
         }
     }
@@ -170,6 +169,7 @@ private struct ClinicalExport: UIViewControllerRepresentable {
 private struct ClinicalCameraPage: View {
     @ObservedObject var store: ClinicalStore
     private var aligning: Bool { store.page == .guide }
+    @Environment(.dynamicTypeSize) private var typeSize
 
     var body: some View {
         GeometryReader { geo in
@@ -189,7 +189,13 @@ private struct ClinicalCameraPage: View {
                     }
                     .font(.headline).foregroundStyle(LabPalette.inkSecondary)
                     .padding(.horizontal, 22).padding(.top, 10)
-                    let compact = geo.size.height < 630
+                    let compact = geo.size.height < 640 || typeSize >= .xxLarge
+                    if compact {
+                        Text(store.guide?.reading ?? "— cm")
+                            .font(.title2.monospacedDigit().bold())
+                            .lineLimit(1).minimumScaleFactor(0.65)
+                            .frame(height: 54).padding(.top, 62)
+                    }
                     VStack(spacing: compact ? 6 : 12) {
                         ScrollView(showsIndicators: false) {
                             DistanceBar(guide: store.guide, compact: compact)
@@ -219,6 +225,22 @@ private struct ClinicalCameraPage: View {
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 342)
+                } else {
+                    VStack(spacing: 8) {
+                        Spacer()
+                        if store.percent < 100 {
+                            ProgressView(value: Double(store.percent), total: 100)
+                                .tint(LabPalette.accent.opacity(0.55))
+                            Button("停止") { store.stop("USER_STOP") }
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(LabPalette.inkSecondary)
+                                .frame(minWidth: 60, minHeight: 48)
+                                .contentShape(Rectangle())
+                        } else {
+                            Text("正在保存").foregroundStyle(LabPalette.inkSecondary).frame(height: 48)
+                        }
+                    }
+                    .padding(.horizontal, 24).padding(.bottom, 16)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
@@ -233,10 +255,12 @@ private struct DistanceBar: View {
 
     var body: some View {
         VStack(spacing: compact ? 6 : 12) {
-            Text(guide?.reading ?? "— cm")
-                .font(.largeTitle.monospacedDigit().bold()).lineLimit(1).minimumScaleFactor(0.75)
+            if !compact {
+                Text(guide?.reading ?? "— cm")
+                    .font(.largeTitle.monospacedDigit().bold()).lineLimit(1).minimumScaleFactor(0.75)
+            }
             GeometryReader { geo in
-                let w = geo.size.width - 26
+                let w = max(0, geo.size.width - 26)
                 ZStack(alignment: .leading) {
                     Capsule().fill(LabPalette.hairlineStrong).frame(width: w, height: 9)
                     Capsule().fill(LabPalette.verified).frame(width: w * 0.25, height: 9).offset(x: w * 0.375)

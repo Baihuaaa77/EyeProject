@@ -107,6 +107,30 @@ class ClinicalS1Test {
         assertEquals(LabSessionStatus.CANCELLED, r.report!!.sessionStatus)
     }
 
+    @Test fun analysisClockNeverReplacesMissingSensorTime() {
+        val r = run()
+        ready(r)
+        assertTrue(r.press(6000, 123))
+        val arrived = visible.copy(analysisElapsedRealtimeMs = 9650L, sourceElapsedRealtimeMs = 9650L)
+        assertNotNull(r.frame(arrived, intr, 9650L, meta))
+        assertNotNull(r.frame(arrived, intr, 9700L, meta.copy(sourceTimestampMs = 9660L)))
+        r.interrupt(9750L, "BACKGROUND")
+        assertEquals(listOf(null, 9660L), r.report!!.frames.map { it.sourceTimestampMs })
+    }
+
+    @Test fun croppedEyeBlocksPressButCannotInterruptRecording() {
+        val r = run()
+        ready(r)
+        val cropped = visible.copy(sourceWidth = 600)
+        r.frame(cropped, intr, 6100, meta)
+        assertFalse(r.press(6110, 123))
+        assertTrue(r.guide.hint.contains("双眼"))
+        r.frame(visible, intr, 6150, meta)
+        assertTrue(r.press(6160, 123))
+        assertNotNull(r.frame(cropped, intr, 9700, meta))
+        assertNull(r.report)
+    }
+
     @Test fun guideDirectionAndBlink() {
         fun guide(cm: Float) = ClinicalS1.guidance(LabLiveState(faceDetected = true, distanceCm = cm, distanceOk = cm in 30f..36f))
         assertTrue(guide(29f).hint.contains("后退"))

@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -50,10 +51,12 @@ private fun Target(elapsed: Long) {
 }
 
 @Composable
-private fun Ruler(guide: ClinicalGuide) {
+private fun Ruler(guide: ClinicalGuide, compact: Boolean) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(guide.reading, style = Ink.digits, color = Ink.primary)
-        Spacer(Modifier.height(Gap.sm))
+        if (!compact) {
+            Text(guide.reading, style = Ink.digits, color = Ink.primary)
+            Spacer(Modifier.height(Gap.sm))
+        }
         Canvas(Modifier.fillMaxWidth().height(36.dp)) {
             val pad = 13.dp.toPx()
             val span = size.width - pad * 2
@@ -73,8 +76,8 @@ private fun Ruler(guide: ClinicalGuide) {
             Text("33 cm", style = Ink.small.copy(fontFamily = Ink.digits.fontFamily), color = Ink.ready)
             Text("太远", style = Ink.small, color = Ink.secondary)
         }
-        Spacer(Modifier.height(Gap.md))
-        Text(guide.hint, style = Ink.heading, textAlign = TextAlign.Center,
+        Spacer(Modifier.height(if (compact) Gap.xs else Gap.md))
+        Text(guide.hint, style = if (compact && LocalDensity.current.fontScale > 1.3f) Ink.body else Ink.heading, textAlign = TextAlign.Center,
             color = if (guide.ready) Ink.ready else if (guide.position >= 0) Ink.warn else Ink.primary,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
@@ -84,7 +87,9 @@ private fun Ruler(guide: ClinicalGuide) {
 internal fun CaptureScreen(state: ClinicalUiState, elapsed: Long, start: () -> Unit, stop: () -> Unit) {
     val guide = state.screen == Screen.GUIDE
     val count = ClinicalS1.countdown(elapsed)
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val scale = LocalDensity.current.fontScale
+        val compact = maxHeight < 655.dp || (scale > 1.2f && maxHeight < 748.dp) || scale > 1.5f
         Target(elapsed)
         if (guide) {
             Row(Modifier.fillMaxWidth().padding(horizontal = Gap.md, vertical = Gap.xs),
@@ -94,21 +99,29 @@ internal fun CaptureScreen(state: ClinicalUiState, elapsed: Long, start: () -> U
                 }
                 Text("第 ${state.visit.completed + 1} / 2 条", style = Ink.body, color = Ink.secondary)
             }
-            Column(Modifier.fillMaxSize().padding(top = 342.dp, start = Gap.xl, end = Gap.xl, bottom = Gap.md)) {
+            if (compact) {
+                // 小屏把读数放到灯上方的空白区，保留灯位和下方提示、按钮的间距。
+                Text(state.guide.reading, style = if (scale > 1.3f) Ink.heading else Ink.digits,
+                    color = Ink.primary, modifier = Modifier.align(Alignment.TopCenter).padding(top = 62.dp))
+            }
+            Column(Modifier.fillMaxSize().padding(top = 342.dp, start = Gap.xl, end = Gap.xl,
+                bottom = if (compact) Gap.sm else Gap.md)) {
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    Spacer(Modifier.height(Gap.md))
-                    Ruler(state.guide)
-                    Spacer(Modifier.height(Gap.lg))
+                    Spacer(Modifier.height(if (compact) Gap.xs else Gap.md))
+                    Ruler(state.guide, compact)
+                    Spacer(Modifier.height(if (compact) Gap.xs else Gap.lg))
                 }
                 Primary("现在开始", state.guide.ready, start)
             }
         } else if (count > 0) {
             Column(Modifier.fillMaxSize().padding(horizontal = Gap.md).padding(top = 344.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(ClinicalS1.PROMPT, color = Ink.primary, style = Ink.heading, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(Gap.lg))
-                Text(count.toString(), style = Ink.number, color = Ink.accent)
+                Text(ClinicalS1.PROMPT, color = Ink.primary, style = if (scale > 1.35f) Ink.body else Ink.heading,
+                    textAlign = TextAlign.Center)
+                Spacer(Modifier.height(if (compact) Gap.sm else Gap.lg))
+                Text(count.toString(), style = if (compact && scale > 1.3f) Ink.digits else Ink.number,
+                    color = Ink.accent)
             }
         } else if (elapsed >= 0) {
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = Gap.xl, vertical = Gap.md),

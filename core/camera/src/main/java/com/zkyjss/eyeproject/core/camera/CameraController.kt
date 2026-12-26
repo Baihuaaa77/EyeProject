@@ -9,6 +9,7 @@ import android.os.Build
 import android.util.Size
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
@@ -53,7 +54,21 @@ class CameraController @Inject constructor(
     private var boundCamera: Camera? = null
     @Volatile
     private var exposureLocked: Boolean = false
-    private val exposures = linkedMapOf<Long, Pair<Double?, Boolean>>()
+    /** 仅供光学采集逐帧配对。原始时间戳用于配对，传给分析器的时间键可独立递增。 */
+    data class OpticalMetadata(
+        val exposureSec: Double? = null,
+        val locked: Boolean = false,
+        val focalMm: Float? = null,
+        val crop: android.graphics.Rect? = null,
+    )
+    private val exposures = linkedMapOf<Long, OpticalMetadata>()
+    @Volatile var opticalCameraId: String? = null
+        private set
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun cameraId(camera: Camera) = runCatching {
+        Camera2CameraInfo.from(camera.cameraInfo).cameraId
+    }.getOrNull()
     @Volatile
     var latestExposureSec: Double? = null
         private set
@@ -105,7 +120,7 @@ class CameraController @Inject constructor(
         opticalPrecision: Boolean = false,
         measureOptics: Boolean = true,
         screenGlintSearchRadius: Float = 0.60f,
-        onOpticalFrame: ((FaceLandmarkFrame, android.graphics.Bitmap, Long, Double?, Boolean, Int) -> Unit)? = null,
+        onOpticalFrame: ((FaceLandmarkFrame, android.graphics.Bitmap, Long, OpticalMetadata, Int) -> Unit)? = null,
     ): Int {
         val myGeneration = ++generation
         releaseCamera()
@@ -129,7 +144,7 @@ class CameraController @Inject constructor(
                             { frame, bitmap, sensorMs, skipped ->
                                 if (myGeneration == generation) {
                                     val exposure = synchronized(exposures) { exposures.remove(sensorMs) }
-                                    receive(frame, bitmap, sensorMs, exposure?.first, exposure?.second == true, skipped)
+                                    receive(frame, bitmap, sensorMs, exposure ?: OpticalMetadata(), skipped)
                                 }
                             }
                         },
@@ -166,6 +181,7 @@ class CameraController @Inject constructor(
                     )
 
                     boundCamera = camera
+                    if (onOpticalFrame != null) opticalCameraId = cameraId(camera)
                     analyzer = eyeAnalyzer
                     analysisExecutor = executor
                     cameraProvider = provider
@@ -212,8 +228,12 @@ class CameraController @Inject constructor(
                         // 只在临床录制时按传感器时间匹配，不用当前锁定请求冒充硬件返回值。
                         if (matched) result.get(CaptureResult.SENSOR_TIMESTAMP)?.let { stamp ->
                             synchronized(exposures) {
-                                exposures[stamp / 1_000_000L] =
-                                    ns?.takeIf { it > 0 }?.div(1_000_000_000.0) to (result.get(CaptureResult.CONTROL_AE_LOCK) == true)
+                                exposures[stamp / 1_000_000L] = OpticalMetadata(
+                                    ns?.takeIf { it > 0 }?.div(1_000_000_000.0),
+                                    result.get(CaptureResult.CONTROL_AE_LOCK) == true,
+                                    result.get(CaptureResult.LENS_FOCAL_LENGTH),
+                                    result.get(CaptureResult.SCALER_CROP_REGION),
+                                )
                                 if (exposures.size > 32) exposures.remove(exposures.keys.first())
                             }
                         }
@@ -276,6 +296,7 @@ class CameraController @Inject constructor(
     private fun releaseCamera() {
         boundCamera?.let { if (exposureLocked) applyExposureLock(it, false) }
         boundCamera = null
+        opticalCameraId = null
         exposureLocked = false
         latestExposureSec = null
         synchronized(exposures) { exposures.clear() }

@@ -129,7 +129,7 @@ class ClinicalActivity : ComponentActivity() {
         }
         var wasSaving by remember { mutableStateOf(false) }
         LaunchedEffect(state.screen) {
-            if (state.screen == Screen.SAVING) wasSaving = true
+            if (state.screen == Screen.SAVING || state.screen == Screen.RUN) wasSaving = true
             if (state.screen == Screen.GUIDE) cues.guide()
             if (state.screen == Screen.RUN) cues.begin()
             if (state.screen == Screen.DESK || state.screen == Screen.STORED) {

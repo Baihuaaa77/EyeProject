@@ -10,6 +10,7 @@
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/clinical_backup_rules"
         android:icon="@drawable/clinical_launcher"
         android:label="眼位采集"
         android:theme="@android:style/Theme.Material.NoActionBar">

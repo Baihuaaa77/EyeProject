@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import com.zkyjss.eyeproject.core.camera.OpticalVideoWriter
+import com.zkyjss.eyeproject.core.camera.CameraController.OpticalMetadata
+import com.zkyjss.eyeproject.core.camera.CameraIntrinsicsProvider.Geometry
 import com.zkyjss.eyeproject.strabismuslab.ClinicalRun
 import com.zkyjss.eyeproject.strabismuslab.ClinicalS1
 import org.json.JSONObject
@@ -101,11 +103,25 @@ private fun File.sha256(): String {
 internal class ClinicalArchive(private val dir: File) {
     private val video = OpticalVideoWriter(File(dir, "original.mp4"))
     private val eyes = File(dir, "eye_patches.jsonl").bufferedWriter()
+    private val captureAudit = mutableMapOf<Int, JSONObject>()
     private var count = 0
     private var issue = ""
     fun prepare(w: Int, h: Int) = video.prepare(w, h)
 
-    fun append(image: Bitmap, index: Int, ms: Long, patch: String) {
+    fun append(
+        image: Bitmap, index: Int, ms: Long, patch: String, timing: CaptureClock,
+        geometry: Geometry?, capture: OpticalMetadata,
+    ) {
+        captureAudit[index] = JSONObject().apply {
+            put("sensorTimestampMs", timing.rawMs)
+            put("sensorTimebase", timing.basis)
+            put("timebaseOffsetMs", timing.sourceMs?.minus(timing.rawMs) ?: JSONObject.NULL)
+            put("cameraId", geometry?.cameraId)
+            put("focalLengthMm", geometry?.focalLengthMm?.toDouble())
+            put("focalLengthPx", geometry?.focalLengthPx?.toDouble())
+            put("focalLengthReported", capture.focalMm?.let { it.isFinite() && it > 0 } == true)
+            put("cropRegion", capture.crop?.flattenToString())
+        }
         runCatching {
             eyes.appendLine(patch)
             eyes.flush()
@@ -130,7 +146,7 @@ internal class ClinicalArchive(private val dir: File) {
             for ((i, src) in videoInfo.frames.withIndex()) {
                 val json = run.videoRow(i, src.frameIndex, src.hostMs, src.ptsUs)
                 if (json == null) { issue = "VIDEO_PAIRING"; break }
-                appendLine(json)
+                appendLine(JSONObject(json).put("camera2", captureAudit[src.frameIndex]).toString())
                 paired++
             }
         }

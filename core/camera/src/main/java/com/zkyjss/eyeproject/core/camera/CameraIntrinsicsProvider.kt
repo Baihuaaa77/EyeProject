@@ -28,7 +28,15 @@ class CameraIntrinsicsProvider @Inject constructor(
     /** 前摄 Camera2 参数只需读取一次（以前每帧都跨进程查询）。 */
     private val lens: Lens? by lazy { readFrontLens() }
 
-    private data class Lens(val cameraId: String, val focalMm: Float, val sensorWidthMm: Float, val sensorHeightMm: Float)
+    private data class Lens(
+        val cameraId: String,
+        val focalMm: Float,
+        val sensorWidthMm: Float,
+        val sensorHeightMm: Float,
+        val active: android.graphics.Rect?,
+        val realtime: Boolean,
+    )
+    @Volatile private var opticalLens: Lens? = null
 
     data class Geometry(
         val cameraId: String,
@@ -41,10 +49,17 @@ class CameraIntrinsicsProvider @Inject constructor(
         val principalX: Float,
         val principalY: Float,
         val approximation: String,
+        val realtime: Boolean = false,
     )
 
     /** 旋转矫正后的分析图几何。 */
-    fun geometry(imageWidth: Int, imageHeight: Int): Geometry? {
+    fun geometry(imageWidth: Int, imageHeight: Int): Geometry? =
+        geometryForCamera(imageWidth, imageHeight, null, null)
+
+    /** 临床端按 CameraX 实际绑定的镜头及同帧 Camera2 结果换算焦距。普通页面维持原取值。 */
+    fun geometryForCamera(
+        imageWidth: Int, imageHeight: Int, cameraId: String?, capture: CameraController.OpticalMetadata?,
+    ): Geometry? {
         if (imageWidth <= 0 || imageHeight <= 0) return null
         val longSide = maxOf(imageWidth, imageHeight)
         if (usesHostCamera()) {
@@ -54,11 +69,18 @@ class CameraIntrinsicsProvider @Inject constructor(
                 imageWidth / 2f, imageHeight / 2f,
                 "电脑摄像头画面；按固定水平视场角 ${hfov}° 估算焦距（未标定）")
         }
-        val l = lens ?: return null
-        val focalPx = DepthFromIris.focalLengthForCenterCrop(l.focalMm, l.sensorWidthMm, l.sensorHeightMm, imageWidth, imageHeight)
-        return Geometry(l.cameraId, imageWidth, imageHeight, l.focalMm, l.sensorWidthMm, l.sensorHeightMm,
+        val l = (if (cameraId == null) lens else opticalLens?.takeIf { it.cameraId == cameraId }
+            ?: readFrontLens(cameraId)?.also { opticalLens = it }) ?: return null
+        val focal = capture?.focalMm?.takeIf { it.isFinite() && it > 0 } ?: l.focalMm
+        val active = l.active
+        val crop = capture?.crop
+        val cropValid = active != null && crop != null && !crop.isEmpty && active.contains(crop)
+        val width = if (cropValid) l.sensorWidthMm * crop!!.width() / active!!.width() else l.sensorWidthMm
+        val height = if (cropValid) l.sensorHeightMm * crop!!.height() / active!!.height() else l.sensorHeightMm
+        val focalPx = DepthFromIris.focalLengthForCenterCrop(focal, width, height, imageWidth, imageHeight)
+        return Geometry(l.cameraId, imageWidth, imageHeight, focal, width, height,
             focalPx, imageWidth / 2f, imageHeight / 2f,
-            "Camera2 物理焦距、有效传感器尺寸与取流宽高比；主点取图像中心")
+            "Camera2 物理焦距、有效传感器尺寸与取流宽高比；主点取图像中心", l.realtime)
     }
 
     fun focalLengthPx(imageWidth: Int, imageHeight: Int): Float =
@@ -75,8 +97,9 @@ class CameraIntrinsicsProvider @Inject constructor(
         return if (aspect < 1.5) HOST_HFOV_4_3_DEG else HOST_HFOV_DEG
     }
 
-    private fun readFrontLens(): Lens? = try {
+    private fun readFrontLens(cameraId: String? = null): Lens? = try {
         manager.cameraIdList.firstNotNullOfOrNull { id ->
+            if (cameraId != null && id != cameraId) return@firstNotNullOfOrNull null
             val c = manager.getCameraCharacteristics(id)
             if (c.get(CameraCharacteristics.LENS_FACING) != CameraCharacteristics.LENS_FACING_FRONT) return@firstNotNullOfOrNull null
             val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: return@firstNotNullOfOrNull null
@@ -88,7 +111,8 @@ class CameraIntrinsicsProvider @Inject constructor(
                 active.width().toFloat() / array.width else 1f
             val scaleY = if (array != null && active != null && active.height() in 1..array.height)
                 active.height().toFloat() / array.height else 1f
-            Lens(id, focal, sensor.width * scaleX, sensor.height * scaleY)
+            Lens(id, focal, sensor.width * scaleX, sensor.height * scaleY, active,
+                c.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME)
         }
     } catch (_: Exception) {
         null

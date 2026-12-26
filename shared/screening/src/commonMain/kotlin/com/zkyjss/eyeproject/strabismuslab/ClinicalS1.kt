@@ -118,7 +118,12 @@ class ClinicalRun(
         private set
     var report: LabSessionReport? = null
         private set
-    val guide: ClinicalGuide get() = ClinicalS1.guidance(engine.live.value)
+    private var eyeOutside = false
+    val guide: ClinicalGuide get() {
+        val guidance = ClinicalS1.guidance(engine.live.value)
+        // 部分人脸也能补出一只位于画面外的眼。只在准备时提示重新居中，已开录绝不中断。
+        return if (eyeOutside) guidance.copy(hint = "请将双眼移到画面中间", ready = false) else guidance
+    }
     val frameCount: Int get() = engine.lastLoggedFrameIndex
     private var brightnessChecks = 0
     private var belowMax = 0
@@ -165,7 +170,18 @@ class ClinicalRun(
         confirmIfDue(nowMs)
         if (confirmed && nowMs < pressedMs + ClinicalS1.COUNTDOWN_MS) return null
         val before = frameCount
-        report = engine.onFrameWithAudit(frame, intrinsics, nowMs, meta)
+        if (pressedMs < 0) {
+            val face = frame.faces.singleOrNull()
+            eyeOutside = listOfNotNull(face?.leftEye, face?.rightEye).any { eye ->
+                val point = eye.irisPoints.firstOrNull() ?: return@any false
+                val margin = eye.irisDiameterPx.coerceAtLeast(0f) * .5f
+                point.x !in margin..(frame.sourceWidth - margin) || point.y !in margin..(frame.sourceHeight - margin)
+            }
+        }
+        // 采集时只认可相机提供的时间。通用帧的默认时刻可能只是开始分析的时刻。
+        val paired = if (frame.sourceElapsedRealtimeMs == meta.sourceTimestampMs) frame else
+            frame.copy(sourceElapsedRealtimeMs = meta.sourceTimestampMs)
+        report = engine.onFrameWithAudit(paired, intrinsics, nowMs, meta)
         return if (before < frameCount) engine.eyePatchRecord(frame) else null
     }
 

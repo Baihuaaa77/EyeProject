@@ -60,6 +60,7 @@ class FaceLandmarkerAnalyzer(
     private data class PendingFrame(
         val startNanos: Long,
         val analysisElapsedRealtimeMs: Long,
+        val sensorMs: Long,
         val sourceWidth: Int,
         val sourceHeight: Int,
         val fps: Float,
@@ -70,7 +71,7 @@ class FaceLandmarkerAnalyzer(
 
     init {
         DebugCameraFeed.ensureStarted(context)
-        faceLandmarker = SharedFaceLandmarker.get(context)
+        faceLandmarker = SharedFaceLandmarker.get(context, allowCpuFallback = onOpticalFrame != null)
         handlers.add(resultHandler)
     }
 
@@ -130,11 +131,16 @@ class FaceLandmarkerAnalyzer(
             val inference = if (factor<1f) Bitmap.createScaledBitmap(upright,(sourceWidth*factor).toInt(),(sourceHeight*factor).toInt(),true) else upright
             val mpImage = BitmapImageBuilder(inference).build()
 
-            val timestampMs = imageProxy.imageInfo.timestamp / 1_000_000
+            val sensorMs = imageProxy.imageInfo.timestamp / 1_000_000
+            val host = SystemClock.elapsedRealtime()
+            // 研究录像要保留传感器时刻。重开相机或时基重置后，推理回调键仍须严格递增。
+            val timestampMs = if (onOpticalFrame == null) sensorMs else
+                inferenceClock.updateAndGet { maxOf(host, it + 1L) }
             synchronized(pendingFrames) {
                 pendingFrames[timestampMs] = PendingFrame(
                 startNanos = startNanos,
-                analysisElapsedRealtimeMs = SystemClock.elapsedRealtime(),
+                analysisElapsedRealtimeMs = host,
+                sensorMs = sensorMs,
                 sourceWidth = sourceWidth,
                 sourceHeight = sourceHeight,
                 fps = fps,
@@ -143,7 +149,7 @@ class FaceLandmarkerAnalyzer(
                 inferenceBitmap = inference,
                 )
             }
-            // CameraX 时间戳为纳秒，MediaPipe detectAsync 期望毫秒
+            // 推理时钟不写入光学日志。
             faceLandmarker.detectAsync(mpImage, timestampMs)
         } catch (throwable: Throwable) {
             synchronized(pendingFrames) { pendingFrames.clear() }
@@ -176,7 +182,7 @@ class FaceLandmarkerAnalyzer(
                     analysisElapsedRealtimeMs = frame.analysisElapsedRealtimeMs,
                 )
             // 同步借用推理所对应的原图。未检出人脸也有回调，调用方不可保留原位图。
-            onOpticalFrame?.invoke(analyzed, frame.bitmap, result.timestampMs(), skipped.getAndSet(0))
+            onOpticalFrame?.invoke(analyzed, frame.bitmap, frame.sensorMs, skipped.getAndSet(0))
             onResult(analyzed)
         } finally {
             if (frame.inferenceBitmap !== frame.bitmap) frame.inferenceBitmap.recycle()
@@ -306,25 +312,38 @@ class FaceLandmarkerAnalyzer(
         private const val EMULATOR_MIN_INTERVAL_NANOS = 66_000_000L
 
         private val handlers = CopyOnWriteArrayList<(FaceLandmarkerResult) -> Unit>()
+        private val inferenceClock = java.util.concurrent.atomic.AtomicLong(0L)
 
         // object为kotlin单例
         private object SharedFaceLandmarker {
             @Volatile
             private var instance: FaceLandmarker? = null
 
-            fun get(context: Context): FaceLandmarker {
+            fun get(context: Context, allowCpuFallback: Boolean): FaceLandmarker {
                 instance?.let { return it }
                 return synchronized(this) {
-                    // 模拟器的 OpenGL 推理图可能在首帧报 GL_INVALID_ENUM；
-                    // CPU 路径仍运行同一份模型，真机继续使用 GPU。
-                    val baseOptions = BaseOptions.builder().setModelAssetPath(MODEL_ASSET)
-                    if (Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish") {
-                        baseOptions.setDelegate(Delegate.CPU)
-                    } else {
-                        baseOptions.setDelegate(Delegate.GPU)
-                            .setDelegateOptions(BaseOptions.DelegateOptions.GpuOptions.builder().build())
+                    instance?.let { return it }
+                    val emulator = Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish"
+                    val detector = try {
+                        create(context, emulator)
+                    } catch (e: RuntimeException) {
+                        // 仅临床采集开启降级。GPU 初始化失败时沿用同一份 478 点模型。
+                        if (emulator || !allowCpuFallback) throw e
+                        create(context, true)
                     }
-                    instance ?: FaceLandmarker.createFromOptions(
+                    detector.also { instance = it }
+                }
+            }
+
+            private fun create(context: Context, cpu: Boolean): FaceLandmarker {
+                val baseOptions = BaseOptions.builder().setModelAssetPath(MODEL_ASSET)
+                if (cpu) {
+                    baseOptions.setDelegate(Delegate.CPU)
+                } else {
+                    baseOptions.setDelegate(Delegate.GPU)
+                        .setDelegateOptions(BaseOptions.DelegateOptions.GpuOptions.builder().build())
+                }
+                return FaceLandmarker.createFromOptions(
                         context,
                         FaceLandmarker.FaceLandmarkerOptions.builder()
                             .setBaseOptions(baseOptions.build())
@@ -336,8 +355,7 @@ class FaceLandmarkerAnalyzer(
                                 handlers.forEach { it(result) }
                             }
                             .build()
-                    ).also { instance = it }
-                }
+                )
             }
         }
 

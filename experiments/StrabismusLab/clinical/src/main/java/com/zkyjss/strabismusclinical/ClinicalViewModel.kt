@@ -10,6 +10,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
 import com.zkyjss.eyeproject.core.camera.CameraController
 import com.zkyjss.eyeproject.core.camera.CameraIntrinsicsProvider
+import com.zkyjss.eyeproject.core.camera.CameraController.OpticalMetadata
 import com.zkyjss.eyeproject.core.model.FaceLandmarkFrame
 import com.zkyjss.eyeproject.strabismuslab.*
 import java.util.concurrent.Executors
@@ -45,7 +46,7 @@ internal class ClinicalViewModel(app: Application) : AndroidViewModel(app) {
     private var active: ClinicalRun? = null
     private var archive: ClinicalArchive? = null
     @Volatile private var lastArrival = 0L
-    private var cachedGeometry: CameraIntrinsicsProvider.Geometry? = null
+    private var sleepOffset = 0L
 
     fun correction(value: Boolean) {
         mutable.update { if (it.screen == Screen.DESK && !it.visit.attempted)
@@ -72,8 +73,13 @@ internal class ClinicalViewModel(app: Application) : AndroidViewModel(app) {
         lastArrival = SystemClock.elapsedRealtime()
         serial.execute {
             if (token != generation.get()) return@execute
+            sleepOffset = (SystemClock.elapsedRealtime() - SystemClock.uptimeMillis()).coerceAtLeast(0)
             active = ClinicalRun(visit.subject, glasses, visit.completed + 1, "Android",
-                if (ClinicalInput.test) "SYNTHETIC" else "${Build.MANUFACTURER} ${Build.MODEL}",
+                when {
+                    ClinicalInput.test -> "SYNTHETIC"
+                    Build.HARDWARE in setOf("ranchu", "goldfish") -> "SIMULATOR"
+                    else -> "${Build.MANUFACTURER} ${Build.MODEL}"
+                },
                 BuildConfig.VERSION_NAME, BuildConfig.REVISION, 0.0, SystemClock.elapsedRealtime())
         }
         mutable.value = ClinicalUiState(visit, Screen.GUIDE)
@@ -81,20 +87,26 @@ internal class ClinicalViewModel(app: Application) : AndroidViewModel(app) {
 
     fun attach(owner: LifecycleOwner) {
         val id = generation.get()
-        val receive: (FaceLandmarkFrame, Bitmap, Long, Double?, Boolean, Int) -> Unit =
-            { frame, image, sensor, exposure, locked, skipped ->
+        val receive: (FaceLandmarkFrame, Bitmap, Long, OpticalMetadata, Int) -> Unit =
+            { frame, image, sensor, capture, skipped ->
                 if (!serial.isShutdown && id == generation.get() && mutable.value.active) {
                     lastArrival = SystemClock.elapsedRealtime()
                     // 仅分析线程等待原图借用结束。屏幕绘制、语音与编码均不在这个线程上。
                     serial.submit {
                         if (id == generation.get()) runCatching {
-                            consume(frame, image, sensor, exposure, locked, skipped)
+                            consume(frame, image, sensor, capture, skipped)
                         }.onFailure { stopOnWorker("FRAME_ERROR") }
                     }.get()
                 }
             }
-        if (ClinicalInput.attach(receive)) return
+        if (ClinicalInput.attach { frame, image, ms, sec, lock, skipped ->
+                receive(frame, image, ms, OpticalMetadata(sec, lock), skipped)
+            }) return
         controller.start(owner, onFrame = {}, onError = {
+            // 排障包仅在本地模拟器输出异常，正式包不写取帧日志。
+            if (BuildConfig.DEBUG || BuildConfig.APPLICATION_ID.endsWith(".qa")) {
+                android.util.Log.e("S1Camera", "前置相机或模型启动失败", it)
+            }
             if (id == generation.get()) interrupt("CAMERA_ERROR")
         }, opticalPrecision = true, screenGlintSearchRadius = .8f, onOpticalFrame = receive)
     }
@@ -106,26 +118,28 @@ internal class ClinicalViewModel(app: Application) : AndroidViewModel(app) {
 
     fun lockExposure() = controller.setExposureLocked(true)
 
-    private fun consume(frame: FaceLandmarkFrame, image: Bitmap, sensor: Long, exposure: Double?, locked: Boolean, skipped: Int) {
+    private fun consume(frame: FaceLandmarkFrame, image: Bitmap, sensor: Long, capture: OpticalMetadata, skipped: Int) {
         val run = active ?: return
         val width = frame.sourceWidth
         val height = frame.sourceHeight
-        val geometry = cachedGeometry?.takeIf { it.imageWidth == width && it.imageHeight == height }
-            ?: lens.geometry(width, height).also { cachedGeometry = it }
+        val geometry = if (ClinicalInput.test) null else
+            lens.geometryForCamera(width, height, controller.opticalCameraId, capture)
+        val exposure = capture.exposureSec
         val f = if (ClinicalInput.test) 1000.0 else geometry?.focalLengthPx?.toDouble() ?: 0.0
         val matrix = LabCameraIntrinsics(f, f, width * .5, height * .5, 0.0, 47.0)
         val now = frame.analysisElapsedRealtimeMs ?: SystemClock.elapsedRealtime()
+        val timing = CaptureClock.resolve(sensor, now, ClinicalInput.test || geometry?.realtime == true, sleepOffset)
         val meta = LabFrameCaptureMeta(
             exposureSec = exposure, exposureSource = if (exposure != null) "CAMERA2_CAPTURE_RESULT" else "FPS_APPROX",
-            sourceTimestampMs = sensor,
+            sourceTimestampMs = timing.sourceMs,
             intrinsicsSource = if (ClinicalInput.test) "TEST" else if (f > 0) "CAMERA2_LENS_APPROX" else "UNAVAILABLE",
             mirrored = false, cropNote = "CameraX_RGBA_8888_${width}x$height",
-            exposureLocked = locked, droppedSincePrev = skipped,
+            exposureLocked = capture.locked, droppedSincePrev = skipped,
         )
         archive?.prepare(width, height)
         val patch = run.frame(frame, matrix, now, meta)
         if (run.pressedMs < 0) mutable.update { it.copy(guide = run.guide) }
-        if (patch != null) archive?.append(image, run.frameCount, now, patch)
+        if (patch != null) archive?.append(image, run.frameCount, now, patch, timing, geometry, capture)
         if (run.report != null) stopOnWorker("")
     }
 

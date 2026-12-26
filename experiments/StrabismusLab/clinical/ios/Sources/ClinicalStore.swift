@@ -11,6 +11,7 @@ final class ClinicalStore: NSObject, ObservableObject {
     @Published private(set) var guide: ClinicalGuide?
     @Published private(set) var count = 0
     @Published private(set) var lit = true
+    @Published private(set) var percent = 0
     @Published private(set) var message = ""
     @Published private(set) var busy = false
     @Published var needPermission = false
@@ -118,6 +119,7 @@ final class ClinicalStore: NSObject, ObservableObject {
         guide = nil
         count = 0
         lit = true
+        percent = 0
         lastFrame = Self.ms
         initialBrightness = UIScreen.main.brightness
         initialIdle = UIApplication.shared.isIdleTimerDisabled
@@ -165,6 +167,10 @@ final class ClinicalStore: NSObject, ObservableObject {
             stop("CAMERA_TIMEOUT")
             return
         }
+        if page == .guide && now - lastFrame > 650 && guide != nil {
+            guide = nil
+            cues.hush()
+        }
         guard pressed >= 0 else { return }
         let elapsed = now - pressed
         let digit = Int(ClinicalS1.shared.countdown(elapsedMs: elapsed))
@@ -178,6 +184,8 @@ final class ClinicalStore: NSObject, ObservableObject {
         }
         let bright = ClinicalS1.shared.illuminated(elapsedMs: elapsed)
         if bright != lit { lit = bright }
+        let value = Int(ClinicalS1.shared.progress(elapsedMs: elapsed) * 100)
+        if value != percent { percent = value }
         camera.clinicalQueue { [weak self] in self?.current?.display(nowMs: now, brightness: Double(setting)) }
     }
 
