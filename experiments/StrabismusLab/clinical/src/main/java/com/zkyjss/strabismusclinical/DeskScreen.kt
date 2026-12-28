@@ -109,6 +109,11 @@ private fun GlassesPair(glasses: Boolean?, select: (Boolean) -> Unit) {
 internal fun DeskScreen(
     state: ClinicalUiState, correction: (Boolean) -> Unit, register: (SpctInput) -> Unit, prepare: () -> Unit, next: () -> Unit, export: () -> Unit,
 ) {
+    var records by remember { mutableStateOf(false) }
+    if (records) {
+        RecordsScreen({ records = false }, export)
+        return
+    }
     val visit = state.visit
     val done = visit.completed
     val full = done == 2
@@ -116,8 +121,8 @@ internal fun DeskScreen(
     Column(Modifier.fillMaxSize().padding(horizontal = Gap.xl), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(top = Gap.xs), verticalAlignment = Alignment.CenterVertically) {
             Text("眼位采集", style = Ink.heading, color = Ink.primary, modifier = Modifier.weight(1f))
-            if (visit.archived > 0) TextButton(onClick = export, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("导出数据", style = Ink.small, color = Ink.accent)
+            TextButton(onClick = { records = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("测试记录", style = Ink.small, color = Ink.accent)
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
@@ -134,7 +139,7 @@ internal fun DeskScreen(
                     style = if (done == 0) Ink.body else Ink.title, color = if (done == 0) Ink.secondary else Ink.primary,
                     textAlign = TextAlign.Center)
                 Spacer(Modifier.height(Gap.xs))
-                Text(visit.subject, color = if (done == 0) Ink.primary else Ink.secondary, maxLines = 1,
+                Text(visit.subject.takeLast(4), color = if (done == 0) Ink.primary else Ink.secondary, maxLines = 1,
                     style = if (done == 0 && w.value > 286 * scale) Ink.digits else
                         Ink.heading.copy(fontFamily = Ink.digits.fontFamily, fontSize = if (w.value < 215 * scale) Ink.small.fontSize else Ink.heading.fontSize))
                 Spacer(Modifier.height(Gap.xxl))

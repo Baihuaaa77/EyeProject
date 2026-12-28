@@ -3,6 +3,9 @@ package com.zkyjss.strabismusclinical
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.core.content.FileProvider
+import com.zkyjss.eyeproject.strabismuslab.ClinicalIndex
+import java.io.OutputStream
 import com.zkyjss.eyeproject.core.camera.OpticalVideoWriter
 import com.zkyjss.eyeproject.core.camera.CameraController.OpticalMetadata
 import com.zkyjss.eyeproject.core.camera.CameraIntrinsicsProvider.Geometry
@@ -71,11 +74,40 @@ internal class ClinicalFiles(private val context: Context) {
         return ClinicalArchive(dir)
     }
 
+    fun records() = ClinicalIndex().apply {
+        requireNotNull(root.listFiles()).filter { it.isDirectory }.forEach { dir ->
+            fun read(file: String) = File(dir, file).let { if (it.isFile) it.readText() else "" }
+            add(dir.name, read("dataset_meta.json"), read("capture_status.json"), File(dir, "SHA256SUMS").isFile)
+        }
+    }.rows()
+
+    // 仅对分享副本授予临时读取权，禁止暴露原始目录。
+    fun share(names: Set<String>): Uri {
+        val cache = File(context.cacheDir, "clinical-share")
+        check(cache.isDirectory || cache.mkdirs())
+        val now = System.currentTimeMillis()
+        cache.listFiles()?.filter { it.isFile && now - it.lastModified() > 86400000L }?.forEach { it.delete() }
+        val dirs = requireNotNull(root.listFiles()).filter { it.isDirectory && it.name in names }
+        check(dirs.size == names.size)
+        val file = File(cache, "ClinicalS1-$now.zip")
+        try {
+            writeZip(file.outputStream(), dirs)
+            return FileProvider.getUriForFile(context, context.packageName + ".share", file)
+        } catch (failure: Exception) {
+            file.delete()
+            throw failure
+        }
+    }
+
     /** Android 系统保存面板由医生指定本地目录，不索取共享存储读写权限。 */
     fun export(uri: Uri) {
         val dirs = requireNotNull(root.listFiles()).filter { it.isDirectory }.sortedBy { it.name }
-        check(dirs.isNotEmpty())
-        ZipOutputStream(requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).buffered()).use { zip ->
+        writeZip(requireNotNull(context.contentResolver.openOutputStream(uri, "wt")), dirs)
+    }
+
+    private fun writeZip(output: OutputStream, dirs: List<File>) {
+        ZipOutputStream(output.buffered()).use { zip ->
+            check(dirs.isNotEmpty())
             zip.setLevel(1)
             dirs.forEach { dir ->
                 requireNotNull(dir.listFiles()).filter { it.isFile }.sortedBy { it.name }.forEach { file ->

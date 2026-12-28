@@ -25,7 +25,7 @@ struct StrabismusClinicalApp: App {
     }
 }
 
-private struct ActionButton: View {
+struct ActionButton: View {
     let label: String
     let enabled: Bool
     let tap: () -> Void
@@ -48,7 +48,7 @@ private struct ActionButton: View {
 
 private struct ClinicalDesk: View {
     @ObservedObject var store: ClinicalStore
-    @State private var export = false
+    @State private var records = false
     @State private var advance = false
     @Environment(\.openURL) private var openURL
     private var item: Visit { store.visit }
@@ -60,11 +60,10 @@ private struct ClinicalDesk: View {
             HStack {
                 Text("眼位采集").font(.title2.bold())
                 Spacer()
-                if item.archived > 0 {
-                    Button("导出数据") { export = true }
-                        .frame(minHeight: 48)
-                        .foregroundStyle(LabPalette.accent)
-                }
+                Button("测试记录") { records = true }
+                    .frame(minHeight: 48)
+                    .foregroundStyle(LabPalette.accent)
+                    .disabled(store.busy)
             }
             GeometryReader { geo in
                 ScrollView(showsIndicators: false) {
@@ -86,7 +85,7 @@ private struct ClinicalDesk: View {
                             } else {
                                 Text("研究编号").font(.headline).foregroundStyle(LabPalette.inkSecondary)
                             }
-                            Text(item.subject)
+                            Text(String(item.subject.suffix(4)))
                                 .font(saved ? .title3.monospaced().bold() : .title.monospaced().bold())
                                 .foregroundStyle(saved ? LabPalette.inkSecondary : LabPalette.inkPrimary)
                                 .lineLimit(1).minimumScaleFactor(0.65)
@@ -131,7 +130,7 @@ private struct ClinicalDesk: View {
             }
         }
         .padding(.horizontal, 24).padding(.vertical, 14)
-        .sheet(isPresented: $export) { ClinicalExport() }
+        .fullScreenCover(isPresented: $records) { ClinicalRecords() }
         .alert("还没有完成两条", isPresented: $advance) {
             Button("继续本例", role: .cancel) {}
             Button("保留记录并结束", role: .destructive) { store.advance() }
@@ -166,7 +165,7 @@ private struct ClinicalDesk: View {
 }
 
 /// 仅响应医生主动导出。保留本地原件，也可用 USB 增量复制 Documents。
-private struct ClinicalExport: UIViewControllerRepresentable {
+struct ClinicalExport: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         UIDocumentPickerViewController(forExporting: [ClinicalFiles.root], asCopy: true)
     }

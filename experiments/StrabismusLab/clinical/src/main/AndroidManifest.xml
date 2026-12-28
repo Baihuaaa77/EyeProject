@@ -14,6 +14,13 @@
         android:icon="@drawable/clinical_launcher"
         android:label="眼位采集"
         android:theme="@android:style/Theme.Material.NoActionBar">
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/clinical_share" />
+        </provider>
         <activity
             android:name=".ClinicalActivity"
             android:exported="true"

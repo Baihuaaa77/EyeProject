@@ -66,6 +66,32 @@ class ClinicalS1Test {
         assertEquals("0.0", zero.json()["verticalPrism"].toString())
     }
 
+    @Test fun historyGroupsAttemptsWithoutPredictions() {
+        val index = ClinicalIndex()
+        fun add(id: String, ms: Long, take: Int, sealedOk: Boolean, entry: SpctInput?) {
+            val record = ClinicalRun(id, true, take, "Android", "TEST", "1.7.2", "TEST", 0.0, 1000)
+            entry?.let { record.attachSpct(it) }
+            ready(record)
+            assertTrue(record.press(6000, ms))
+            val status = """{"sampleId":"${record.sampleId}","take":$take,"complete":true}"""
+            index.add(record.sampleId, record.metadata(), status, sealedOk)
+        }
+        val entry = ClinicalSpct.blank().choose(false, "外").enter(false, "12.5").choose(true, "0")
+        add("S1-0ABC-0001", 1777000000000, 1, false, entry)
+        add("S1-0ABC-0001", 1777000001000, 1, true, entry)
+        add("S1-0ABC-0001", 1777000002000, 2, true, entry)
+        add("S1-0ABC-0002", 1777000003000, 1, true, ClinicalSpct.blank())
+        add("S1-0ABC-0003", 1777000004000, 1, true, null)
+        val rows = index.rows()
+        assertEquals(3, rows.size)
+        assertEquals("SPCT 未登记", rows[0].reference)
+        assertEquals("SPCT 已跳过", rows[1].reference)
+        assertEquals("水平 外 12.5Δ     垂直 0Δ", rows[2].reference)
+        assertEquals(2, rows[2].count)
+        assertEquals(3, rows[2].folders.size)
+        assertEquals("未完成", rows[2].attempts[0].label)
+    }
+
     @Test fun threeFramesForAlignmentOnly() {
         val meter = AlignmentMedian()
         assertEquals(33f, meter.observe(0, 33f))
