@@ -28,6 +28,44 @@ class ClinicalS1Test {
         assertEquals(0, run.frameCount)
     }
 
+    @Test fun spctStaysWithOneVisit() {
+        val first = run()
+        val entry = ClinicalSpct.blank().choose(false, "外").enter(false, "12,5").choose(true, "0")
+        assertTrue(entry.ready)
+        first.attachSpct(entry)
+        val meta = first.metadata()
+        val restored = assertNotNull(ClinicalSpct.restore(meta, first.subject, true))
+        assertEquals("12.5", restored.hAmount)
+        assertEquals("0", restored.vAmount)
+        val repeat = run(2)
+        repeat.attachSpct(restored)
+        assertEquals(entry.json(), Json.parseToJsonElement(repeat.metadata()).jsonObject["spct"])
+        assertNull(ClinicalSpct.restore(meta, "S1-0ABC-0002", true))
+        assertNull(ClinicalSpct.restore(meta, first.subject, false))
+        assertNull(ClinicalSpct.restore(run().metadata(), first.subject, true))
+    }
+
+    @Test fun spctMissingAndZeroAreDifferent() {
+        val blank = ClinicalSpct.blank()
+        assertTrue(blank.skipped)
+        assertTrue(blank.ready)
+        assertEquals("null", blank.json()["horizontalPrism"].toString())
+        val partial = blank.choose(false, "未测").choose(true, "右高")
+        for (bad in listOf("", "0", "-1", "1.234", "NaN", "8."))
+            assertFalse(partial.enter(true, bad).ready)
+        val done = partial.enter(true, "0.25")
+        assertTrue(done.ready)
+        assertFalse(done.skipped)
+        assertEquals("null", done.json()["horizontalPrism"].toString())
+        assertEquals("0", done.choose(true, "0").vAmount)
+        assertFalse(done.choose(true, "内").ready)
+        assertFalse(blank.choose(false, "0").ready)
+        val zero = blank.choose(false, "0").choose(true, "0")
+        assertTrue(zero.ready)
+        assertFalse(zero.skipped)
+        assertEquals("0.0", zero.json()["verticalPrism"].toString())
+    }
+
     @Test fun threeFramesForAlignmentOnly() {
         val meter = AlignmentMedian()
         assertEquals(33f, meter.observe(0, 33f))

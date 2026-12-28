@@ -175,7 +175,7 @@ class ClinicalActivity : ComponentActivity() {
                 Screen.SAVING -> Saving("正在保存")
                 Screen.DESK, Screen.STORED -> {
                     if (state.exporting) Saving("正在导出") else
-                        DeskScreen(state, model::correction, prepare = {
+                        DeskScreen(state, model::correction, model::register, prepare = {
                             if (ContextCompat.checkSelfPermission(this@ClinicalActivity, Manifest.permission.CAMERA) ==
                                 PackageManager.PERMISSION_GRANTED || ClinicalInput.test) model.prepare()
                             else camera.launch(Manifest.permission.CAMERA)

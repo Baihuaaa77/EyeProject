@@ -53,6 +53,11 @@ internal class ClinicalViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(visit = it.visit.copy(glasses = value), message = "") else it }
     }
 
+    fun register(entry: SpctInput) {
+        mutable.update { if (it.screen == Screen.DESK && !it.visit.attempted)
+            it.copy(visit = it.visit.copy(spct = entry), message = "") else it }
+    }
+
     fun next() {
         val now = mutable.value
         if (now.active || now.exporting || now.screen == Screen.SAVING || !now.visit.attempted) return
@@ -67,7 +72,7 @@ internal class ClinicalViewModel(app: Application) : AndroidViewModel(app) {
         if (state.active || state.exporting || state.screen == Screen.SAVING) return
         val visit = state.visit
         val glasses = visit.glasses ?: return
-        if (visit.completed >= 2) return
+        if (visit.completed >= 2 || visit.spct?.ready == false) return
         if (!files.enoughSpace()) return notify("空间不足，请先导出并腾出空间")
         val token = generation.incrementAndGet()
         lastArrival = SystemClock.elapsedRealtime()
@@ -80,7 +85,9 @@ internal class ClinicalViewModel(app: Application) : AndroidViewModel(app) {
                     Build.HARDWARE in setOf("ranchu", "goldfish") -> "SIMULATOR"
                     else -> "${Build.MANUFACTURER} ${Build.MODEL}"
                 },
-                BuildConfig.VERSION_NAME, BuildConfig.REVISION, 0.0, SystemClock.elapsedRealtime())
+                BuildConfig.VERSION_NAME, BuildConfig.REVISION, 0.0, SystemClock.elapsedRealtime()).also { run ->
+                visit.spct?.let(run::attachSpct)
+            }
         }
         mutable.value = ClinicalUiState(visit, Screen.GUIDE)
     }

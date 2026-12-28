@@ -8,6 +8,8 @@ import com.zkyjss.eyeproject.core.camera.CameraController.OpticalMetadata
 import com.zkyjss.eyeproject.core.camera.CameraIntrinsicsProvider.Geometry
 import com.zkyjss.eyeproject.strabismuslab.ClinicalRun
 import com.zkyjss.eyeproject.strabismuslab.ClinicalS1
+import com.zkyjss.eyeproject.strabismuslab.ClinicalSpct
+import com.zkyjss.eyeproject.strabismuslab.SpctInput
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -22,6 +24,7 @@ internal data class Visit(
     val completed: Int = 0,
     val attempted: Boolean = false,
     val archived: Int = 0,
+    val spct: SpctInput? = ClinicalSpct.blank(),
 )
 
 /** 每次尝试一个新目录。以落盘的完成标记恢复进度，拒判和成功不分组。 */
@@ -44,7 +47,13 @@ internal class ClinicalFiles(private val context: Context) {
             }.getOrNull()
         }.toSet()
         val completed = if (1 !in saved) 0 else if (2 !in saved) 1 else 2
-        return Visit(subject, current.firstOrNull()?.name?.contains("_glasses_"), completed, current.isNotEmpty(), dirs.size)
+        val glasses = current.firstOrNull()?.name?.contains("_glasses_")
+        val spct = if (glasses == null) ClinicalSpct.blank() else current.firstNotNullOfOrNull { dir ->
+            runCatching {
+                ClinicalSpct.restore(File(dir, "dataset_meta.json").readText(), subject, glasses)
+            }.getOrNull()
+        }
+        return Visit(subject, glasses, completed, current.isNotEmpty(), dirs.size, spct)
     }
 
     fun advance(): Visit {

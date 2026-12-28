@@ -192,7 +192,15 @@ class ClinicalRun(
         report = engine.cancelAndBuildReport(nowMs, reason)
     }
 
+    private var spct: SpctInput? = null
+
+    fun attachSpct(entry: SpctInput) {
+        check(pressedMs < 0 && entry.ready)
+        spct = entry
+    }
+
     fun metadata(): String = buildJsonObject {
+        spct?.let { put("spct", it.json()) }
         put("schema", 1)
         put("protocol", ClinicalS1.PROTOCOL)
         put("subjectId", subject)

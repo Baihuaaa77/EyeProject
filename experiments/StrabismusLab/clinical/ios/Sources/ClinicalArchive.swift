@@ -9,6 +9,7 @@ struct Visit {
     var completed = 0
     var attempted = false
     var archived = 0
+    var spct: SpctInput? = ClinicalSpct.shared.blank()
 }
 
 /// 临床目录独立于科研版，按编号和完成标记恢复。只能追加，导出不删除本地记录。
@@ -46,8 +47,16 @@ final class ClinicalFiles {
             saved.insert(take)
         }
         let count = saved.contains(1) ? (saved.contains(2) ? 2 : 1) : 0
-        return Visit(subject: subject, glasses: current.first?.lastPathComponent.contains("_glasses_"),
-                     completed: count, attempted: !current.isEmpty, archived: folders.count)
+        let glasses = current.first?.lastPathComponent.contains("_glasses_")
+        var entry: SpctInput? = current.isEmpty ? ClinicalSpct.shared.blank() : nil
+        for path in current {
+            guard let glasses, let data = try? String(contentsOf: path.appendingPathComponent("dataset_meta.json"),
+                                                       encoding: .utf8) else { continue }
+            entry = ClinicalSpct.shared.restore(metadata: data, subject: subject, glasses: glasses)
+            if entry != nil { break }
+        }
+        return Visit(subject: subject, glasses: glasses, completed: count, attempted: !current.isEmpty,
+                     archived: folders.count, spct: entry)
     }
 
     func advance() throws -> Visit {

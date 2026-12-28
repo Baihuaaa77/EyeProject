@@ -1,6 +1,7 @@
 package com.zkyjss.strabismusclinical
 
 import androidx.compose.foundation.Canvas
+import com.zkyjss.eyeproject.strabismuslab.SpctInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -106,7 +107,7 @@ private fun GlassesPair(glasses: Boolean?, select: (Boolean) -> Unit) {
 
 @Composable
 internal fun DeskScreen(
-    state: ClinicalUiState, correction: (Boolean) -> Unit, prepare: () -> Unit, next: () -> Unit, export: () -> Unit,
+    state: ClinicalUiState, correction: (Boolean) -> Unit, register: (SpctInput) -> Unit, prepare: () -> Unit, next: () -> Unit, export: () -> Unit,
 ) {
     val visit = state.visit
     val done = visit.completed
@@ -125,7 +126,7 @@ internal fun DeskScreen(
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = h),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Spacer(Modifier.height(Gap.md))
-                if (h > 440.dp && scale < 1.55f) {
+                if (h > 440.dp && scale < 1.55f && (visit.attempted || visit.glasses == null)) {
                     Symbol(done)
                     Spacer(Modifier.height(Gap.xl))
                 }
@@ -148,7 +149,8 @@ internal fun DeskScreen(
                 } else {
                     GlassesPair(visit.glasses, correction)
                     Spacer(Modifier.height(Gap.lg))
-                    Text("33 cm   ·   2 条   ·   每条 8 秒", style = Ink.small, color = Ink.secondary, textAlign = TextAlign.Center)
+                    if (visit.glasses != null && visit.spct != null) SpctForm(visit.spct, register)
+                    else Text("33 cm   ·   2 条   ·   每条 8 秒", style = Ink.small, color = Ink.secondary, textAlign = TextAlign.Center)
                 }
                 if (state.message.isNotEmpty()) {
                     Spacer(Modifier.height(Gap.md))
@@ -164,8 +166,9 @@ internal fun DeskScreen(
             }
         }
         Spacer(Modifier.height(Gap.xs))
-        Primary(when (done) { 2 -> "下一位"; 1 -> "准备第二条"; else -> "准备第一条" },
-            enabled = visit.glasses != null, action = if (full) next else prepare)
+        val skip = !visit.attempted && visit.glasses != null && visit.spct?.skipped == true
+        Primary(when (done) { 2 -> "下一位"; 1 -> "准备第二条"; else -> if (skip) "跳过登记，准备第一条" else "准备第一条" },
+            enabled = visit.glasses != null && visit.spct?.ready != false, action = if (full) next else prepare)
         Spacer(Modifier.height(Gap.lg))
     }
 }

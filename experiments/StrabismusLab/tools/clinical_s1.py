@@ -67,6 +67,33 @@ def inspect_video(video, status, ledger):
           "视频实解时间戳或帧数与帧表不符")
 
 
+SPCT_FIELDS = ("spctStatus", "spctHDirection", "spctHPrism", "spctVDirection", "spctVPrism")
+
+
+def spct_fields(meta):
+    """参照值独立于光学可用性。空、实测零与历史版本分开保留。"""
+    if "spct" not in meta:
+        return {"spctStatus": "NOT_RECORDED"}
+    obj = meta["spct"]
+    if not isinstance(obj, dict):
+        return {"spctStatus": "INVALID"}
+    fields = {"spctStatus": obj.get("status")}
+    for axis, key, directions in (("horizontal", "H", ("内", "外")), ("vertical", "V", ("右高", "左高"))):
+        direction, value = obj.get(axis), obj.get(axis+"Prism")
+        measured = type(value) in (float, int)
+        if axis+"Prism" not in obj or not (
+                (direction == "未测" and value is None) or
+                (direction == "0" and measured and value == 0) or
+                (direction in directions and measured and 0 < value < 1000)):
+            return {"spctStatus": "INVALID"}
+        fields["spct"+key+"Direction"] = direction
+        fields["spct"+key+"Prism"] = value
+    skipped = fields["spctHPrism"] is None and fields["spctVPrism"] is None
+    if obj.get("status") != ("SKIPPED" if skipped else "RECORDED"):
+        return {"spctStatus": "INVALID"}
+    return fields
+
+
 def verify_countdown(meta):
     # 1.7.0 未单列倒计时，实际光码起点仍须由两次单调时钟读数交叉核实。
     legacy = meta["appVersion"] == "1.7.0"
@@ -110,6 +137,7 @@ def verify_protocol(meta, report):
 def inspect(folder, baseline, row, synthetic, output):
     files = fingerprint(folder)
     meta = validate_id(folder, synthetic)
+    row.update(spct_fields(meta))
     check("capture_status.json" in files, "缺少归档状态")
     status = read_obj(folder/"capture_status.json")
     check(status["sampleId"] == folder.name and status["protocol"] == PROTOCOL and status["take"] == meta["take"],
@@ -264,6 +292,11 @@ def pair_rows(rows):
             for name in AXES.values():
                 pair[f"{name}{n}"] = item.get(name)
                 pair["absDiff_"+name] = abs(first[name]-second[name]) if both else None
+        values = {tuple(r.get(k) for k in SPCT_FIELDS) for r in group if "spctStatus" in r}
+        if len(values) == 1 and not conflict:
+            pair.update(zip(SPCT_FIELDS, next(iter(values))))
+        else:
+            pair["spctStatus"] = "CONFLICT" if values else "NOT_RECORDED"
         pairs.append(pair)
     return pairs
 
@@ -275,7 +308,7 @@ def stats(rows, pairs):
                   subjects=len(pairs), completePairs=sum(p["completePair"] for p in pairs),
                   firstUsable=sum(p["usable1"] for p in pairs), bothUsable=sum(p["bothUsable"] for p in pairs),
                   noCameraClock=sum(r.get("reason") == "CAMERA_CLOCK_UNALIGNED" for r in rows),
-                  needsReview=sum(p["conflict"] for p in pairs), replayMismatches=sum(
+                  needsReview=sum(p["conflict"] or p["spctStatus"] in ("CONFLICT", "INVALID") for p in pairs), replayMismatches=sum(
                       r.get("deviceReplayMatch") is False for r in rows), reasons=dict(Counter(r["reason"] for r in rows)))
     for key in AXES.values():
         values = [p["absDiff_"+key] for p in pairs if p["bothUsable"]]
@@ -330,6 +363,8 @@ def process(root, out, synthetic):
     for group in ("bare", "glasses"):
         part = [r for r in rows if r["glasses"] == group]
         result[group] = stats(part, [p for p in pairs if p["glasses"] == group])
+    table(out/"spct.csv", [{k: p.get(k) for k in ("subjectId", "glasses", "sample1", "sample2", *SPCT_FIELDS)}
+                           for p in pairs])
     table(out/"recordings.csv", rows)
     table(out/"pairs.csv", pairs)
     dump(out/"summary.json", result)

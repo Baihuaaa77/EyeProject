@@ -15,6 +15,25 @@ concurrency:
   group: strabismus-clinical-linked-ios-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  android:
+    name: 构建临床版安卓 arm64 安装包（签名留在本地）
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "25"}
+      - uses: android-actions/setup-android@v3
+        with: {packages: "platform-tools", log-accepted-android-sdk-licenses: false}
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.3.13750724" "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: chmod +x gradlew && ./gradlew :strabismus-clinical:testDebugUnitTest :strabismus-clinical:assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strabismus-clinical-unsigned-apk
+          path: experiments/StrabismusLab/clinical/build/outputs/apk/release/*unsigned.apk
+          if-no-files-found: error
+          retention-days: 14
   unsigned-ipa:
     name: 构建并核验未签名真机 IPA
     # 推送走 Intel Mac 队列，手动构建可切换主机。两者均构建 arm64 真机包。
@@ -96,8 +115,8 @@ jobs:
           test ! -e "$app/_CodeSignature"
           test ! -e "$app/embedded.mobileprovision"
           ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")"
-          test "$ver" = 1.7.1
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 31
+          test "$ver" = 1.7.2
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 32
           test "$(/usr/libexec/PlistBuddy -c 'Print :LabGitCommit' "$app/Info.plist")" = "$GITHUB_SHA"
           test ! -e "$app/hand_landmarker.task"
           for cue in guide near far pose ready blue one two pause; do test -s "$app/s1_$cue.m4a"; done

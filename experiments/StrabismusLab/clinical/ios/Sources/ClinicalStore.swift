@@ -73,6 +73,12 @@ final class ClinicalStore: NSObject, ObservableObject {
         visit.glasses = glasses
     }
 
+    func register(_ entry: SpctInput) {
+        guard page == .desk, !visit.attempted, !busy else { return }
+        visit.spct = entry
+        message = ""
+    }
+
     func advance() {
         guard page == .desk, !busy, visit.attempted else { return }
         cues.hush()
@@ -80,7 +86,7 @@ final class ClinicalStore: NSObject, ObservableObject {
     }
 
     func prepare() {
-        guard page == .desk, !busy, visit.completed < 2, visit.subject != "—", visit.glasses != nil else { return }
+        guard page == .desk, !busy, visit.completed < 2, visit.spct?.ready != false, visit.subject != "—", visit.glasses != nil else { return }
         guard files.enoughSpace else {
             message = "空间不足，请先导出并腾出空间"
             return
@@ -112,6 +118,7 @@ final class ClinicalStore: NSObject, ObservableObject {
                               version: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
                               revision: bundle.object(forInfoDictionaryKey: "LabGitCommit") as? String ?? "",
                               xMm: offset, nowMs: Self.ms)
+        if let entry = visit.spct { run.attachSpct(entry: entry) }
         config = run.config
         camera.clinicalQueue { [weak self] in self?.current = run }
         pressed = -1
@@ -239,9 +246,9 @@ final class ClinicalStore: NSObject, ObservableObject {
         let done: (Bool, String) -> Void = { [weak self] complete, problem in
             DispatchQueue.main.async {
                 guard let self else { return }
-                let old = self.visit.glasses
+                let old = self.visit
                 self.load()
-                if !self.visit.attempted { self.visit.glasses = old }
+                if !self.visit.attempted { self.visit = old }
                 self.busy = false
                 self.config = nil
                 self.guide = nil

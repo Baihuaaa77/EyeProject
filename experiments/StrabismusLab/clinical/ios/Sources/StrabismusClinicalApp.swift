@@ -70,13 +70,15 @@ private struct ClinicalDesk: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 20) {
                         let tint = saved ? LabPalette.verified : LabPalette.accent
-                        Image(systemName: saved ? "checkmark" : "eye")
-                            .font(.largeTitle.weight(.medium))
-                            .foregroundStyle(tint)
-                            .frame(width: 92, height: 92)
-                            .background(tint.opacity(0.08), in: Circle())
-                            .overlay(Circle().stroke(tint.opacity(0.35), lineWidth: 1).padding(7))
-                            .accessibilityHidden(true)
+                        if item.attempted || item.glasses == nil {
+                            Image(systemName: saved ? "checkmark" : "eye")
+                                .font(.largeTitle.weight(.medium))
+                                .foregroundStyle(tint)
+                                .frame(width: 92, height: 92)
+                                .background(tint.opacity(0.08), in: Circle())
+                                .overlay(Circle().stroke(tint.opacity(0.35), lineWidth: 1).padding(7))
+                                .accessibilityHidden(true)
+                        }
                         VStack(spacing: 8) {
                             if saved {
                                 Text(done ? "两条已保存" : "第一条已保存")
@@ -102,24 +104,29 @@ private struct ClinicalDesk: View {
                                 choice(false)
                                 choice(true)
                             }
-                            Text("33 cm   ·   2 条   ·   每条 8 秒")
-                                .foregroundStyle(LabPalette.inkSecondary)
-                                .font(.headline)
-                                .minimumScaleFactor(0.8)
+                            if item.glasses != nil, let entry = item.spct {
+                                SpctForm(entry: entry, update: store.register).disabled(store.busy)
+                            } else {
+                                Text("33 cm   ·   2 条   ·   每条 8 秒")
+                                    .foregroundStyle(LabPalette.inkSecondary)
+                                    .font(.headline)
+                                    .minimumScaleFactor(0.8)
+                            }
                         }
                         if !store.message.isEmpty {
                             Text(store.message).multilineTextAlignment(.center).foregroundStyle(LabPalette.caution)
                         }
                     }
                     .frame(maxWidth: .infinity, minHeight: geo.size.height)
-                }
+                }.scrollDismissesKeyboard(.interactively)
             }
             if item.attempted && !done {
                 Button("结束本例") { advance = true }
                     .frame(minHeight: 44).foregroundStyle(LabPalette.inkSecondary)
             }
-            ActionButton(label: done ? "下一位" : saved ? "准备第二条" : "准备第一条",
-                         enabled: !store.busy && item.glasses != nil && item.subject != "—") {
+            let skip = !item.attempted && item.glasses != nil && item.spct?.skipped == true
+            ActionButton(label: done ? "下一位" : saved ? "准备第二条" : skip ? "跳过登记，准备第一条" : "准备第一条",
+                         enabled: !store.busy && item.spct?.ready != false && item.glasses != nil && item.subject != "—") {
                 if done { store.advance() } else { store.prepare() }
             }
         }

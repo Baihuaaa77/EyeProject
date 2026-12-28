@@ -6,7 +6,7 @@ import zipfile
 from pathlib import Path
 
 from clinical_import import PROTOCOL, commit_batch, fingerprint, sha256, stage_zip
-from clinical_s1 import AXES, pair_rows, review, verify_countdown, legacy_index
+from clinical_s1 import AXES, spct_fields, pair_rows, review, verify_countdown, legacy_index
 
 SAMPLE = "S1-A123-0001_33cm_glasses_1777000000000"
 
@@ -94,6 +94,21 @@ class PairTests(unittest.TestCase):
         return dict(complete=True, archive="COMPLETE", subjectId="S1-A123-0001", glasses="glasses",
                     sampleId=identifier, reason="OK" if usable else "NO_VERIFIED_PEAK", take=take, usable=usable,
                     **{name: float(take) for name in AXES.values()})
+
+    def test_reference(self):
+        entry = dict(status="RECORDED", horizontal="外", horizontalPrism=12.5, vertical="0", verticalPrism=0)
+        fields = spct_fields({"spct": entry})
+        a = dict(self.item(1, False, "A"), **fields)
+        b = dict(self.item(2, True, "B"), **fields)
+        pair, = pair_rows([a, b])
+        self.assertEqual((pair["spctHPrism"], pair["spctVPrism"]), (12.5, 0))
+        self.assertFalse(pair["bothUsable"])
+        self.assertEqual(pair_rows([a, dict(b, spctVPrism=3)])[0]["spctStatus"], "CONFLICT")
+        self.assertEqual(spct_fields({})["spctStatus"], "NOT_RECORDED")
+        self.assertEqual(spct_fields({"spct": dict(entry, vertical="未测")})["spctStatus"], "INVALID")
+        skipped = dict(status="SKIPPED", horizontal="未测", horizontalPrism=None, vertical="未测", verticalPrism=None)
+        self.assertEqual(spct_fields({"spct": skipped})["spctStatus"], "SKIPPED")
+        self.assertIsNone(spct_fields({"spct": skipped})["spctHPrism"])
 
     def test_first_refusal_stays_first(self):
         a, b = self.item(1, False, "A"), self.item(2, True, "B")

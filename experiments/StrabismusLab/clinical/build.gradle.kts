@@ -13,8 +13,8 @@ android {
     buildFeatures { buildConfig = true }
     defaultConfig {
         applicationId = "com.zkyjss.strabismusclinical"
-        versionCode = 31
-        versionName = "1.7.1"
+        versionCode = 32
+        versionName = "1.7.2"
         ndk.abiFilters += "arm64-v8a"
         buildConfigField("String", "REVISION", "\"$revision\"")
     }
