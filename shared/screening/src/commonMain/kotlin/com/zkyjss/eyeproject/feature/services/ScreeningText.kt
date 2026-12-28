@@ -6,7 +6,7 @@ object ScreeningInstructions {
     val openDuration = "${DryEyeProtocol.OPEN_SECONDS} 秒"
     val trialWindow = (DryEyeProtocol.TRIAL_TIMEOUT_MS / 1000.0).toString().removeSuffix(".0") + " 秒"
     val trialCue = "${trialWindow}内选 E 的开口方向"
-    val practiceCue = "$trialCue。看不清点「跳过」。"
+    val practiceCue = "$trialCue。无法辨认点「看不清」。"
     private fun openPrompt(unit: String) = "下面${DryEyeProtocol.OPEN_SECONDS}${unit}请尽量保持睁眼"
     val openTransition = openPrompt("s")
     val openTransitionSpeech = openPrompt("秒")
@@ -78,7 +78,7 @@ fun guideCue(step: ScreeningStep) = when (step) {
     ScreeningStep.FAR_FIXATION -> "手机放在眼前约 ${StrabismusProtocol.DISTANCE_CM.toInt()} cm，顶边略低于视线。${ScreeningInstructions.farTarget}的固定目标，${ScreeningInstructions.farHold}。"
     ScreeningStep.COVER -> ScreeningInstructions.coverCue
     ScreeningStep.PURSUIT -> "手机保持${StrabismusProtocol.DISTANCE_CM.toInt()}cm，只用眼睛跟随圆点"
-    else -> "正对屏幕，保持光线均匀"
+    else -> "正对屏幕，避免背光或强光直射"
 }
 
 /** 遮眼始终由本人操作；保留参数以兼容旧记录与双端调用。 */

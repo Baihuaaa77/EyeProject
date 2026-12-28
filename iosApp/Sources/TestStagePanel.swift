@@ -13,87 +13,48 @@ struct TestStagePanel: ViewModifier {
 /// 刚换目标距离、还在移过去的路上时（共用核心给出 distanceMoveToCm），提示「请移动到 xx 厘米处」而不是太近 / 太远。
 struct TestDistanceBanner: View {
     @ObservedObject var runtime: EyeRuntime
-    private var distance: Double { runtime.number("distanceCm") }
-    private var moveTo: Double { runtime.number("distanceMoveToCm") }
-    private var moving: Bool { moveTo > 0 }
-    private var target: Double { runtime.number("targetDistanceCm") }
-    private var tolerance: Double { runtime.number("distanceToleranceCm") }
-    private var monocularEye: String { runtime.string("monocularEye") }
-    private var known: Bool {
-        let oneEye = !runtime.bool("guidePending") && ["NEAR_VISION", "PUSH_UP", "COVER"].contains(runtime.string("phase"))
-        return distance.isFinite && distance > 0 && (runtime.bool("faceDetected") || oneEye)
-    }
-    private var close: Bool { known && !moving && distance < target - tolerance }
-    private var far: Bool { known && !moving && distance > target + tolerance }
-    private var confirming: Bool { runtime.alignmentBlocked && known && !close && !far }
-    private var moveCm: Int {
-        // 眼位需回到目标中心，避免停在边界后稍一移动就丢帧。
-        let margin = runtime.kind == "STRABISMUS" ? 0 : tolerance
-        return max(1, Int((abs(distance - target) - margin).rounded()))
-    }
-    private var background: Color {
-        moving ? EyeStyle.primarySoft : !known || confirming ? EyeStyle.surfaceVariant : close ? EyeStyle.dangerSoft : far ? EyeStyle.warningSoft : EyeStyle.testReadySoft
-    }
-    private var foreground: Color {
-        moving ? EyeStyle.primaryDark : !known || confirming ? EyeStyle.secondary : close ? EyeStyle.testTooClose : far ? EyeStyle.tooFar : EyeStyle.testReady
-    }
-    private var title: String {
-        if moving { return "请移动到 \(Int(moveTo.rounded())) 厘米处" }
-        if !known {
-            if monocularEye == "RIGHT" { return "让右眼对准屏幕" }
-            if monocularEye == "LEFT" { return "让左眼对准屏幕" }
-            return "请正对屏幕"
-        }
-        if confirming { return "确认距离中" }
-        return close ? "太近了" : far ? "太远了" : "距离合适"
-    }
-    private var unknownDetail: String {
-        if monocularEye == "RIGHT" { return "保持遮住左眼，让右眼正对前置镜头" }
-        if monocularEye == "LEFT" { return "保持遮住右眼，让左眼正对前置镜头" }
-        return "露出双眼，让摄像头看到你"
-    }
-    private var detail: String {
-        if moving { return known ? "当前约 \(Int(distance.rounded())) cm，到位后视标自动出现" : unknownDetail }
-        if !known { return unknownDetail }
-        if close { return "把手机往远处移约 \(moveCm) cm" }
-        if far { return "把手机往近处移约 \(moveCm) cm" }
-        if confirming { return "当前约 \(Int(distance.rounded())) cm" }
-        return "约 \(Int(distance.rounded())) cm，保持住"
-    }
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: moving ? "arrow.forward" : !known || confirming ? "viewfinder" : close ? "arrow.up.right.and.arrow.down.left" : far ? "arrow.down.right.and.arrow.up.left" : "checkmark")
-                .font(.system(size: 24, weight: .semibold)).frame(width: 28)
-                .contentTransition(.opacity)
-            VStack(alignment: .leading, spacing: 2) {
-                // 单行：文字变化不改变高度，避免挤动下方注视画布
-                Text(title).font(.headline).foregroundStyle(far ? EyeStyle.testTooFarText : foreground).lineLimit(1)
-                Text(detail).font(.subheadline).foregroundStyle(EyeStyle.secondary).monospacedDigit().lineLimit(1)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            if known && tolerance > 0 { DistanceRuler(distance: distance, target: target, tolerance: tolerance, color: foreground) }
-        }.foregroundStyle(foreground).padding(.horizontal, 16).padding(.vertical, 10)
-            .background(background, in: RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))
-            .animation(.easeInOut(duration: 0.28), value: background)
-            .accessibilityElement(children: .combine)
-    }
-}
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-/// 与安卓同一示意：左近右远，中间亮带为目标区间，圆点为当前位置。
-private struct DistanceRuler: View {
-    let distance: Double, target: Double, tolerance: Double
-    let color: Color
     var body: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            let range = tolerance * 4
-            let x = { (cm: Double) in CGFloat(min(1, max(0, (cm - target + range) / (2 * range)))) * width }
-            EyeStyle.chipShape.fill(color.opacity(0.35)).frame(width: width, height: 6).position(x: width / 2, y: 14)
-            EyeStyle.chipShape.fill(color.opacity(0.85)).frame(width: x(target + tolerance) - x(target - tolerance), height: 10)
-                .position(x: (x(target + tolerance) + x(target - tolerance)) / 2, y: 14)
-            Circle().fill(color.opacity(0.3)).frame(width: 22, height: 22).position(x: x(distance), y: 14)
-            Circle().fill(color).frame(width: 14, height: 14).position(x: x(distance), y: 14)
-        }.frame(width: 72, height: 28).accessibilityHidden(true)
-            .animation(.easeOut(duration: 0.2), value: distance)
+        let target = Int(runtime.number("targetDistanceCm"))
+        let minimum = runtime.bool("minimumOnly")
+        let position = runtime.number("distancePosition")
+        let oneEye = !runtime.bool("guidePending") && ["NEAR_VISION", "PUSH_UP", "COVER"].contains(runtime.string("phase"))
+        let known = position >= 0 && runtime.number("distanceCm") > 0 && (runtime.bool("faceDetected") || oneEye)
+        let close = known && position < 0.375
+        let far = known && !minimum && position > 0.625
+        let ready = known && runtime.bool("distanceInRange") && !runtime.alignmentBlocked
+        let cue = !known ? "请正对" : close ? "拿远一点" : far ? "拿近一点" : ready ? "已就位" : "请保持"
+        let foreground = close ? EyeStyle.testTooClose : far ? EyeStyle.testTooFarText : ready ? EyeStyle.testReady : EyeStyle.secondary
+        let background = close ? EyeStyle.dangerSoft : far ? EyeStyle.warningSoft : ready ? EyeStyle.testReadySoft : EyeStyle.surfaceVariant
+        VStack(spacing: 0) {
+            HStack {
+                Text(minimum ? "起点 ≥ \(target) cm" : "目标 \(target) cm")
+                Spacer()
+                Text(known ? runtime.string("distanceLabel") : "测距中").monospacedDigit()
+                Spacer()
+                Text(cue).foregroundStyle(foreground)
+            }.font(EyeStyle.bodySecondary).lineLimit(1).minimumScaleFactor(0.75)
+            GeometryReader { geo in
+                let span = max(0, geo.size.width - 14)
+                let x = 7 + span * (minimum ? 0.375 : 0.5)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(EyeStyle.secondary.opacity(0.24)).frame(height: 7)
+                    Capsule().fill(EyeStyle.Game.Sprout.badgeStable)
+                        .frame(width: span * (minimum ? 0.625 : 0.25) + 9, height: 10)
+                        .offset(x: 2.5 + span * 0.375)
+                    Rectangle().fill(EyeStyle.text).frame(width: 2, height: 9).offset(x: x - 1)
+                    if known {
+                        Circle().fill(EyeStyle.text).frame(width: 14, height: 14)
+                            .overlay(Circle().strokeBorder(foreground, lineWidth: 2))
+                            .offset(x: span * CGFloat(position))
+                            .animation(reduceMotion ? nil : .linear(duration: 0.125), value: position)
+                    }
+                }.frame(height: 20)
+            }.frame(height: 20).accessibilityHidden(true)
+        }.padding(.horizontal, 12).padding(.vertical, 7)
+            .background(background, in: RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))
+            .accessibilityElement(children: .combine)
     }
 }
 
@@ -204,11 +165,12 @@ struct ArrowGlyph: Shape {
     }
 }
 
-/// 中央「跳过」：与方向键同尺寸、不加底色的文字键，区分为次要动作。
+/// 中央「看不清」：与方向键同尺寸、不加底色的文字键，区分为次要动作。
 struct SkipKeyStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(EyeStyle.body.weight(.semibold)).foregroundStyle(EyeStyle.secondary)
+            .lineLimit(1).minimumScaleFactor(0.7)
             .frame(width: AnswerKey.size, height: AnswerKey.size)
             .background(configuration.isPressed && enabled ? EyeStyle.surfaceVariant : Color.clear, in: Circle())
             .contentShape(Circle())

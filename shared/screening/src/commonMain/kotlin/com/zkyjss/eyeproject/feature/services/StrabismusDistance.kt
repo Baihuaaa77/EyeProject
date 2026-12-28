@@ -65,11 +65,7 @@ internal class StrabismusDistance {
         }
         if (recent.size == 3) recent.removeFirst()
         recent.addLast(distanceCm)
-        val d = when (recent.size) {
-            1 -> recent.first()
-            2 -> (recent.first() + recent.last()) / 2f
-            else -> recent.sorted()[1]
-        }
+        val d = DistanceGuide.reading(recent)
         last = time
         if (!bothEyes || !StrabismusProtocol.cameraDistanceOk(d)) since = null
         else if (since == null) since = time

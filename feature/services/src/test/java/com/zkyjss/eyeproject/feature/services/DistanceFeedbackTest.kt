@@ -25,12 +25,12 @@ class DistanceFeedbackTest {
         assertEquals(DistanceZone.TOO_FAR, far.zone)
         assertEquals(5, far.moveCm)
         assertTrue(far.clearlyOff())
-        val near = checkNotNull(state.copy(distanceCm = 30.4f).screeningDistanceStatus())
+        val near = checkNotNull(state.copy(distanceCm = 28.4f).screeningDistanceStatus())
         assertEquals(DistanceZone.TOO_CLOSE, near.zone)
-        assertEquals(3, near.moveCm)
+        assertEquals(5, near.moveCm)
         assertTrue(near.clearlyOff())
         assertFalse(checkNotNull(state.copy(distanceCm = 35.1f).screeningDistanceStatus()).clearlyOff())
-        assertTrue(checkNotNull(state.copy(distanceCm = 35.6f).screeningDistanceStatus()).clearlyOff())
+        assertFalse(checkNotNull(state.copy(distanceCm = 36.6f).screeningDistanceStatus()).clearlyOff())
         val centered = state.copy(distanceCm = 33f)
         val settling = checkNotNull(centered.screeningDistanceStatus())
         assertEquals(DistanceZone.SETTLING, settling.zone)
@@ -50,7 +50,7 @@ class DistanceFeedbackTest {
         val far = guide.copy(step = ScreeningStep.FAR_FIXATION)
         assertEquals(DistanceZone.TOO_FAR, far.screeningDistanceStatus()?.zone)
         assertEquals(DistanceZone.TOO_FAR, far.copy(guidePending = false, farWaiting = true).screeningDistanceStatus()?.zone)
-        assertNull(guide.copy(kind = ScreeningKind.PRESBYOPIA, step = ScreeningStep.NEAR_VISION).screeningDistanceStatus())
+        assertEquals(40f, guide.copy(kind = ScreeningKind.PRESBYOPIA, step = ScreeningStep.NEAR_VISION).screeningDistanceStatus()?.targetCm)
     }
 
     @Test fun spokenConfirmationWaitsForActualReturnAndSkipsMoves() {

@@ -232,8 +232,12 @@ fun DryEyeScreen(
             },
             confirmExit = state.phase !in setOf(DryEyePhase.Profile, DryEyePhase.Setup, DryEyePhase.Result),
             status = {
-                if (running && state.phase != DryEyePhase.Rest && state.phase != DryEyePhase.OpenCue) DistanceBanner(distance, compact = true)
+                if (state.phase !in setOf(DryEyePhase.Profile, DryEyePhase.Setup, DryEyePhase.Rest, DryEyePhase.Result))
+                    DistanceBanner(distance, compact = true)
             }) {
+            if (!state.paused && state.phase in setOf(DryEyePhase.PracticeGuide, DryEyePhase.FormalGuide, DryEyePhase.OpenCue, DryEyePhase.Countdown)) {
+                DryEyePreview(state, viewModel.cameraController, compact = true)
+            }
             when (state.phase) {
                 DryEyePhase.Profile -> {
                     val subjects by viewModel.subjects.collectAsStateWithLifecycle()
@@ -271,7 +275,10 @@ fun DryEyeScreen(
             }
         }
         if (distanceMatters) DistanceEdgeGlow(distance.zone)
-        if (state.paused) PauseDialog(state.pauseReason, state.gateReady, viewModel::resumeFromPause) {
+        if (state.paused) PauseDialog(state.pauseReason, state.gateReady, viewModel::resumeFromPause, preview = {
+            DistanceBanner(distance, compact = true)
+            DryEyePreview(state, viewModel.cameraController, compact = true)
+        }) {
             viewModel.backToSetup("已结束，本次结果不计入")
         }
     }
@@ -308,18 +315,16 @@ internal fun SetupGate(
         toleranceCm = DryEyeProtocol.DISTANCE_TOLERANCE_CM,
         faceDetected = state.faceDetected,
     )
-    HeadAlignmentGuide(
-        faceDetected = state.faceDetected,
-        faceCenterX = state.faceCenterX,
-        faceCenterY = state.faceCenterY,
-        yawDeg = state.headYawDeg,
-        pitchDeg = state.headPitchDeg,
-        rollDeg = state.headRollDeg,
-        cameraController = cameraController,
-        targetCm = DryEyeProtocol.TARGET_DISTANCE_CM,
-    )
+    DryEyePreview(state, cameraController)
     DistanceBanner(distanceStatus(state.distanceCm, state.faceDetected, DryEyeProtocol.TARGET_DISTANCE_CM, DryEyeProtocol.DISTANCE_TOLERANCE_CM), compact = true)
     state.error?.let { EyeText(it, style = typography.body, color = colors.danger) }
+}
+
+@Composable
+private fun DryEyePreview(state: DryEyeTestUiState, camera: com.zkyjss.eyeproject.core.camera.CameraController?, compact: Boolean = false) {
+    HeadAlignmentGuide(state.faceDetected, state.faceCenterX, state.faceCenterY, state.headYawDeg, state.headPitchDeg,
+        state.headRollDeg, cameraController = camera, targetCm = DryEyeProtocol.TARGET_DISTANCE_CM,
+        referenceWidth = state.guideReferenceWidth, distanceReady = state.gateReady, compact = compact)
 }
 
 @Composable
@@ -336,7 +341,6 @@ private fun NoticeCard(text: String) {
 private fun FormalGuideContent(state: DryEyeTestUiState) {
     val colors = LocalEyeColors.current
     if (state.afterRest) NoticeCard("休息结束，准备复测")
-    DistanceBanner(distanceStatus(state.distanceCm, state.faceDetected, DryEyeProtocol.TARGET_DISTANCE_CM, DryEyeProtocol.DISTANCE_TOLERANCE_CM), compact = true)
     TestGuide(
         GuideMotion.BLINK,
         "${DryEyeProtocol.TARGET_DISTANCE_CM.toInt()}cm 浇水挑战 · ${state.naturalSeconds} 秒 + ${DryEyeProtocol.OPEN_SECONDS} 秒",
@@ -606,7 +610,8 @@ internal fun DryEyeTimerForTest(state: DryEyeTestUiState) =
 
 /** 暂停时遮住答题区域，恢复前保留原进度。 */
 @Composable
-internal fun PauseDialog(reason: String?, ready: Boolean, onResume: () -> Unit, onStop: () -> Unit) {
+internal fun PauseDialog(reason: String?, ready: Boolean, onResume: () -> Unit,
+                         preview: (@Composable () -> Unit)? = null, onStop: () -> Unit) {
     val colors = LocalEyeColors.current
     val typography = LocalEyeTypography.current
     Column(Modifier.fillMaxSize().background(colors.appBackground)
@@ -615,7 +620,7 @@ internal fun PauseDialog(reason: String?, ready: Boolean, onResume: () -> Unit, 
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 48.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             EyeText("测试已暂停", style = typography.title, color = colors.textPrimary)
-            GuideIllustration(GuideMotion.POSTURE, "正对手机")
+            if (preview != null) preview() else GuideIllustration(GuideMotion.POSTURE, "正对手机")
             EyeText(if (ready) "可以继续了" else reason ?: "请正对手机",
                 style = typography.subtitle, color = if (ready) colors.testReady else colors.warning, textAlign = TextAlign.Center)
         }

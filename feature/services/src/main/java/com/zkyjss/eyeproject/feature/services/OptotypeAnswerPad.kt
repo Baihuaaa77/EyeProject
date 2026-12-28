@@ -47,7 +47,7 @@ internal val StageAccent get() = LightEyeColors.primary
 private val KeyGap = 8.dp
 
 /**
- * 视标单独位于上方白色刺激区；下方为十字作答键：「跳过」居中，上下左右四键环绕。
+ * 视标单独位于上方白色刺激区；下方为十字作答键：「看不清」居中，上下左右四键环绕。
  * 保留实测物理尺寸和每题的作答门控；[belowStimulus] 紧贴刺激区下方（如单题限时条）。
  */
 @Composable
@@ -68,7 +68,7 @@ internal fun OptotypeAnswerPad(direction: Int, size: Dp, visible: Boolean, below
     }
 }
 
-/** 标准版同款十字方向作答键：「跳过」居中，上下左右四枚大圆键环绕，支持点击与手势确认环。 */
+/** 标准版同款十字方向作答键：「看不清」居中，上下左右四枚大圆键环绕，支持点击与手势确认环。 */
 @Composable
 internal fun StandardCrossAnswerKeys(
     visible: Boolean,
@@ -163,7 +163,7 @@ private fun DirectionButton(direction: Int, label: String, enabled: Boolean, ges
     }
 }
 
-/** 中央「跳过」：与方向键同尺寸、不加底色的文字键，区分为次要动作；提交当前题无法辨认（-1）。 */
+/** 中央「看不清」：与方向键同尺寸、不加底色的文字键，区分为次要动作；提交当前题无法辨认（-1）。 */
 @Composable
 private fun SkipButton(enabled: Boolean, onClick: () -> Unit) {
     val colors = LocalEyeColors.current
@@ -180,7 +180,7 @@ private fun SkipButton(enabled: Boolean, onClick: () -> Unit) {
             .clickable(enabled = enabled, role = Role.Button, interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        EyeText("跳过", style = LocalEyeTypography.current.body, color = colors.textSecondary, textAlign = TextAlign.Center,
+        EyeText("看不清", style = if (LocalDensity.current.fontScale > 1.2f) LocalEyeTypography.current.caption else LocalEyeTypography.current.body, color = colors.textSecondary, textAlign = TextAlign.Center,
             fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
     }
 }

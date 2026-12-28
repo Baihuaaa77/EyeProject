@@ -234,21 +234,10 @@ struct FireflySetupCardView: View {
     let compact: Bool
     let title: String
     let subtitle: String
-    let distanceCm: Double
-    let targetCm: Double
-    let toleranceCm: Double
-    let faceDetected: Bool
-    let distanceReady: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let known = faceDetected && distanceCm.isFinite && distanceCm > 0
-        let inRange = known && distanceReady
-        let distanceLabel = known ? "当前 \(Int(distanceCm.rounded())) cm" : "测距中"
         let arrangement = compact ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
-        let span = max(toleranceCm * 4, 1)
-        let ratio = min(max((distanceCm - targetCm) / (2 * span) + 0.5, 0), 1)
-
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
             let wave: CGFloat = reduceMotion ? 0.35 : CGFloat(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.2) / 3.2)
             ZStack {
@@ -256,13 +245,6 @@ struct FireflySetupCardView: View {
                     GameLandscape.forest.draw(ctx, size: size)
                 }
                 VStack(spacing: 10) {
-                    Text("目标 \(Int(targetCm)) cm")
-                        .font(EyeStyle.caption)
-                        .foregroundStyle(EyeStyle.Game.Firefly.glowCore)
-                        .padding(.horizontal, 14).padding(.vertical, 4)
-                        .background(EyeStyle.Game.Firefly.skyTop.opacity(0.78), in: EyeStyle.chipShape)
-                        .overlay { EyeStyle.chipShape.strokeBorder(EyeStyle.Game.Firefly.moonHalo.opacity(0.32), lineWidth: 1) }
-
                     VStack(spacing: 10) {
                         arrangement {
                             VStack(spacing: EyeSpacing.xs) {
@@ -296,28 +278,6 @@ struct FireflySetupCardView: View {
                             }
                         }
 
-                        HStack {
-                            Text(distanceLabel).font(EyeStyle.bodySecondary).monospacedDigit()
-                            Spacer()
-                            if inRange {
-                                Label("已就位", systemImage: "checkmark").font(EyeStyle.bodySecondary)
-                            }
-                        }
-                        .foregroundStyle(inRange ? EyeStyle.Game.Sprout.leafBright : EyeStyle.Game.Firefly.moon)
-                        GeometryReader { geo in
-                            ZStack {
-                                Capsule().fill(EyeStyle.Game.Firefly.moon.opacity(0.22))
-                                Capsule().fill(EyeStyle.Game.Sprout.badgeStable)
-                                    .frame(width: geo.size.width * CGFloat(toleranceCm / span))
-                                if known {
-                                    Circle().fill(EyeStyle.Game.Firefly.moon)
-                                        .frame(width: 12, height: 12)
-                                        .offset(x: (geo.size.width - 12) * CGFloat(ratio - 0.5))
-                                }
-                            }
-                        }
-                        .frame(height: 10)
-                        .accessibilityHidden(true)
                     }
                     .padding(compact ? 10 : 14)
                     .background(EyeStyle.Game.Firefly.skyTop.opacity(0.76), in: RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))

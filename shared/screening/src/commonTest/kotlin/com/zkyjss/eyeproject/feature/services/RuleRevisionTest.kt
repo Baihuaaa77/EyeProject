@@ -414,7 +414,7 @@ class RuleRevisionTest {
         val dry = DryEyeAssessment.evaluate(session, emptyMap())
         val view = assertNotNull(ResultReports.dryEye(DryEyeTestUiState(phase = DryEyePhase.Result, report = dry)))
         assertEquals("需要重测", view.dataStatus)
-        assertTrue("40 厘米" in view.advice)
+        assertTrue("35 厘米" in view.advice)
         assertEquals(dry.validityReasons, view.problems)
 
         val reasons = listOf("多距离视力有效距离不足 2 个")

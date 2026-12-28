@@ -264,7 +264,7 @@ internal fun SpeakTestPrompts(
     LaunchedEffect(prompt, enabled, distance?.zone, offDistance != null) {
         if (!enabled || prompt.isBlank()) { voice.stop(); return@LaunchedEffect }
         if (distance?.zone == DistanceZone.SETTLING) return@LaunchedEffect
-        delay(650)
+        delay(if (offDistance != null && offDistance.zone != DistanceZone.MOVE_TO) DistanceGuide.GRACE_MS else 650L)
         // 让正在说的一句说完再开口：提醒频繁变化时逐句打断，听起来断断续续、很不自然。
         // 距离提醒除外，需要及时。
         if (offDistance == null) withTimeoutOrNull(6_000) { while (voice.talking()) delay(100) }

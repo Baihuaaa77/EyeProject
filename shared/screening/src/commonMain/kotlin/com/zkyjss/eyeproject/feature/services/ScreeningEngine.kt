@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.*
 
 /** 视标尺寸变化超过这个比例才刷新，避免随距离抖动频繁重画。 */
 internal const val RESIZE_STEP = 0.02f
-internal const val BACK_TO_DISTANCE = "距离超出范围，请回到约"
 
 /** 双端统一入口：病种状态转移委托各自状态机，此处只持有共享会话、采集与生命周期。 */
 class ScreeningEngine(platform: ScreeningPlatform, internal val scope: CoroutineScope,
@@ -120,7 +119,6 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     internal var coverMonitorJob: Job? = null
     internal var headStep: ScreeningStep? = null
     internal var faceCenterBaseline: Pair<Float, Float>? = null
-    internal val glintWatch = GlintWatch()
     internal val stability = StrabismusStability()
     internal var stabilityStep: ScreeningStep? = null
     internal data class StabilityCounts(val total: Int, val valid: Int, val eligible: Int, val eligibleValid: Int, val optical: Int)
@@ -324,9 +322,6 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
             _state.update { it.copy(warning = "请保持 40±${nearDistanceToleranceCm.toInt()} cm 约 1 秒") }; return
         }
         if (state.kind == ScreeningKind.STRABISMUS && !alignmentReady()) return
-        if (state.kind != ScreeningKind.STRABISMUS && state.lux != null && state.lux < 15f) {
-            _state.update { it.copy(warning = "当前环境偏暗（贴防窥膜可忽略），建议稍增照明") }
-        }
         platform.feedback(ScreeningFeedbackCue.START)
         samples.clear(); totalFrames = 0; validFrames = 0
         qualityEligibleFrames = 0; qualityEligibleValidFrames = 0; opticalValidFrames = 0
@@ -515,7 +510,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
      */
     fun symmetricChip(): Int {
         val s = _state.value
-        if (helpSession.paused || s.guidePending || s.farWaiting || s.stabilityInterrupted || s.alignmentChecking) return -1
+        if (helpSession.paused || s.guidePending || s.farWaiting || s.stabilityInterrupted) return -1
         if (s.step != ScreeningStep.FIXATION && s.step != ScreeningStep.FAR_FIXATION && s.step != ScreeningStep.COVER) return -1
         val elapsed = platform.nowMs() - stepStartMs
         if (elapsed < 0L) return -1
@@ -552,7 +547,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     fun reportSymmetricLight(chip: Int, slot: Int) {
         if (helpSession.paused) return
         val s = _state.value
-        if (s.guidePending || s.farWaiting || s.stabilityInterrupted || s.alignmentChecking) return
+        if (s.guidePending || s.farWaiting || s.stabilityInterrupted) return
         val now = platform.nowMs()
         diagnostics.reportLight(s.step, now, chip, slot != 0, slot)
         if (chip < 0) return
@@ -588,7 +583,6 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
 
     internal fun interruptStability(
         reason: String, timeMs: Long = platform.nowMs(), distanceCm: Float = _state.value.distanceCm,
-        manual: Boolean = false,
     ) {
         val current = _state.value
         if (current.kind != ScreeningKind.STRABISMUS || current.stabilityInterrupted || current.guidePending ||
@@ -619,19 +613,11 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         stability.clear(); stabilityStep = null; stabilityCounts = null
         faceCenterBaseline = null
         alignmentDistance.clear()
-        glintWatch.clear()
-        val reflection = reason == AlignmentGuidance.LOWER
-        val message = when {
-            !manual -> AlignmentGuidance.distance(distanceCm)
-            reflection && current.reflectionRetryStep == current.step -> AlignmentGuidance.LIGHT
-            else -> reason
-        }
+        val message = AlignmentGuidance.distance(distanceCm)
         platform.feedback(ScreeningFeedbackCue.RETRY)
         _state.update { it.copy(stabilityInterrupted = true, stabilityReason = message, stabilityReady = false,
-            alignmentChecking = false, alignmentDistanceReady = false, coverHolding = false,
+            alignmentDistanceReady = false, coverHolding = false,
             coverRetryAvailable = false, gazeWarning = null,
-            reflectionRetryStep = if (reflection) current.step else it.reflectionRetryStep,
-            alignmentRetryLabel = if (manual) "重测本环节" else null,
             stabilityInterruptions = it.stabilityInterruptions+1, warning = null,
             stabilityEvents = it.stabilityEvents+AcquisitionInterruption(current.step,timeMs,reason,distanceCm),
             instruction = message) }
@@ -641,10 +627,9 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     fun restartStableStage() {
         val current = _state.value
         if (!current.stabilityInterrupted || !current.stabilityReady || helpSession.paused) return
-        if (current.alignmentRetryLabel != null && !alignmentReady()) return
         stability.clear(); stabilityStep = null; faceCenterBaseline = null
         _state.update { it.copy(stabilityInterrupted = false, stabilityReason = null, stabilityReady = false,
-            alignmentRetryLabel = null, gazeWarning = null, warning = null) }
+            gazeWarning = null, warning = null) }
         when (current.step) {
             ScreeningStep.FIXATION -> strabismus.beginFixation()
             ScreeningStep.FAR_FIXATION -> strabismus.beginFarFixation()

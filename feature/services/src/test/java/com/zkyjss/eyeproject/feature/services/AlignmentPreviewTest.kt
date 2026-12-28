@@ -39,7 +39,7 @@ class AlignmentPreviewTest {
         }
     }
 
-    @Test fun closerEyePositionPreviewFitsTheHeadAndKeepsShouldersInFrame() {
+    @Test fun closerEyePositionPreviewFitsTheHeadAndExtendsShouldersBeyondFrame() {
         for (width in listOf(280, 353, 420)) {
             val height = width / EYE_POSITION_PREVIEW_ASPECT
             val guide = Region().apply {
@@ -53,7 +53,7 @@ class AlignmentPreviewTest {
                 assertTrue(inside(0.5f + side * 0.29f, 0.42f))
                 assertFalse(inside(0.5f + side * 0.34f, 0.42f))
                 assertTrue(inside(0.5f + side * 0.39f, 0.94f))
-                assertFalse(inside(0.5f + side * 0.49f, 0.94f))
+                assertTrue(inside(0.5f + side * 0.49f, 0.94f))
             }
         }
     }

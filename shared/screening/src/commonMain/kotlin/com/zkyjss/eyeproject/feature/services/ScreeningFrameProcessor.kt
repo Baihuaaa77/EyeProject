@@ -40,7 +40,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             val coverQuality = face != null && (pose == null || abs(pose.yawDeg) < 40f && abs(pose.pitchDeg) < 40f)
             val state = _state.value
             if (state.kind == ScreeningKind.STRABISMUS &&
-                (state.alignmentChecking || state.step != step ||
+                (state.step != step ||
                     (!state.guidePending && !state.farWaiting && time < stepStartMs))) return
             // 等待恢复期间手可能尚未移开，继续用可见眼测距，双眼重新可见才允许开测。
             val coverActive = state.kind == ScreeningKind.STRABISMUS && step == ScreeningStep.COVER &&
@@ -84,7 +84,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 state.step == ScreeningStep.PUSH_UP -> {
                     val current = _state.value
                     val tracking = current.pushStage == PushStage.APPROACH || current.presbyopiaCoverReady
-                    distanceTracker.addPushFrame(time, if (tracking && !current.guidePending) distance else 0f)
+                    distanceTracker.addPushFrame(time, if (tracking || current.guidePending) distance else 0f)
                     presbyopia.checkPushDistance(time, fromFrame = true)
                     distanceTracker.pushDistance(time) ?: 0f
                 }
@@ -222,7 +222,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             if (!blinkPaused && before.kind == ScreeningKind.STRABISMUS && before.step == step && !before.guidePending && !before.farWaiting &&
                 step in setOf(ScreeningStep.FIXATION,ScreeningStep.FAR_FIXATION,ScreeningStep.COVER,ScreeningStep.PURSUIT)) {
                 if (stabilityStep != step) {
-                    stabilityStep = step; stability.clear(); glintWatch.clear()
+                    stabilityStep = step; stability.clear()
                     stabilityCounts = ScreeningEngine.StabilityCounts(totalFrames,validFrames,qualityEligibleFrames,qualityEligibleValidFrames,opticalValidFrames)
                 }
                 val knownCovered = if (step == ScreeningStep.COVER && !before.stabilityInterrupted) before.coverMarks.lastOrNull()?.covered else null
@@ -240,9 +240,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                     before.stabilityInterrupted)
                 if (before.stabilityInterrupted) {
                     val ready = stabilityReading.ready && alignmentReady && positions.size == 2
-                    val automatic = before.alignmentRetryLabel == null
                     val message = when {
-                        !automatic -> before.instruction
                         !distanceInRange -> AlignmentGuidance.distance(smoothedDistance)
                         positions.size != 2 -> AlignmentGuidance.CAMERA
                         !poseStable -> "请正对手机"
@@ -252,8 +250,10 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                         coverDetector.observe(time, face, coverQuality, true)
                     _state.update { it.copy(stabilityReady = ready, stabilityReason = message,
                         instruction = message, distanceCm = smoothedDistance, alignmentDistanceReady = alignmentReady,
-                        faceDetected = left != null && right != null, headPose = pose) }
-                    if (automatic && ready) restartStableStage()
+                        faceDetected = left != null && right != null, headPose = pose,
+                        faceCenterX = center?.first?.let { x -> x / frame.sourceWidth.coerceAtLeast(1) },
+                        faceCenterY = center?.second?.let { y -> y / frame.sourceHeight.coerceAtLeast(1) }) }
+                    if (ready) restartStableStage()
                     return
                 }
                 // 短暂越界只丢弃对应帧。持续偏离时保留已完成的其他环节。
@@ -264,33 +264,12 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                     _state.update { it.copy(stabilityReason = stabilityReading.reason) }
                 }
             }
-            // 只数开灯、姿态和测距合格、眼睛睁开的观测。灭灯、眨眼、遮挡不能作为反光失败证据。
-            if (eyePosition && !before.guidePending && !before.farWaiting && poseStable && distanceInRange &&
-                opticalTime != null && step in setOf(ScreeningStep.FIXATION, ScreeningStep.FAR_FIXATION, ScreeningStep.COVER)) {
-                val cover = step == ScreeningStep.COVER
-                val ticks = if (step == ScreeningStep.FIXATION) nearSymTicks else farSymTicks
-                val chip = if (cover) codedCover.chipAt(opticalTime, near?.lagMs, exposureSec) else {
-                    val instant = opticalTime - 40L
-                    ticks.lastOrNull { it.timeMs <= instant }?.takeIf {
-                        it.slot != 0 && instant-it.timeMs in 22L..102L
-                    }?.chip
-                }
-                val leftOpen = face?.leftEye?.let { (BlinkDetector.ear(it.earPoints) ?: 0f) >= .16f } == true
-                val rightOpen = face?.rightEye?.let { (BlinkDetector.ear(it.earPoints) ?: 0f) >= .16f } == true
-                val observing = if (cover) leftOpen || rightOpen else leftOpen && rightOpen
-                if (chip != null && observing &&
-                    glintWatch.missing(time, chip, cover, glintWatch.visible(rawLeft), glintWatch.visible(rawRight))) {
-                    interruptStability(AlignmentGuidance.LOWER, time, smoothedDistance, manual = true)
-                    return
-                }
-            }
             val valid = smoothedDistance in 10f..100f &&
                 !_state.value.stabilityInterrupted && distanceInRange &&
                 (_state.value.kind != ScreeningKind.PRESBYOPIA || (left != null || right != null)) &&
                 (_state.value.kind != ScreeningKind.STRABISMUS ||
                     ((if (step == ScreeningStep.COVER) left != null || right != null else left != null && right != null) &&
-                        poseStable)) &&
-                (_state.value.kind == ScreeningKind.STRABISMUS || _state.value.lux == null || _state.value.lux!! >= 15f)
+                        poseStable))
             if (state.kind == ScreeningKind.STRABISMUS && step == _state.value.step &&
                 !_state.value.guidePending && !_state.value.stabilityInterrupted)
                 observeCover(time, face, coverQuality && distanceInRange, step)
@@ -400,7 +379,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                     _state.update { it.copy(gazeWarning = gazeWarning) }
                 }
             }
-            if (time - lastUiFrameMs >= 200 || alignmentReady != _state.value.alignmentDistanceReady) {
+            if (time - lastUiFrameMs >= DistanceGuide.REFRESH_MS || alignmentReady != _state.value.alignmentDistanceReady) {
                 lastUiFrameMs = time
                 val normCenterX = center?.first?.takeIf { frame.sourceWidth > 0 }?.let { (it / frame.sourceWidth).coerceIn(0f, 1f) }
                 val normCenterY = center?.second?.takeIf { frame.sourceHeight > 0 }?.let { (it / frame.sourceHeight).coerceIn(0f, 1f) }
@@ -408,6 +387,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 val rightVis = face?.rightEye?.let { (BlinkDetector.ear(it.earPoints) ?: 0f) >= 0.14f } == true
                 _state.update { it.copy(faceDetected = left != null && right != null, distanceCm = smoothedDistance,
                     alignmentDistanceReady = alignmentReady,
+                    guideReferenceWidth = DistanceGuide.referenceWidth(cachedGeometry),
                     faceCenterX = normCenterX, faceCenterY = normCenterY,
                     leftEyeVisible = leftVis, rightEyeVisible = rightVis,
                     frameCount = totalFrames, acceptedFrames = validFrames, cameraFrames = cameraFrameCount,
@@ -438,9 +418,6 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                         val size = OptotypeGeometry.calculate(platform.display, st.visionLevel, smoothedDistance)
                         if (size.displayable && st.trialOptotypePx > 0f && abs(size.sizePx - st.trialOptotypePx) / st.trialOptotypePx > RESIZE_STEP)
                             _state.update { it.copy(trialOptotypePx = size.sizePx) }
-                        if (st.warning?.startsWith(BACK_TO_DISTANCE) == true) _state.update { it.copy(warning = null) }
-                    } else if (st.warning == null) {
-                        _state.update { it.copy(warning = "$BACK_TO_DISTANCE ${target.toInt()} cm") }
                     }
                 }
             }

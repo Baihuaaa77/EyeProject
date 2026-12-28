@@ -14,7 +14,7 @@
 
 | 项目 | Android 页面 | 共享实现与排查要点 |
 |---|---|---|
-| 干眼 | `DryEyeScreen.kt` | `DryEyeEngine` 从练习进入自然眨眼，转段提示结束后开始持续睁眼。游戏版干眼协议 v2 目标 35±5 cm，练习 12 秒，每题最多 4 秒、题间 1.2 秒。每段首次答对后循环播放随包的《清晨小芽》，音量跟随音效设置。视标、超时与时长查 `DryEyeProtocol`，采集质量查 `DryEyeReliability`。 |
+| 干眼 | `DryEyeScreen.kt` | `DryEyeEngine` 从练习进入自然眨眼，转段提示结束后开始持续睁眼。游戏版干眼协议 v3 目标 35±5 cm，练习 8 秒，每题最多 4 秒、题间 0.5 秒。每段首次答对后循环播放随包的《清晨小芽》，音量跟随音效设置。视标、超时与时长查 `DryEyeProtocol`，采集质量查 `DryEyeReliability`。 |
 | 老视 | `ScreeningScreens.kt` | `PresbyopiaIntake` 按戴镜情况分流。`PresbyopiaStateMachine` 处理近视力和双眼多距离，只有 A1、A2 继续单眼移近法和可选的远近切换。 |
 | 眼位（斜视） | `ScreeningScreens.kt`、`StrabismusDarkSession.kt` | `StrabismusStateMachine` 依次处理看近、越过手机看远、交替遮盖。遮盖结束后直接结算。光码分析查 `SymmetricDualCodeAnalyzer` 与 `ScreeningResultWriter`。 |
 | 色觉 | `ColorVisionScreen.kt` | `ColorVisionEngine` 无需相机，先看示例图再答检测图。图版与有效性查 `ColorVision.kt`。示例答错时本轮无效。色觉不在 `RecordSummaries.EXPLAINABLE_KINDS` 中。 |
@@ -22,10 +22,12 @@
 ## 改动边界与调试
 
 - 视标尺寸按物理几何计算，移近法保持固定尺寸。界面变化应核对实际呈现回报、方向和时间。眼别按受测者左右，采样坐标使用转正且未镜像的图像。演示与帮助期间保持正式计时、采样暂停。
-- 眼位全程手机距眼 33 cm，看远只换注视目标。测距见 `StrabismusDistance` 和 `StrabismusProtocol`，最近三帧中位数在 30.5–35.5 cm 内连续保持 600 ms 才能开始。采集中丢弃越界帧，同方向持续越界 800 ms 才暂停。独立 Lab 保持原有实验范围。
+- 三项测试通过 `DistanceGuide` 共用三帧中位数、目标区、滑块和取景比例。引导页随目标距离和前摄内参调整头肩线，最终以虹膜测距为准。静态距离偏离持续 1.5 秒才提醒。安卓环境光低于 5 lux 时仅建议正面补光。
+- 多距离视力在引导页和作答页均可跳过 67 cm 检查，直接进入 50 cm。方向键中央的“看不清”仅记录本题。
+- 眼位全程手机距眼 33 cm，看远只换注视目标。测距见 `StrabismusDistance` 和 `StrabismusProtocol`，最近三帧中位数在 30–36 cm 内连续保持 600 ms 才能开始。采集中丢弃越界帧，同方向持续越界 1.5 秒 才暂停。独立 Lab 保持原有实验范围。
 - 老视移近只用测试眼连续三帧的实时距离。失距禁用作答，持续 1.2 秒则重测本次或跳过移近。轨迹不用于补写近点，任一眼不足三次不评估风险。
 - 老视与眼位共用 `ScreeningEngine`。相机帧查 `ScreeningFrameProcessor`，遮盖查 `CoverDetector`。眼位只接受相机确认的遮盖动作。上下灯按 125 ms 分时切换，`CodedCover` 独立验码，`CoverGlintTrack` 把两灯观测统一到上灯坐标。
-- 眼位的距离越界只重测当前段。恢复后自动开始，反光不可靠按 `AlignmentGuidance` 先调整姿态、再提示换环境。达不到验真要求的段不参与分级，五项正常时显示健康。
+- 眼位的距离越界只重测当前段。恢复后自动开始。反光分析在后台运行，缺失证据不强制重做，遮盖动作等待 15 秒超时则按已采集证据结算。达不到验真要求的段不参与分级，五项正常时显示健康。
 - 报告查 `ResultReport.kt`，分项读数与排序查 `ResultReadings.kt`。沿用 `Evidence.components` 的分眼、分方向判断，眼位统一用棱镜度（Δ）。展示查 `ReportComponents.kt` 和 `ResultReportView.swift`。查漏存、重测覆盖时看 `ScreeningPersistence` 和各引擎保存回调。历史记录由 `LocalRecordCatalog` 读取，保留原结论。
 
 ## 验证

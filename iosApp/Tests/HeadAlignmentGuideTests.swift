@@ -3,14 +3,24 @@ import XCTest
 @testable import EyeProject
 
 final class HeadAlignmentGuideTests: XCTestCase {
+    func testDistanceChangesBothPreviewHeightAndHeadWidth() {
+        for cm: CGFloat in [25, 33, 35, 40, 50, 67] {
+            let outline = HeadAndShoulders(targetCm: cm)
+            let height = 360 / outline.aspect
+            let path = outline.path(in: CGRect(x: 0, y: 0, width: 360, height: height))
+            XCTAssertTrue(path.contains(CGPoint(x: 180 + 360 * 0.23 * 40 / cm, y: height * 0.42)))
+            XCTAssertFalse(path.contains(CGPoint(x: 180 + 360 * 0.29 * 40 / cm, y: height * 0.42)))
+        }
+    }
+
     func testCloserEyePositionProvidesMoreHeadroomWithinPreview() {
         let close = HeadAndShoulders(targetCm: 33)
         XCTAssertLessThan(close.aspect, HeadAndShoulders.previewAspect)
         for width: CGFloat in [280, 353, 420] {
             let height = width / close.aspect
             let path = close.path(in: CGRect(x: 0, y: 0, width: width, height: height))
-            XCTAssertGreaterThan(path.boundingRect.minX, 0)
-            XCTAssertLessThan(path.boundingRect.maxX, width)
+            XCTAssertLessThan(path.boundingRect.minX, 0)
+            XCTAssertGreaterThan(path.boundingRect.maxX, width)
             XCTAssertGreaterThan(path.boundingRect.minY, 0)
             for side: CGFloat in [-1, 1] {
                 XCTAssertTrue(path.contains(CGPoint(x: (0.5 + side * 0.29) * width, y: height * 0.42)))

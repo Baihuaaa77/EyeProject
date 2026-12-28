@@ -27,7 +27,8 @@ class ScreeningGuidanceTest {
 
     @Test fun missingDataNeverMeansReadyAndCoverDoesNotDemandBothEyes() {
         assertEquals("请正对屏幕", screeningGuidance(ready.copy(distanceCm = Float.NaN)))
-        assertEquals("环境偏暗，建议补光（贴防窥膜可忽略）", screeningGuidance(ready.copy(lux = 10f)))
+        assertEquals("保持稳定", screeningGuidance(ready.copy(lux = 10f)))
+        assertEquals(DistanceGuide.LIGHT_HINT, screeningGuidance(ready.copy(lux = 3f)))
         assertNull(screeningGuidance(ready.copy(step = ScreeningStep.COVER, faceDetected = false)))
         assertNull(screeningGuidance(ready.copy(guidePending = true)))
         assertEquals("保持稳定", screeningGuidance(ready.copy(step = ScreeningStep.NEAR_VISION, faceDetected = false, visionEye = VisionEye.RIGHT)))

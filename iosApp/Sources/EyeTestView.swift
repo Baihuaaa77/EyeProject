@@ -45,13 +45,19 @@ struct EyeTestView: View {
                     .padding(.horizontal, 16).padding(.bottom, 8)
                     .transition(.opacity)
             }
+            if runtime.bool("canSkipCurve67") && !runtime.bool("guidePending") {
+                skipCurve67.padding(.horizontal, EyeSpacing.gutter)
+            }
             if showsDistance && !distanceAtBottom {
                 TestDistanceBanner(runtime: runtime).padding(.horizontal, 16).padding(.top, 4)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
             GeometryReader { viewport in
                 if let step = preparationStep {
-                    TestStepLayout(cameraSetup: step == .setup) {
+                    TestStepLayout(cameraSetup: true) {
+                        if !runtime.bool("paused") && [PreparationStep.practice, .formal, .openCue, .glasses, .guide, .resolution, .countdown].contains(step) {
+                            HeadAlignmentGuideView(runtime: runtime, setup: true, compact: true)
+                        }
                         stepContent(step, viewport: viewport.size)
                         if let issue = runtime.error ?? runtime.cameraNote, !issue.isEmpty {
                             TestNotice(text: issue)
@@ -162,7 +168,7 @@ struct EyeTestView: View {
             }
     }
     private var darkStageCaption: String {
-        if runtime.bool("stabilityInterrupted") || runtime.bool("alignmentChecking") { return runtime.string("instruction") }
+        if runtime.bool("stabilityInterrupted") { return runtime.string("instruction") }
         if phase == "COVER" {
             return runtime.bool("coverHolding") ? "保持：\(runtime.string("coverCurrent"))，看中央萤火虫" : runtime.string("coverPrompt")
         }
@@ -174,23 +180,22 @@ struct EyeTestView: View {
     private var darkGazeSession: some View {
         ZStack(alignment: .bottom) {
             EyeStyle.reflectionBackground.ignoresSafeArea()
-            if !runtime.bool("stabilityInterrupted") && !runtime.bool("alignmentChecking") {
+            if !runtime.bool("stabilityInterrupted") {
                 GazeTargetView(runtime: runtime, pixelsPerMm: pixelsPerMm)
                     .padding(.bottom, darkControlsHeight)
             }
             VStack(alignment: .leading, spacing: 8) {
+                if runtime.bool("stabilityInterrupted") || runtime.bool("farWaiting") {
+                    HeadAlignmentGuideView(runtime: runtime, setup: true, compact: true)
+                        .frame(maxWidth: .infinity)
+                }
                 Text(darkStageCaption)
                     .font(EyeStyle.subtitle).foregroundStyle(EyeStyle.reflectionTarget)
                 if phase == "COVER", runtime.bool("coverHolding"), runtime.number("coverHoldMs") > 0 {
                     HoldProgress(key: Int(runtime.number("coverDone")), holdMs: runtime.number("coverHoldMs"),
                                  remainingMs: runtime.number("coverRemainingMs"), label: "保持当前动作", dark: true)
                 }
-                if runtime.bool("stabilityInterrupted") {
-                    if !runtime.string("alignmentRetryLabel").isEmpty {
-                        Button(runtime.string("alignmentRetryLabel")) { runtime.act("restartStableStage") }
-                            .buttonStyle(EyeButtonStyle()).disabled(!runtime.bool("stabilityReady"))
-                    }
-                } else if runtime.bool("farWaiting") {
+                if runtime.bool("farWaiting") {
                     distanceButton("已在看远处，开始（8 秒）") { runtime.act("farStart") }
                 } else if runtime.bool("coverRetryAvailable") {
                     Button("重新识别本段") { runtime.act("retryCover") }.buttonStyle(EyeButtonStyle(role: .secondary))
@@ -198,9 +203,7 @@ struct EyeTestView: View {
                 if phase == "COVER", !runtime.bool("coverHolding"), !runtime.string("warning").isEmpty {
                     Text(runtime.string("warning")).font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.reflectionTarget)
                 }
-                if !runtime.bool("stabilityInterrupted") || !runtime.string("alignmentRetryLabel").isEmpty {
-                    TestDistanceBanner(runtime: runtime)
-                }
+                TestDistanceBanner(runtime: runtime)
                 HStack {
                     Button("退出") { confirmingExit = true }
                     Spacer()
@@ -260,7 +263,7 @@ struct EyeTestView: View {
     }
     private var showsDistance: Bool {
         pixelsPerMm > 0 && runtime.number("targetDistanceCm") > 0 &&
-            (preparationStep == nil || preparationStep == .formal || preparationStep == .countdown)
+            runtime.kind != "COLOR_VISION"
     }
     private var distanceAtBottom: Bool { runtime.kind == "STRABISMUS" }
     /// 测试进行中（选人页、准备页、结果页以外）点返回先确认；规则与安卓各测试页一致。
@@ -297,17 +300,6 @@ struct EyeTestView: View {
         return nil
     }
 
-    @ViewBuilder private var currentDistance: some View {
-        let cm = runtime.number("distanceCm")
-        if cm.isFinite && cm > 0 {
-            // 未达起始距离时不四舍五入为 40cm，避免读数与按钮状态矛盾。
-            let tooClose = preparationStep == .push && cm < 40
-            Text(tooClose ? "\(Int(cm))cm，拿远一点" : "当前 \(Int(cm.rounded()))cm")
-                .font(EyeStyle.body).monospacedDigit()
-                .foregroundStyle(tooClose ? EyeStyle.warning : EyeStyle.secondary)
-        }
-    }
-
     @ViewBuilder private func stepContent(_ step: PreparationStep, viewport: CGSize) -> some View {
         switch step {
         case .setup:
@@ -330,12 +322,7 @@ struct EyeTestView: View {
                 FireflySetupCardView(
                     compact: viewport.height - cameraWidth / outline.aspect < 470,
                     title: "星光小萤火虫",
-                    subtitle: "看近、看远、遮眼，约 30 秒",
-                    distanceCm: runtime.number("distanceCm"),
-                    targetCm: runtime.number("targetDistanceCm"),
-                    toleranceCm: runtime.number("distanceToleranceCm"),
-                    faceDetected: runtime.bool("faceDetected"),
-                    distanceReady: runtime.bool("alignmentDistanceReady")
+                    subtitle: "看近、看远、遮眼，约 30 秒"
                 )
             }
             HeadAlignmentGuideView(runtime: runtime, setup: true)
@@ -347,7 +334,6 @@ struct EyeTestView: View {
         case .calibration:
             Text("用尺确认眼睛距手机\(Int(runtime.calibrationDistanceCm))cm").font(EyeStyle.title).multilineTextAlignment(.center)
             HeadAlignmentGuideView(runtime: runtime, setup: true)
-            currentDistance
         case .practice:
             TestGuideView(motion: .acuity, title: "热身浇水练习 · 约 \(ScreeningInstructions.shared.practiceDuration)",
                           cue: ScreeningInstructions.shared.practiceCue)
@@ -374,7 +360,6 @@ struct EyeTestView: View {
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             let limit: Double = step == .push ? 25 : 20
             HeadAlignmentGuideView(runtime: runtime, yawLimit: limit, pitchLimit: limit)
-            currentDistance
         case .resolution:
             TestStepCue(symbol: "iphone", text: runtime.string("resolutionLimitMessage"))
         case .countdown:
@@ -394,6 +379,11 @@ struct EyeTestView: View {
 
     private var hasAlignmentPreview: Bool {
         runtime.kind == "STRABISMUS" && ["FIXATION", "FAR_FIXATION", "COVER"].contains(phase)
+    }
+
+    private var skipCurve67: some View {
+        Button("跳过 67 cm 检查，直接测 50 cm") { runtime.act("skipCurve67") }
+            .buttonStyle(EyeButtonStyle(role: .secondary))
     }
 
     private func distanceButton(_ title: String, action: @escaping () -> Void) -> some View {
@@ -436,6 +426,7 @@ struct EyeTestView: View {
         case .glasses:
             Button(runtime.string("glassesButton")) { runtime.act("glassesConfirmed") }.buttonStyle(EyeButtonStyle())
         case .guide:
+            if runtime.bool("canSkipCurve67") { skipCurve67 }
             if hasAlignmentPreview || phase == "PURSUIT" {
                 if let cue = runtime.distanceActionCue { Text(cue).font(EyeStyle.body) }
                 Button("我明白了，现在开始") { runtime.act("guide") }
@@ -517,7 +508,7 @@ struct EyeTestView: View {
             } else {
                 if phase == "DISTANCE_CURVE" {
                     let targetCm = Int(runtime.number("targetDistanceCm"))
-                    Text(targetCm >= 60 ? "够不到可跳过这一组" : "移到 \(targetCm) cm，停稳后出题")
+                    Text(targetCm >= 60 ? "看不清只计本题，够不到可跳过整组" : "移到 \(targetCm) cm，停稳后出题")
                         .font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.secondary).multilineTextAlignment(.center)
                 }
                 let badge: String = phase == "NEAR_VISION"
@@ -531,16 +522,12 @@ struct EyeTestView: View {
                         ? "双眼观看 · \(Int(runtime.number("targetDistanceCm")))cm 看清 E 字"
                         : (runtime.bool("flipperCheck") ? "先确认 \(Int(runtime.number("targetDistanceCm")))cm 能看清" : "剩余 \(Int(runtime.number("secondsLeft"))) 秒")
                 SproutWateringAnswerPadView(runtime: runtime, stageBadge: badge, stageHeadline: head)
-                if runtime.bool("canSkipCurve67") {
-                    Button("跳过 67 cm，测下一组") { runtime.act("skipCurve67") }
-                        .buttonStyle(EyeButtonStyle(role: .secondary))
-                }
             }
         }
     }
 }
 
-/// 视标单独位于上方白色刺激区；下方十字作答键：「跳过」居中，上下左右四键环绕。
+/// 视标单独位于上方白色刺激区；下方十字作答键：「看不清」居中，上下左右四键环绕。
 /// 留白环按视标对角线取径，大视标的四角也完整落在环内。
 private func ringDiameter(_ edge: CGFloat) -> CGFloat { max(96, edge * 1.42 + 16) }
 
@@ -557,7 +544,7 @@ private struct OptotypeAnswerPad: View {
     }
 }
 
-/// 标准版同款十字方向作答键：「跳过」居中，上下左右四键环绕，支持点击与手势确认环（游戏版复用）。
+/// 标准版同款十字方向作答键：「看不清」居中，上下左右四键环绕，支持点击与手势确认环（游戏版复用）。
 private struct StandardCrossAnswerKeysView: View {
     @ObservedObject var runtime: EyeRuntime
     var body: some View {
@@ -565,7 +552,7 @@ private struct StandardCrossAnswerKeysView: View {
             arrow("向上", 3)
             HStack(spacing: AnswerKey.gap) {
                 arrow("向左", 2)
-                Button { runtime.answer(-1) } label: { Text("跳过") }
+                Button { runtime.answer(-1) } label: { Text("看不清") }
                     .buttonStyle(SkipKeyStyle()).accessibilityHint("看不清时跳过本题")
                 arrow("向右", 0)
             }
@@ -948,7 +935,11 @@ private struct DryEyePauseView: View {
                 TestProgressBar(fraction: progress.doubleValue, text: runtime.string("remainingText"))
                     .padding(.horizontal, EyeSpacing.md)
             }
-            TestStepLayout {
+            TestStepLayout(cameraSetup: true) {
+                if runtime.bool("paused") && runtime.number("targetDistanceCm") > 0 {
+                    TestDistanceBanner(runtime: runtime)
+                    HeadAlignmentGuideView(runtime: runtime, setup: true, compact: true)
+                }
                 TestStepCue(symbol: "pause", text: ready ? "已保留进度" : (reason.isEmpty ? "请正对手机，保持\(Int(runtime.calibrationDistanceCm))cm" : reason))
             } actions: {
                 Button("继续测试") { EyeHaptics.tap(); resume() }.buttonStyle(EyeButtonStyle()).disabled(!ready)
@@ -1046,17 +1037,6 @@ private struct SproutSetupCardView: View {
 
     var body: some View {
         let inRange = faceDetected && distanceCm > 0 && abs(distanceCm - targetCm) <= toleranceCm
-        let statusChipText: String = (!faceDetected || distanceCm <= 0)
-            ? "请保持约 \(Int(targetCm)) cm · 检测中…"
-            : inRange
-                ? "\(Int(distanceCm)) cm · 距离正好"
-                : distanceCm < targetCm - toleranceCm
-                    ? "\(Int(distanceCm)) cm · 请拿远一点至 \(Int(targetCm)) cm"
-                    : "\(Int(distanceCm)) cm · 请拿近一点至 \(Int(targetCm)) cm"
-        let ratio = (faceDetected && distanceCm > 0) ? min(max((distanceCm - 20) / 40, 0.06), 0.94) : 0.5
-        let sweetCenter = min(max((targetCm - 20) / 40, 0.2), 0.8)
-        let sweetHalf = min(max(toleranceCm / 40, 0.06), 0.22)
-
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
             let wave: CGFloat = reduceMotion ? 0.35 : CGFloat(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.4) / 3.4)
             ZStack {
@@ -1098,70 +1078,13 @@ private struct SproutSetupCardView: View {
                         .padding(.horizontal, 14).padding(.vertical, 4)
                         .background(EyeStyle.Game.Sprout.glassSurface.opacity(0.36), in: EyeStyle.chipShape)
 
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(inRange ? EyeStyle.Game.Sprout.badgeStable : EyeStyle.Game.Sprout.dropLight)
-                            .frame(width: 7, height: 7)
-                        Text(statusChipText)
-                            .font(EyeStyle.caption)
-                            .foregroundStyle(inRange ? EyeStyle.Game.Sprout.leafHighlight : EyeStyle.Game.Sprout.cloudWhite)
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 4)
-                    .background(EyeStyle.Game.Sprout.glassSurface.opacity(0.72), in: EyeStyle.chipShape)
-                    .overlay {
-                        EyeStyle.chipShape.strokeBorder(
-                            inRange ? EyeStyle.Game.Sprout.badgeStable.opacity(0.65) : EyeStyle.Game.Sprout.cloudWhite.opacity(0.25),
-                            lineWidth: 1
-                        )
-                    }
-
-                    Spacer(minLength: compact ? 24 : 100)
-
-                    Canvas { ctx, sz in
-                        let trackY = sz.height * 0.5
-                        let trackH: CGFloat = 7
-                        let trackRect = CGRect(x: 0, y: trackY - trackH * 0.5, width: sz.width, height: trackH)
-                        ctx.fill(Capsule().path(in: trackRect), with: .color(EyeStyle.Game.Sprout.cloudWhite.opacity(0.22)))
-                        let sweetL = CGFloat(max(0, sweetCenter - sweetHalf)) * sz.width
-                        let sweetR = CGFloat(min(1, sweetCenter + sweetHalf)) * sz.width
-                        let sweetRect = CGRect(x: sweetL, y: trackY - trackH * 0.5, width: max(8, sweetR - sweetL), height: trackH)
-                        ctx.fill(Capsule().path(in: sweetRect), with: .color(EyeStyle.Game.Sprout.badgeStable.opacity(inRange ? 0.62 : 0.36)))
-                        let fillW = max(trackH, sz.width * CGFloat(ratio))
-                        let fillRect = CGRect(x: 0, y: trackY - trackH * 0.5, width: fillW, height: trackH)
-                        ctx.fill(
-                            Capsule().path(in: fillRect),
-                            with: .linearGradient(
-                                Gradient(colors: [EyeStyle.Game.Sprout.dropBlue, inRange ? EyeStyle.Game.Sprout.badgeStable : EyeStyle.Game.Sprout.dropLight]),
-                                startPoint: CGPoint(x: 0, y: trackY),
-                                endPoint: CGPoint(x: fillW, y: trackY)
-                            )
-                        )
-                        let knobX = sz.width * CGFloat(ratio)
-                        if inRange {
-                            let pulse = (wave * 2).truncatingRemainder(dividingBy: 1)
-                            let pr = 7.5 + pulse * 8
-                            ctx.stroke(Path(ellipseIn: CGRect(x: knobX - pr, y: trackY - pr, width: pr * 2, height: pr * 2)),
-                                       with: .color(EyeStyle.Game.Sprout.badgeStable.opacity(Double(1 - pulse) * 0.55)), lineWidth: 1.6)
-                        }
-                        ctx.fill(Path(ellipseIn: CGRect(x: knobX - 6.5, y: trackY - 6.5, width: 13, height: 13)), with: .color(EyeStyle.Game.Sprout.cloudWhite))
-                        ctx.fill(Path(ellipseIn: CGRect(x: knobX - 4, y: trackY - 4, width: 8, height: 8)),
-                                 with: .color(inRange ? EyeStyle.Game.Sprout.badgeStable : EyeStyle.Game.Sprout.dropBlue))
-                    }
-                    .frame(height: 18)
-                    .animation(.spring(response: 0.35, dampingFraction: 0.72), value: ratio)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(EyeStyle.Game.Sprout.glassSurface.opacity(0.76), in: RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous)
-                            .strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.22), lineWidth: 0.8)
-                    }
+                    Spacer(minLength: compact ? 76 : 150)
                 }
                 .padding(compact ? EyeSpacing.xs : EyeSpacing.md)
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(title)，\(statusChipText)")
+        .accessibilityLabel(title)
         .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusHero, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: EyeStyle.radiusHero, style: .continuous)
@@ -2591,18 +2514,21 @@ struct HeadAndShoulders: Shape {
     static let previewAspect: CGFloat = 7.0 / 6.0
     static let maxWidth: CGFloat = 420
     var targetCm: CGFloat = 40
-    // 取景按宽度裁切。近距离时同时增高预览与放宽头部，肩线不超出画面。
-    private var scale: CGFloat { targetCm > 0 ? min(1.3, max(1, 40 / targetCm)) : 1 }
+    var referenceWidth: CGFloat = 0.5
+    // 与共享测距相同的前摄视场，头颈按距离反比缩放，肩线伸出画面。
+    private var scale: CGFloat {
+        CGFloat(DistanceGuide.shared.outlineScale(targetCm: Float(targetCm), referenceWidth: Float(referenceWidth)))
+    }
     var aspect: CGFloat { Self.previewAspect / scale }
 
     func path(in rect: CGRect) -> Path {
         func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            let scaledX = min(0.47, max(-0.47, x * scale))
+            let scaledX = x * scale
             return CGPoint(x: rect.midX + scaledX * rect.width, y: rect.minY + y * rect.height)
         }
         var path = Path()
-        path.move(to: point(-0.47, 1.03))
-        path.addCurve(to: point(-0.175, 0.735), control1: point(-0.45, 0.79), control2: point(-0.32, 0.835))
+        path.move(to: point(-0.54 / scale, 0.90))
+        path.addCurve(to: point(-0.175, 0.735), control1: point(-0.46 / scale, 0.82), control2: point(-0.26, 0.81))
         path.addCurve(to: point(-0.16, 0.68), control1: point(-0.16, 0.725), control2: point(-0.16, 0.70))
         path.addCurve(to: point(-0.225, 0.535), control1: point(-0.205, 0.64), control2: point(-0.22, 0.58))
         path.addCurve(to: point(-0.255, 0.39), control1: point(-0.25, 0.515), control2: point(-0.26, 0.44))
@@ -2611,7 +2537,10 @@ struct HeadAndShoulders: Shape {
         path.addCurve(to: point(0.225, 0.535), control1: point(0.26, 0.44), control2: point(0.25, 0.515))
         path.addCurve(to: point(0.16, 0.68), control1: point(0.22, 0.58), control2: point(0.205, 0.64))
         path.addCurve(to: point(0.175, 0.735), control1: point(0.16, 0.70), control2: point(0.16, 0.725))
-        path.addCurve(to: point(0.47, 1.03), control1: point(0.32, 0.835), control2: point(0.45, 0.79))
+        path.addCurve(to: point(0.54 / scale, 0.90), control1: point(0.26, 0.81), control2: point(0.46 / scale, 0.82))
+        path.addLine(to: point(0.54 / scale, 1.04))
+        path.addLine(to: point(-0.54 / scale, 1.04))
+        path.closeSubpath()
         return path
     }
 }
@@ -2619,6 +2548,7 @@ struct HeadAndShoulders: Shape {
 struct HeadAlignmentGuideView: View {
     @ObservedObject var runtime: EyeRuntime
     var setup = false
+    var compact = false
     var yawLimit: Double = 20
     var pitchLimit: Double = 20
 
@@ -2635,14 +2565,17 @@ struct HeadAlignmentGuideView: View {
         let centered = abs(fx - 0.5) <= 0.24 && abs(fy - 0.5) <= 0.24
         let poseOk = abs(yaw ?? 0) <= yawLimit && abs(pitch ?? 0) <= pitchLimit && abs(roll ?? 0) <= 18
         let distanceReady = runtime.bool(runtime.kind == "STRABISMUS" ? "alignmentDistanceReady" : "distanceInRange")
-        return centered && poseOk && coverReady && (!setup || distanceReady)
+        return centered && poseOk && (setup || coverReady) && distanceReady
     }
 
     var body: some View {
-        let outline = HeadAndShoulders(targetCm: setup ? CGFloat(runtime.calibrationDistanceCm) : 40)
+        let target = runtime.number("targetDistanceCm")
+        let reference = runtime.number("guideReferenceWidth")
+        let outline = HeadAndShoulders(targetCm: CGFloat(target > 0 ? target : runtime.calibrationDistanceCm),
+                                       referenceWidth: CGFloat(reference > 0 ? reference : 0.5))
         Rectangle().fill(EyeStyle.ink)
             .aspectRatio(outline.aspect, contentMode: .fit)
-            .frame(maxWidth: HeadAndShoulders.maxWidth)
+            .frame(maxWidth: compact ? min(280, 210 * outline.aspect) : HeadAndShoulders.maxWidth)
             .overlay { LivePreview(view: runtime.previewView) }
             .overlay(alignment: .bottom) {
                 LinearGradient(colors: [.clear, EyeStyle.ink.opacity(0.78)], startPoint: .top, endPoint: .bottom)
@@ -2655,7 +2588,7 @@ struct HeadAlignmentGuideView: View {
                     .shadow(color: EyeStyle.ink.opacity(0.6), radius: 2)
             }
             .overlay(alignment: .bottom) {
-                Text("请正对手机").font(EyeStyle.subtitle).foregroundStyle(EyeStyle.text)
+                Text(aligned ? "已对准" : "请正对手机").font(EyeStyle.subtitle).foregroundStyle(EyeStyle.text)
                     .lineLimit(1).minimumScaleFactor(0.75)
                     .padding(.bottom, EyeSpacing.lg)
             }

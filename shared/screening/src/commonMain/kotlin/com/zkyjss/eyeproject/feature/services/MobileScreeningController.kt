@@ -357,13 +357,16 @@ class MobileScreeningController(
                 put("headYawDeg",s.headYawDeg); put("headPitchDeg",s.headPitchDeg); put("headRollDeg",s.headRollDeg)
                 put("restTip",if (s.phase == DryEyePhase.Rest) DryEyeProtocol.restTipFor(s.remainingSeconds) else null)
                 put("paused",s.paused); put("pauseReason",s.pauseReason)
-                val distanceVisible = s.phase in setOf(DryEyePhase.Setup, DryEyePhase.FormalGuide, DryEyePhase.Countdown,
+                val distanceVisible = s.phase in setOf(DryEyePhase.Setup, DryEyePhase.PracticeGuide, DryEyePhase.OpenCue, DryEyePhase.FormalGuide, DryEyePhase.Countdown,
                     DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open)
                 put("distanceZone",spokenDistanceZone(s.distanceCm,s.faceDetected,
                     if (distanceVisible) DryEyeProtocol.TARGET_DISTANCE_CM to DryEyeProtocol.DISTANCE_TOLERANCE_CM else null))
                 put("targetDistanceCm",if (distanceVisible) DryEyeProtocol.TARGET_DISTANCE_CM else null)
                 put("distanceToleranceCm",if (distanceVisible) DryEyeProtocol.DISTANCE_TOLERANCE_CM else null)
                 put("distanceInRange", distanceVisible && s.gateReady)
+                put("guideReferenceWidth", s.guideReferenceWidth)
+                put("distanceLabel", DistanceGuide.label(s.distanceCm))
+                put("distancePosition", DistanceGuide.position(s.distanceCm, DryEyeProtocol.TARGET_DISTANCE_CM, DryEyeProtocol.DISTANCE_TOLERANCE_CM))
                 put("secondsLeft",s.remainingSeconds); put("trialVisible",s.trialVisible); put("trialId",s.trialId)
                 put("direction",s.direction); put("optotypePx",s.optotypePx); put("savedFile",s.savedFile); put("saveError",s.saveError)
                 put("risk",s.report?.riskLevel?.name); put("findings",RecordArray(s.report?.indicators.orEmpty() + s.report?.abnormal.orEmpty()))
@@ -401,19 +404,22 @@ class MobileScreeningController(
                 PresbyopiaIntake.glassesCheck(s.fields).let { put("glassesTitle",it.title); put("glassesButton",it.button) }
                 put("flipperCheck",s.flipperCheck); put("pushEye",s.visionEye.label); put("pushDone",s.nearPoints.count { it.eye == s.visionEye })
                 put("stabilityInterrupted",s.stabilityInterrupted); put("stabilityReason",s.stabilityReason); put("stabilityReady",s.stabilityReady)
-                put("alignmentChecking",s.alignmentChecking)
-                put("alignmentRetryLabel",s.alignmentRetryLabel)
                 put("cameraSourceWidth",s.cameraSourceWidth); put("cameraSourceHeight",s.cameraSourceHeight); put("analysisFps",s.analysisFps)
                 put("distanceCm",s.distanceCm); put("faceDetected",s.faceDetected); put("warning",s.gazeWarning ?: s.warning ?: screeningGuidance(s)?.takeUnless { it == "保持稳定" || it.startsWith("请移动到") })
                 put("faceCenterX",s.faceCenterX); put("faceCenterY",s.faceCenterY)
                 put("headYawDeg",s.headPose?.yawDeg); put("headPitchDeg",s.headPose?.pitchDeg); put("headRollDeg",s.headPose?.rollDeg)
                 put("leftEyeVisible",s.leftEyeVisible); put("rightEyeVisible",s.rightEyeVisible)
                 put("pausedForBackground",s.pausedForBackground)
-                put("canSkipCurve67",s.step == ScreeningStep.DISTANCE_CURVE && !s.guidePending && PresbyopiaProtocol.CURVE_DISTANCES.getOrNull(s.curveIndex)?.let { it >= 60f } == true)
+                put("canSkipCurve67",s.step == ScreeningStep.DISTANCE_CURVE && !s.resolutionAdvancePending && PresbyopiaProtocol.CURVE_DISTANCES.getOrNull(s.curveIndex)?.let { it >= 60f } == true)
                 val monocularEye = if ((s.step == ScreeningStep.NEAR_VISION && s.visionEye != VisionEye.BOTH) || s.step == ScreeningStep.PUSH_UP) s.visionEye else null
                 put("monocularEye",monocularEye?.name)
                 put("secondsLeft",s.secondsLeft); put("trialVisible",s.trialVisible); put("trialId",s.trialId)
-                val target = screeningDistanceTarget(s)
+                val target = distanceGuideTarget(s)
+                val minimumOnly = s.step == ScreeningStep.PUSH_UP
+                put("minimumOnly", minimumOnly)
+                put("guideReferenceWidth", s.guideReferenceWidth)
+                put("distanceLabel", DistanceGuide.label(s.distanceCm))
+                put("distancePosition", target?.let { DistanceGuide.position(s.distanceCm, it.first, it.second, minimumOnly) })
                 put("targetDistanceCm", target?.first)
                 if (s.kind == ScreeningKind.STRABISMUS) {
                     put("alignmentDistanceRequired", s.alignmentDistanceRequired)
@@ -422,15 +428,15 @@ class MobileScreeningController(
                 }
                 put("distanceMoveToCm",s.distanceMoveToCm)
                 // 移动到新目标距离途中由主提示播报「请移动到 xx 厘米处」，不播报太近 / 太远
-                val muteDistance = (s.guidePending && !s.alignmentDistanceRequired) || s.pausedForBackground ||
+                val muteDistance = minimumOnly || (s.guidePending && !s.alignmentDistanceRequired) || s.pausedForBackground ||
                     (s.kind != ScreeningKind.STRABISMUS && (s.gazeWarning != null || s.warning != null)) || s.distanceMoveToCm != null
                 val visible = s.faceDetected || (!s.guidePending &&
                     s.step in setOf(ScreeningStep.NEAR_VISION, ScreeningStep.COVER, ScreeningStep.PUSH_UP) && s.distanceCm > 0f)
                 put("distanceZone", if (muteDistance) null else spokenDistanceZone(s.distanceCm, visible, target,
-                    monocularEye, extraToleranceCm = if (s.kind == ScreeningKind.STRABISMUS) 0f else 1f))
+                    monocularEye, extraToleranceCm = DistanceGuide.REMINDER_MARGIN_CM))
                 put("distanceToleranceCm", target?.second)
                 put("distanceInRange", visible && target != null && s.distanceMoveToCm == null &&
-                    kotlin.math.abs(s.distanceCm - target.first) <= target.second)
+                    (if (minimumOnly) s.distanceCm >= target.first else kotlin.math.abs(s.distanceCm - target.first) <= target.second))
                 put("direction",s.direction); put("optotypePx",s.trialOptotypePx); put("eye",s.visionEye.name)
                 put("nearAwaitingEyeReady",s.nearAwaitingEyeReady); put("pushStage",s.pushStage.name)
                 put("presbyopiaCoverReady", s.presbyopiaCoverReady)

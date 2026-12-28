@@ -29,7 +29,7 @@ data class ScreeningFeedbackFrame(
 
 fun screeningFeedbackFrame(s: ScreeningState, coverRemainingMs: Long = -1): ScreeningFeedbackFrame {
     // 看远等待协助者确认期间不算开始，点「开始」时才响开始音
-    val active = !s.stabilityInterrupted && !s.alignmentChecking && !s.guidePending && !s.farWaiting && s.step !in setOf(ScreeningStep.PROFILE, ScreeningStep.ENVIRONMENT, ScreeningStep.RESULT)
+    val active = !s.stabilityInterrupted && !s.guidePending && !s.farWaiting && s.step !in setOf(ScreeningStep.PROFILE, ScreeningStep.ENVIRONMENT, ScreeningStep.RESULT)
     val suffix = when (s.step) {
         ScreeningStep.NEAR_VISION -> ":${s.visionEye}"
         ScreeningStep.DISTANCE_CURVE -> ":${s.curveIndex}"
@@ -105,7 +105,7 @@ class ScreeningFeedbackSession {
         if (old == null || candidate != frame.distanceZone) {
             candidate = frame.distanceZone; candidateSince = nowMs
         }
-        val stable = nowMs - candidateSince >= 800
+        val stable = nowMs - candidateSince >= (if (candidate == 0) 800L else DistanceGuide.GRACE_MS)
         if (candidate == 3) alertedZone = null
         if (stable && candidate in listOf(-1, 1) && alertedZone != candidate && nowMs - lastWarning >= 5_000)
             cues += ScreeningFeedbackCue.WARNING

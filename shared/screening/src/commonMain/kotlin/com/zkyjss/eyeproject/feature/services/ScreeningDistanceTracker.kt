@@ -38,7 +38,7 @@ class ScreeningDistanceTracker {
     internal fun pushDistance(nowMs: Long): Float? {
         if (samples.size < 3 || nowMs - samples.last().timeMs !in 0L..CoverDetector.MAX_FRAME_GAP_MS) return null
         val current = samples.last().distanceCm
-        val value = median(samples.takeLast(3).map { it.distanceCm })
+        val value = DistanceGuide.reading(samples.takeLast(3).map { it.distanceCm })
         return value.takeIf { abs(current - it) <= 3f }
     }
 
@@ -57,7 +57,9 @@ class ScreeningDistanceTracker {
         val lo = sorted[((sorted.size - 1) * 0.1f).toInt()]
         val hi = sorted[((sorted.size - 1) * 0.9f).toInt()]
         val center = median(values)
-        return Estimate(center, hi - lo, median(values.map { abs(it - center) }),
+        // 三帧中位数跟手显示，较长窗口只用于评估稳定性。
+        val reading = DistanceGuide.reading(window.takeLast(3).map { it.distanceCm })
+        return Estimate(reading, hi - lo, median(values.map { abs(it - center) }),
             if (early.isNotEmpty() && late.isNotEmpty()) median(late) - median(early) else 0f,
             inliers.size, inliers.last().timeMs - inliers.first().timeMs)
     }

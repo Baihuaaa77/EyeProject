@@ -264,7 +264,7 @@ final class EyeRuntime: ObservableObject {
         } else if aligning {
             base = coverCue
         } else if phase == "DISTANCE_CURVE" && !bool("guidePending") && bool("canSkipCurve67") {
-            base = "当前测六十七厘米，双眼同时观看。如果手臂够不到，可以点击下方跳过，直接测五十和三十三厘米。"
+            base = "当前测六十七厘米，双眼同时观看。如果手臂够不到，可以点击“跳过六十七厘米检查”，直接测五十和三十三厘米。"
         } else if phase == "COVER" && !bool("guidePending") {
             // 与安卓同一读法：保持期间不重复播报，保持结束只读下一动作。
             base = string("coverPrompt")
@@ -276,12 +276,12 @@ final class EyeRuntime: ObservableObject {
         let moveTo = (state["distanceMoveToCm"] as? NSNumber)?.intValue
         let movePrompt = moveTo.map { cm in
             (phase == "DISTANCE_CURVE" && cm >= 60)
-                ? "请移动到 \(cm) 厘米处。如果手臂够不到，可以点击下方跳过，直接测五十和三十三厘米。"
+                ? "请移动到 \(cm) 厘米处。如果手臂够不到，可以点击“跳过六十七厘米检查”，直接测五十和三十三厘米。"
                 : "请移动到 \(cm) 厘米处。"
         }
         let distanceText = alignmentBlocked ? alignmentCue :
             (movePrompt ?? (zone != 0 ? controller.distancePrompt(zone: zone, count: 0) : nil))
-        let prompt = bool("stabilityInterrupted") || bool("alignmentChecking") ? base : (distanceText ?? base)
+        let prompt = bool("stabilityInterrupted") ? base : (distanceText ?? base)
         if !prompt.isEmpty && prompt != lastPrompt {
             lastPrompt = prompt; promptWork?.cancel()
             let isDistance = distanceText != nil
@@ -290,7 +290,7 @@ final class EyeRuntime: ObservableObject {
             if !isDistance && lastWasMove && base == lastBase { lastWasMove = false; return }
             // 语音缓冲区只用来防止反复提醒。没有测距或尚未真正达标时不能肯定距离。
             let confirm = lastWasDistance && kind != "STRABISMUS" && !bool("guidePending") && bool("distanceInRange")
-            schedule(prompt, interrupt: isDistance || phase == "PUSH_UP", confirmDistance: !isDistance && confirm) { [weak self] in
+            schedule(prompt, delay: isDistance && !isMove ? 1.5 : 0.65, interrupt: isDistance || phase == "PUSH_UP", confirmDistance: !isDistance && confirm) { [weak self] in
                 guard let self = self else { return }
                 self.lastWasDistance = isDistance && !isMove
                 self.lastWasMove = isMove

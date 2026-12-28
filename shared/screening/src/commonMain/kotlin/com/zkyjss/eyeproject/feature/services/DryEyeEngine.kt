@@ -611,14 +611,14 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         }
     }
 
-    /** 距离与人脸可见性由界面的红/蓝距离横幅负责，这里只给其他质量提示（低光阈值放宽至 15 lux 兼容防窥膜）。 */
+    /** 距离与人脸可见性由界面的红/蓝距离横幅负责，这里只给其他质量提示（低照度仅作提示）。 */
     private fun qualityWarning(): String? {
         val s = _uiState.value
         val poseHint = headPoseDirectionHint(s.headYawDeg, s.headPitchDeg, s.headRollDeg, pitchLimitDeg = HEAD_LIMIT_DEG, yawLimitDeg = HEAD_LIMIT_DEG)
         return when {
             poseHint != null -> poseHint
             headTurned -> "请把头摆正"
-            (s.lux ?: 100f) < 15f -> "环境偏暗，建议补光（贴防窥膜可忽略）"
+            (s.lux ?: 100f) < DistanceGuide.LOW_LUX -> DistanceGuide.LIGHT_HINT
             else -> null
         }
     }
@@ -690,12 +690,12 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         val collecting = formalStartMs > 0L && frameMs >= formalStartMs &&
             !_uiState.value.paused && _uiState.value.phase != DryEyePhase.OpenCue
         if (collecting && formalFrameTimes.size < MAX_TRACE_FRAMES) formalFrameTimes += frameMs
+        val geometry = platform.cameraGeometry(frame.sourceWidth, frame.sourceHeight)
         if (eyesDetected) {
             blinkDetector.update(BlinkDetector.averageEar(face.leftEye, face.rightEye), frameMs)
             val diameters = DepthFromIris.diametersPx(face.leftEye, face.rightEye)
             if (diameters.size == 2) {
-                distanceCm = platform.cameraGeometry(frame.sourceWidth, frame.sourceHeight)
-                    .distanceCm(diameters.average().toFloat())
+                distanceCm = geometry.distanceCm(diameters.average().toFloat())
             }
         } else {
             blinkDetector.interrupt()
@@ -703,7 +703,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         val pose = face?.headPose
         headTurned = pose != null && (abs(pose.yawDeg) > HEAD_LIMIT_DEG || abs(pose.pitchDeg) > HEAD_LIMIT_DEG)
         eyesVisible = eyesDetected
-        // 与老视相同的 1 秒稳健平滑，抑制虹膜关键点逐帧跳动造成的距离抖动
+        // 与老视、眼位相同的三帧中位数，抑制虹膜关键点逐帧跳动造成的距离抖动
         val now0 = platform.nowMs()
         if (distanceCm > 0f) distanceTracker.add(now0, distanceCm)
         distanceCm = if (eyesDetected) distanceTracker.estimate(now0)?.distanceCm ?: distanceCm else 0f
@@ -726,12 +726,13 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         val center = face?.faceBox?.let { ((it.left + it.right) / 2f) to ((it.top + it.bottom) / 2f) }
         val normCx = center?.first?.takeIf { frame.sourceWidth > 0 }?.let { (it / frame.sourceWidth).coerceIn(0f, 1f) }
         val normCy = center?.second?.takeIf { frame.sourceHeight > 0 }?.let { (it / frame.sourceHeight).coerceIn(0f, 1f) }
-        if (flipped || now - lastGateUpdateMs >= 250) {
+        if (flipped || now - lastGateUpdateMs >= DistanceGuide.REFRESH_MS) {
             lastGateUpdateMs = now
             _uiState.update {
                 it.copy(
                     faceDetected = eyesDetected,
                     distanceCm = distanceCm,
+                    guideReferenceWidth = DistanceGuide.referenceWidth(geometry),
                     gateReady = gate,
                     headTurned = headTurned,
                     faceCenterX = normCx,
@@ -831,7 +832,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         /** 门禁距离（cm）：35±5 cm 才能开始。 */
         const val TARGET_DISTANCE_CM = DryEyeProtocol.TARGET_DISTANCE_CM
         private const val EYES_GRACE_MS = 1_000L
-        private const val DISTANCE_GRACE_MS = 1_500L
+        private const val DISTANCE_GRACE_MS = DistanceGuide.GRACE_MS
         /** 视标尺寸变化超过这个比例才刷新，避免随距离抖动频繁重画 */
         private const val RESIZE_STEP = 0.02f
         private const val HEAD_LIMIT_DEG = 18f

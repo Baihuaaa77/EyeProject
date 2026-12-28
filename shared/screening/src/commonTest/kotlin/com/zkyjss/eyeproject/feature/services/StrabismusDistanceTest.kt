@@ -3,6 +3,21 @@ package com.zkyjss.eyeproject.feature.services
 import kotlin.test.*
 
 class StrabismusDistanceTest {
+    @Test fun sliderAndOutlineFollowTheActualTargetAcrossAllThreeTests() {
+        val targets = listOf(25f, 33f, 35f, 40f, 50f, 67f)
+        for (target in targets) {
+            assertEquals(0.5f, DistanceGuide.position(target, target, 4f))
+            assertEquals(0.375f, DistanceGuide.position(target - 4, target, 4f))
+            assertEquals(0.625f, DistanceGuide.position(target + 4, target, 4f))
+            assertEquals(40f, DistanceGuide.outlineScale(target) * target, 0.001f)
+        }
+        assertEquals(0.375f, DistanceGuide.position(40f, 40f, 4f, minimumOnly = true))
+        assertEquals(-1f, DistanceGuide.position(0f, 35f, 5f))
+        assertEquals("当前 35.2 cm", DistanceGuide.label(35.19f))
+        assertEquals(33f, DistanceGuide.reading(listOf(33f, 66f, 33f)))
+        assertEquals(0.5f, DistanceGuide.referenceWidth(CameraGeometry(400, 600, 500f)))
+    }
+
     @Test fun aBlinkPausesTheReadyClockAndCannotRefreshOldReadings() {
         val d = StrabismusDistance()
         for (t in 0L..400L step 100L) d.observe(t, 33f, true)
@@ -43,13 +58,13 @@ class StrabismusDistanceTest {
     }
 
     @Test fun smallHandMovementsKeepTheStartButtonReadyButSustainedDriftDoesNot() {
-        for (edge in listOf(30.5f, 35.5f)) {
+        for (edge in listOf(30f, 36f)) {
             val meter = StrabismusDistance()
             for (t in 0L..1_000L step 100L) {
                 meter.observe(t, if (t % 300L == 0L) 33f else edge, true)
                 assertEquals(t >= 600L, meter.ready(t))
             }
-            val outside = if (edge < 33f) 30.3f else 35.7f
+            val outside = if (edge < 33f) 29.8f else 36.2f
             meter.observe(1_100L, outside, true)
             meter.observe(1_200L, outside, true)
             assertFalse(meter.ready(1_200L))
@@ -72,11 +87,11 @@ class StrabismusDistanceTest {
 
     @Test fun cameraAndPromptsAgreeAcrossStagesAndKeepOtherTestsSeparate() {
         for (phase in listOf(ScreeningStep.ENVIRONMENT, ScreeningStep.FIXATION, ScreeningStep.FAR_FIXATION, ScreeningStep.COVER, ScreeningStep.PURSUIT)) {
-            for ((cm, zone) in listOf(30.4f to -1, 30.5f to 0, 30.9f to 0, 33f to 0,
-                35.1f to 0, 35.5f to 0, 35.6f to 1, 37.67f to 1, 38.52f to 1, 40f to 1)) {
+            for ((cm, zone) in listOf(29.9f to -1, 30f to 0, 30.9f to 0, 33f to 0,
+                35.1f to 0, 36f to 0, 36.1f to 1, 37.67f to 1, 38.52f to 1, 40f to 1)) {
                 val s = ScreeningState(kind = ScreeningKind.STRABISMUS, step = phase, faceDetected = true, distanceCm = cm)
                 val target = screeningDistanceTarget(s)
-                assertEquals(33f to 2.5f, target)
+                assertEquals(33f to 3f, target)
                 assertEquals(zone, spokenDistanceZone(cm, true, target, extraToleranceCm = 0f))
                 assertEquals(zone, screeningFeedbackFrame(s).distanceZone)
                 assertEquals(zone == 0, StrabismusProtocol.cameraDistanceOk(cm))

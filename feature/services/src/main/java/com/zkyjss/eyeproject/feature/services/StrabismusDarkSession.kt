@@ -52,8 +52,8 @@ internal fun StrabismusDarkSession(
     var reticleProgress by remember { mutableFloatStateOf(0f) }
     var wingPhase by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(s.step, s.guidePending, s.farWaiting, s.stabilityInterrupted, s.alignmentChecking) {
-        if (s.stabilityInterrupted || s.alignmentChecking) {
+    LaunchedEffect(s.step, s.guidePending, s.farWaiting, s.stabilityInterrupted) {
+        if (s.stabilityInterrupted) {
             lightChip = -1
             lightSlot = 0
             return@LaunchedEffect
@@ -71,7 +71,7 @@ internal fun StrabismusDarkSession(
     }
 
     Box(Modifier.fillMaxSize().background(colors.black).navigationBarsPadding()) {
-        if (!s.stabilityInterrupted && !s.alignmentChecking) Canvas(
+        if (!s.stabilityInterrupted) Canvas(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
@@ -134,8 +134,9 @@ internal fun StrabismusDarkSession(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (s.stabilityInterrupted || s.farWaiting) ScreeningPreview(s, vm, compact = true)
             BaseEyeText(
-                if (s.stabilityInterrupted || s.alignmentChecking) s.instruction else when (s.step) {
+                if (s.stabilityInterrupted) s.instruction else when (s.step) {
                     ScreeningStep.COVER -> if (s.coverHolding) "保持：${s.coverMarks.lastOrNull()?.label.orEmpty()}，看中央萤火虫"
                     else "动态遮盖 (${s.coverMarks.size}/${StrabismusProtocol.COVER_SEQUENCE.size}) · 下一步：${StrabismusProtocol.COVER_SEQUENCE.getOrNull(s.coverMarks.size)?.label.orEmpty()}"
                     ScreeningStep.FAR_FIXATION -> if (s.farWaiting) "越过手机看 6 米外目标，准备好后开始" else "越过手机看 6 米外 · ${s.secondsLeft} 秒"
@@ -148,12 +149,7 @@ internal fun StrabismusDarkSession(
             if (s.step == ScreeningStep.COVER && s.coverHolding && action != null && action.holdMs > 0) {
                 HoldTimer(s.coverMarks.size, action.holdMs, "保持当前动作", vm.engine.coverRemainingMs(), dark = true)
             }
-            if (s.stabilityInterrupted) {
-                s.alignmentRetryLabel?.let { label ->
-                    EyeButton(label, EyeButtonRole.PRIMARY, vm::restartStableStage,
-                        Modifier.fillMaxWidth(), enabled = s.stabilityReady)
-                }
-            } else if (s.farWaiting) {
+            if (s.farWaiting) {
                 EyeButton(
                     "已在看远处，开始（8 秒）", EyeButtonRole.PRIMARY, vm::startFarCountdown,
                     Modifier.fillMaxWidth(), enabled = s.alignmentDistanceReady,
@@ -164,7 +160,7 @@ internal fun StrabismusDarkSession(
             if (s.step == ScreeningStep.COVER && !s.coverHolding && !s.warning.isNullOrBlank()) {
                 BaseEyeText(s.warning.orEmpty(), style = typography.bodySecondary, color = colors.white)
             }
-            if (!s.stabilityInterrupted || s.alignmentRetryLabel != null) distance()
+            distance()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 EyeButton("退出", EyeButtonRole.SECONDARY, { asking = true })
                 EyeButton("说明", EyeButtonRole.SECONDARY, onHelp)

@@ -246,7 +246,7 @@ class ServiceVisualTest {
         image.assertIsDisplayed()
         val bounds = image.fetchSemanticsNode().boundsInRoot
         assertEquals(ALIGNMENT_PREVIEW_ASPECT, bounds.width / bounds.height, 0.01f)
-        compose.onNodeWithText("请正对手机").assertIsDisplayed()
+        compose.onNodeWithText("已对准").assertIsDisplayed()
         compose.runOnIdle { errors.single()(IllegalStateException("模拟相机中断")) }
         image.assertDoesNotExist()
         showing = false
@@ -267,7 +267,7 @@ class ServiceVisualTest {
             }
         }
         val cue = compose.onNodeWithText("请正对手机").assertIsDisplayed()
-        compose.onNodeWithText("距离合适").assertIsDisplayed()
+        compose.onNodeWithText("已就位").assertIsDisplayed()
         val start = compose.onNodeWithText("开始测试").assertIsDisplayed()
         assertTrue(cue.fetchSemanticsNode().boundsInRoot.bottom < start.fetchSemanticsNode().boundsInRoot.top)
         capture("dry-eye-setup-small")
@@ -285,7 +285,7 @@ class ServiceVisualTest {
             }
         }
         compose.onNodeWithText("开始测试").assertIsNotEnabled()
-        compose.onNodeWithText("太近了").assertIsDisplayed()
+        compose.onNodeWithText("拿远一点").assertIsDisplayed()
         compose.onNodeWithText("请正对手机").assertIsDisplayed()
         compose.onNodeWithText("戴眼镜").assertIsDisplayed()
         compose.onNodeWithText("演示步骤").assertDoesNotExist()
@@ -408,7 +408,7 @@ class ServiceVisualTest {
         assertCentered()
         compose.onNodeWithTag("test-progress").assertIsDisplayed()
         compose.onNodeWithText("剩余约 30 秒").assertIsDisplayed()
-        compose.onNodeWithText("距离合适").assertIsDisplayed()
+        compose.onNodeWithText("已就位").assertIsDisplayed()
         compose.onNodeWithText("点选 E 的开口方向").assertDoesNotExist()
         compose.onNodeWithText("调节灵敏度（远近切换）").assertDoesNotExist()
         compose.onNodeWithText("语音").assertDoesNotExist()
@@ -580,9 +580,9 @@ class ServiceVisualTest {
         }
         // 等进度栏与字号布局稳定后检查，不能只验证动画刚开始时的短暂可见状态。
         compose.mainClock.advanceTimeBy(1_000)
-        compose.onNodeWithText("把手机往远处移约 10 cm").assertIsDisplayed()
-        compose.onNodeWithText("太近了").assertIsDisplayed()
-        compose.onNodeWithText("跳过").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("当前 25.0 cm").assertIsDisplayed()
+        compose.onNodeWithText("拿远一点").assertIsDisplayed()
+        compose.onNodeWithText("看不清").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("向下").performScrollTo().assertIsDisplayed()
         capture("session-small-large-text")
     }
@@ -678,7 +678,7 @@ class ServiceVisualTest {
         compose.onNodeWithContentDescription("向下").performClick()
         compose.onNodeWithContentDescription("向左").performClick()
         compose.onNodeWithContentDescription("向右").performClick()
-        compose.onNodeWithText("跳过").performClick()
+        compose.onNodeWithText("看不清").performClick()
         assertEquals(listOf(3, 1, 2, 0, -1), answers)
         compose.onNodeWithText("浇水 +1").assertExists()
         capture("ppt-2-scenic-watering-anim")
@@ -812,7 +812,7 @@ class ServiceVisualTest {
         val down = compose.onNodeWithContentDescription("向下").fetchSemanticsNode().boundsInRoot
         val left = compose.onNodeWithContentDescription("向左").fetchSemanticsNode().boundsInRoot
         val right = compose.onNodeWithContentDescription("向右").fetchSemanticsNode().boundsInRoot
-        val skip = compose.onNodeWithText("跳过").fetchSemanticsNode().boundsInRoot
+        val skip = compose.onNodeWithText("看不清").fetchSemanticsNode().boundsInRoot
         // 所有作答键都在视标下方；四个方向键环绕中央的「看不清 / 跳过」。
         assertTrue(listOf(up, down, left, right, skip).all { it.top >= target.bottom })
         assertTrue(up.bottom <= skip.top && down.top >= skip.bottom)
@@ -827,7 +827,7 @@ class ServiceVisualTest {
         compose.onNodeWithContentDescription("向左").performClick()
         compose.onNodeWithContentDescription("向右").performClick()
         compose.onNodeWithContentDescription("向下").performClick()
-        compose.onNodeWithText("跳过").performClick()
+        compose.onNodeWithText("看不清").performClick()
         assertEquals(listOf(3, 2, 0, 1, -1), answers)
         capture("direction-pad")
     }
@@ -868,7 +868,7 @@ class ServiceVisualTest {
         for (arrow in listOf("向上", "向下", "向左", "向右")) {
             compose.onNodeWithContentDescription(arrow).assertIsNotEnabled()
         }
-        compose.onNodeWithText("跳过").assertIsNotEnabled()
+        compose.onNodeWithText("看不清").assertIsNotEnabled()
     }
 
     /** 逐组渲染全部演示场景，供人工检查卡通画面。 */
@@ -938,17 +938,17 @@ class ServiceVisualTest {
         state.value = DryEyeTestUiState(phase = DryEyePhase.Open, trialVisible = true, trialId = 1, direction = 2,
             optotypePx = 40f, remainingSeconds = DryEyeProtocol.OPEN_SECONDS - 3, progressFraction = 3f / DryEyeProtocol.OPEN_SECONDS, faceDetected = true, distanceCm = 40f, gateReady = true)
         compose.setContent { EyeProjectTheme { DryEyeScreen(onBack = {}, onEditSubject = {}, viewModel = vm) } }
-        compose.onNodeWithText("距离合适").assertIsDisplayed()
+        compose.onNodeWithText("已就位").assertIsDisplayed()
         compose.onNodeWithText("持续睁眼").assertIsDisplayed()
         capture("dry-eye-screen-open-ok")
         state.value = state.value.copy(distanceCm = 29f, gateReady = false)
-        compose.onNodeWithText("太近了").assertIsDisplayed()
+        compose.onNodeWithText("拿远一点").assertIsDisplayed()
         capture("dry-eye-screen-open-close")
         state.value = state.value.copy(distanceCm = 52f)
-        compose.onNodeWithText("太远了").assertIsDisplayed()
+        compose.onNodeWithText("拿近一点").assertIsDisplayed()
         capture("dry-eye-screen-open-far")
         state.value = state.value.copy(phase = DryEyePhase.Natural, distanceCm = 35f, gateReady = true)
-        compose.onNodeWithText("距离合适").assertIsDisplayed()
+        compose.onNodeWithText("已就位").assertIsDisplayed()
         capture("dry-eye-screen-natural")
     }
 
@@ -1026,8 +1026,8 @@ class ServiceVisualTest {
                 }
             }
         }
-        compose.onNodeWithText("把手机往远处移约 7 cm").assertExists()
-        compose.onNodeWithText("把手机往近处移约 8 cm").assertExists()
+        compose.onNodeWithText("当前 28.0 cm").assertExists()
+        compose.onNodeWithText("当前 53.0 cm").assertExists()
         capture("distance-feedback")
         dark = true
         compose.waitForIdle()

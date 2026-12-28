@@ -161,7 +161,7 @@ internal fun TestSessionLayout(
             val viewport = DpSize(maxWidth, available)
             val flex = remember { StageFlex() }
             // 引导共用上方起点，短屏和大字号只滚动正文，不推走底部按钮。
-            val inset = if (preparing) (maxHeight * 0.12f).coerceAtMost(84.dp) else 8.dp
+            val inset = if (preparing) 4.dp else 8.dp
             Column(Modifier.fillMaxWidth().verticalScroll(scroll).heightIn(min = maxHeight).padding(top = inset, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp, if (centered && !preparing) Alignment.CenterVertically else Alignment.Top)) {
                 // 进行中的任务：把内容区剩余高度交给舞台里可伸展的刺激区，避免卡片上下大片留白；

@@ -63,13 +63,13 @@ object ResultReports {
         return when {
             "缺少年龄" in reason -> "请先补全出生年份，再与同龄人比较。"
             "双眼可见" in reason -> "相机没看清双眼，请正对手机再测。"
-            "距离内的时间" in reason -> "距离不稳，请保持约 40 厘米再测。"
+            "距离内的时间" in reason -> "距离不稳，请保持约 ${DryEyeProtocol.TARGET_DISTANCE_CM.toInt()} 厘米再测。"
             "头部明显偏转" in reason -> "头部偏转较多，请正对手机再测。"
             "已跳过移近" in reason -> "测距中断，未测到最近看清距离。"
             "移近测量不足" in reason -> "移近次数不足，请慢慢靠近，持续模糊时再确认。"
             "多距离视力" in reason -> "测到的距离不够，请至少完成两个距离的测试。"
             "相机每秒" in reason -> "相机记录的画面太少，请稳住手机再测。"
-            "作答" in reason || "题数不足" in reason -> "作答太少，请再测一次。看不清就点「跳过」。"
+            "作答" in reason || "题数不足" in reason -> "作答太少，请再测一次。无法辨认就点「看不清」。"
             "未完整完成" in reason -> "上次测试中断，请按提示完成每个环节。"
             else -> "请按提示重新完成各步测试。"
         }
@@ -212,7 +212,7 @@ object ResultReports {
             !valid -> retryAdvice(s.findings)
             strabismus && level == ScreeningRiskLevel.UNCERTAIN ->
                 if (status("far") == EvidenceStatus.ABNORMAL) "看远时两眼的反光位置不对称，建议到眼科复查眼位。"
-                else "建议在光线均匀处再测一次。"
+                else "请避开背光和强光直射，保持手机稳定再测一次。"
             level == ScreeningRiskLevel.UNCERTAIN -> "看近时调焦能力接近参考下限，请按原戴镜方式再测。"
             strabismus && level == ScreeningRiskLevel.HIGH -> "双眼的位置可能不一致，建议尽快到眼科检查眼位。"
             strabismus && level == ScreeningRiskLevel.MEDIUM -> "双眼位置或移动有差异，建议近期到眼科复查。"

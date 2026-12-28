@@ -41,7 +41,7 @@ fun screeningGuidance(s: ScreeningState): String? {
             else -> "请正对屏幕"
         }
     }
-    if (s.kind != ScreeningKind.STRABISMUS && s.lux != null && s.lux < 15f) return "环境偏暗，建议补光（贴防窥膜可忽略）"
+    if (s.kind != ScreeningKind.STRABISMUS && s.lux != null && s.lux < DistanceGuide.LOW_LUX) return DistanceGuide.LIGHT_HINT
     // 看远时手机放在视线下方；移近法时贴近屏幕，均适度放宽头位角度
     val yawLimit = if (s.step == ScreeningStep.PUSH_UP) 25f else 18f
     val pitchLimit = when (s.step) {

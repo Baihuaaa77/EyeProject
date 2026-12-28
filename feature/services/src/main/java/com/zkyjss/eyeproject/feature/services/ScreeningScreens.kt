@@ -139,7 +139,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
             else "看着E，慢慢移近。模糊后停一下，仍看不清就点按。"
         // 67 cm 语音明确提示可跳过；50 / 33 cm 提示双眼同时观看。
         ScreeningStep.DISTANCE_CURVE -> if ((PresbyopiaProtocol.CURVE_DISTANCES.getOrNull(s.curveIndex) ?: 0f) >= 60f)
-            "当前测六十七厘米，双眼同时观看。如果手臂够不到，可以点击下方跳过，直接测五十和三十三厘米。"
+            "当前测六十七厘米，双眼同时观看。如果手臂够不到，可以点击“跳过六十七厘米检查”，直接测五十和三十三厘米。"
             else "双眼同时观看，不需要遮眼。停稳后视标会自动出现，请选择开口方向。"
         ScreeningStep.FLIPPER -> if (s.flipperCheck) "先确认两个距离都能看清。停稳后视标会自动出现，请选择开口方向。" else "停稳后视标会自动出现，请选择开口方向。"
         ScreeningStep.FIXATION -> "请盯住中央的星光小萤火虫，保持三十三厘米不动。"
@@ -149,9 +149,8 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         ScreeningStep.RESULT -> "测试完成，请查看结果。"
     }
     val guidance = screeningGuidance(s)
-    val guidanceDistance = s.screeningDistanceStatus()
-    // 演示的距离提示直接放在操作按钮上，避免挤压演示区或重复两次。
-    val distance = guidanceDistance?.takeUnless { s.guidePending }
+    val distance = s.screeningDistanceStatus()
+    val guidanceDistance = distance?.takeUnless { it.minimumOnly || (s.guidePending && !s.alignmentDistanceRequired) }
     var voiceAnswersForThisTest by rememberSaveable { mutableStateOf(false) }
     var exitConfirmationOpen by rememberSaveable { mutableStateOf(false) }
     val gestureActive = settings.gestureAnswersEnabled && !settingsOpen && !helpOpen && !exitConfirmationOpen && kind == ScreeningKind.PRESBYOPIA &&
@@ -195,7 +194,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         ?: voicePrompt
     SpeakTestPrompts(
         voice, voiceEnabled && !settingsOpen && !helpOpen, basePrompt,
-        guidanceDistance, allowDistanceReminder = !s.stabilityInterrupted && !s.alignmentChecking && (kind == ScreeningKind.STRABISMUS || urgent == null),
+        guidanceDistance, allowDistanceReminder = !s.stabilityInterrupted && (kind == ScreeningKind.STRABISMUS || urgent == null),
     )
     DisposableEffect(viewModel, voice) { onDispose { viewModel.stopCamera(); voice.close() } }
     DisposableEffect(kind, context) {
@@ -258,6 +257,9 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         ) {
             // 注视类任务的提示位放在舞台下方：舞台紧贴顶部，提示出现与否不挪动目标
             if (!gazeTask && !opticTask) TestNotice(notice.takeIf { !s.guidePending })
+            if (s.guidePending || s.resolutionAdvancePending) {
+                ScreeningPreview(s, viewModel, compact = true)
+            }
             if (s.guidePending && s.glassesCheckPending) {
                 GlassesCheckContent(PresbyopiaIntake.glassesCheck(s.fields))
             } else if (s.guidePending && s.step.hasAlignmentPreview) {
@@ -354,10 +356,12 @@ private fun ScreeningActions(s: ScreeningState, vm: ScreeningTestViewModel, retr
             if (waitingForDistance) s.alignmentDistanceCue() else "准备好了",
             vm::confirmGuide, enabled = !waitingForDistance,
         ) {
+            if (s.step == ScreeningStep.DISTANCE_CURVE && s.curveIndex == 0) SkipCurve67(vm)
             if (s.step == ScreeningStep.FLIPPER) {
                 EyeButton("跳过，查看结果", EyeButtonRole.SECONDARY, vm::skipFlipper, Modifier.fillMaxWidth())
             }
         }
+        s.step == ScreeningStep.DISTANCE_CURVE && s.curveIndex == 0 && !s.resolutionAdvancePending -> SkipCurve67(vm)
         s.resolutionAdvancePending -> TestActions("继续下一轮", vm::advanceAfterDisplayLimit)
         s.step == ScreeningStep.ENVIRONMENT ->
             TestActions("开始测试", vm::begin, !waitingForDistance && s.faceDetected && s.distanceCm > 0f) {
@@ -414,6 +418,8 @@ private fun CoverPreparation(s: ScreeningState, vm: ScreeningTestViewModel) {
             cameraController = vm.cameraController,
             monocularEye = s.visionEye.takeUnless { it == VisionEye.BOTH },
             coverReady = s.presbyopiaCoverReady,
+            referenceWidth = s.guideReferenceWidth,
+            distanceReady = s.screeningDistanceStatus()?.zone == DistanceZone.OK,
             yawLimit = if (moving) 25f else 20f,
             pitchLimit = if (moving) 25f else 20f,
         )
@@ -438,7 +444,16 @@ private fun EnvironmentContent(kind: ScreeningKind, s: ScreeningState, vm: Scree
             )),
         )
     }
+    ScreeningPreview(s, vm)
+}
+
+@Composable
+internal fun ScreeningPreview(s: ScreeningState, vm: ScreeningTestViewModel, compact: Boolean = false) {
     HeadAlignmentGuide(
+        targetCm = distanceGuideTarget(s)?.first ?: PresbyopiaProtocol.NEAR_DISTANCE_CM,
+        referenceWidth = s.guideReferenceWidth,
+        distanceReady = s.screeningDistanceStatus()?.zone == DistanceZone.OK,
+        compact = compact,
         faceDetected = s.faceDetected,
         faceCenterX = s.faceCenterX,
         faceCenterY = s.faceCenterY,
@@ -446,7 +461,7 @@ private fun EnvironmentContent(kind: ScreeningKind, s: ScreeningState, vm: Scree
         pitchDeg = s.headPose?.pitchDeg,
         rollDeg = s.headPose?.rollDeg,
         cameraController = vm.cameraController,
-        eyePositionReady = s.alignmentDistanceReady.takeIf { kind == ScreeningKind.STRABISMUS },
+        eyePositionReady = s.alignmentDistanceReady.takeIf { s.kind == ScreeningKind.STRABISMUS },
     )
 }
 
@@ -516,6 +531,11 @@ internal fun PushUpContent(s: ScreeningState, vm: ScreeningTestViewModel) {
 
 /** 距离—视觉表现：在 67 / 50 / 33 cm 依次停稳，小芽浇水视标自动出现。 */
 @Composable
+private fun SkipCurve67(vm: ScreeningTestViewModel) {
+    EyeButton("跳过 67 cm 检查，直接测 50 cm", EyeButtonRole.SECONDARY, vm::skipCurrentCurveDistance, Modifier.fillMaxWidth())
+}
+
+@Composable
 private fun CurveContent(s: ScreeningState, vm: ScreeningTestViewModel) {
     val size = with(LocalDensity.current) { s.trialOptotypePx.toDp() }
     val target = PresbyopiaProtocol.CURVE_DISTANCES.getOrElse(s.curveIndex) { 40f }
@@ -526,7 +546,7 @@ private fun CurveContent(s: ScreeningState, vm: ScreeningTestViewModel) {
     TestStageCard(title = "多距离浇水 · 双眼 ${target.toInt()} cm (${s.curveIndex + 1}/${PresbyopiaProtocol.CURVE_DISTANCES.size})") {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             EyeText(
-                if (target >= 60f) "够不到可跳过这一组"
+                if (target >= 60f) "看不清只计本题，够不到可跳过整组"
                 else "移到 ${target.toInt()} cm，停稳后出题",
                 LocalEyeTypography.current.bodySecondary,
                 LocalEyeColors.current.textSecondary,
@@ -546,9 +566,6 @@ private fun CurveContent(s: ScreeningState, vm: ScreeningTestViewModel) {
                 distanceInRange = inRange,
                 onAnswer = { vm.answer(it) },
             )
-            if (target >= 60f) {
-                EyeButton("跳过 67 cm，测下一组", EyeButtonRole.SECONDARY, vm::skipCurrentCurveDistance, Modifier.fillMaxWidth())
-            }
             s.nearStopReason?.let { EyeText(it, LocalEyeTypography.current.bodySecondary, LocalEyeColors.current.textSecondary) }
         }
     }

@@ -30,6 +30,7 @@ data class DryEyeTestUiState(
     // 门禁与质量
     val faceDetected: Boolean = false,
     val distanceCm: Float = 0f,
+    val guideReferenceWidth: Float = 0.5f,
     val gateReady: Boolean = false,
     val headTurned: Boolean = false,
     val faceCenterX: Float? = null,

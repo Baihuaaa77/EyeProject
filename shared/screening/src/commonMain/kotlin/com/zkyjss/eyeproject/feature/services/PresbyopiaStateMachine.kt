@@ -474,7 +474,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
     fun skipCurrentCurveDistance() {
         with(host) {
             val s = _state.value
-            if (s.step != ScreeningStep.DISTANCE_CURVE || s.guidePending) return
+            if (s.step != ScreeningStep.DISTANCE_CURVE || s.resolutionAdvancePending) return
             val target = PresbyopiaProtocol.CURVE_DISTANCES.getOrNull(s.curveIndex) ?: return
             if (target < 60f) return
             val nextIndex = s.curveIndex + 1
@@ -485,6 +485,8 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             _state.update {
                 it.copy(
                     curveIndex = nextIndex,
+                    guidePending = false,
+                    distanceMoveToCm = PresbyopiaProtocol.CURVE_DISTANCES[nextIndex],
                     curveSkippedDistances = it.curveSkippedDistances + target,
                     trialIndex = 0,
                     nearDescending = false,

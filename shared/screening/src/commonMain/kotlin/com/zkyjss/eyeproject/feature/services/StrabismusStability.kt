@@ -64,7 +64,11 @@ internal class StrabismusStability {
         recoveredSince = null
         if (reason == null) { badSince = null; badReason = null; return StabilityReading(ready = differences.isNotEmpty(),displacement = displacement) }
         if (badReason != reason) { badReason = reason; badSince = time }
-        val confirmation = if (reason.startsWith("手机或头部")) 600L else 800L
+        val confirmation = when {
+            !distanceGood -> DistanceGuide.GRACE_MS
+            reason.startsWith("手机或头部") -> 600L
+            else -> 800L
+        }
         return StabilityReading(reason = reason.takeIf { time-(badSince ?: time)>=confirmation },displacement = displacement)
     }
 }

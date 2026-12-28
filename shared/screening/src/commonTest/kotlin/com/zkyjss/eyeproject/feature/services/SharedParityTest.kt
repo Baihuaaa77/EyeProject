@@ -204,10 +204,10 @@ class SharedParityTest {
         assertEquals(ScreeningStep.FIXATION, engine.state.value.step)
         assertEquals(1, engine.state.value.secondsLeft)
         advanceTimeBy(1_000); runCurrent()
-        // 未再提供相机帧或显示回调，不能绕过本环节检查。
-        assertEquals(ScreeningStep.FIXATION, engine.state.value.step)
-        assertTrue(engine.state.value.stabilityInterrupted)
-        assertEquals(AlignmentGuidance.CAMERA, engine.state.value.instruction)
+        // 缺少光码证据只影响判读，不拦截阶段切换。
+        assertEquals(ScreeningStep.FAR_FIXATION, engine.state.value.step)
+        assertFalse(engine.state.value.stabilityInterrupted)
+        assertTrue(engine.state.value.guidePending)
         engine.interruptTest()
         advanceTimeBy(30_000); runCurrent()
         assertEquals(ScreeningStep.ENVIRONMENT,engine.state.value.step)

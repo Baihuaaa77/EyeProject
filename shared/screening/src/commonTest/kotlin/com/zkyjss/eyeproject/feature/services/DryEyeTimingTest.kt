@@ -57,11 +57,12 @@ class DryEyeTimingTest {
         assertTrue(first.trialVisible, "练习开始后出第一题")
         assertTrue(first.distanceCm in 34f..36f && first.gateReady)
         assertEquals(35f, DryEyeProtocol.TARGET_DISTANCE_CM)
-        assertEquals(1_200L, DryEyeProtocol.INTER_TRIAL_MS)
+        assertEquals(8, DryEyeProtocol.PRACTICE_SECONDS)
+        assertEquals(500L, DryEyeProtocol.INTER_TRIAL_MS)
 
         assertTrue(first.instruction.contains(ScreeningInstructions.trialCue))
         assertEquals(ScreeningInstructions.practiceCue, dryEyeHelp(first).cue)
-        assertTrue(dryEyeHelp(first).cue.contains("「跳过」"))
+        assertTrue(dryEyeHelp(first).cue.contains("「看不清」"))
         // 界面 200 ms 后才画出，作答时限应从画出时起算。
         advanceTimeBy(200); engine.markTrialPresented(first.trialId, platform.nowMs()); runCurrent()
         engine.markTrialPresented(first.trialId - 1, platform.nowMs()) // 旧题号回报被忽略
@@ -72,7 +73,7 @@ class DryEyeTimingTest {
         assertFalse(engine.uiState.value.trialVisible && engine.uiState.value.trialId == first.trialId, "画出后满时限超时")
 
         // 下一题界面一直不回报：仍在发出后满时限结束，不会无限等待
-        advanceTimeBy(1_100); runCurrent()
+        advanceTimeBy(400); runCurrent()
         assertFalse(engine.uiState.value.trialVisible, "超时后也留足题间间隔")
         assertFalse(engine.uiState.value.playWateringMusic)
         advanceTimeBy(50); runCurrent()

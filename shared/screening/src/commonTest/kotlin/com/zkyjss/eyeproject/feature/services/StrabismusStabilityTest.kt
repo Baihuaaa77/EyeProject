@@ -31,9 +31,9 @@ class StrabismusStabilityTest {
             guard.observe(t,ScreeningStep.FIXATION,eyes(shift),cm,true,paused)
         read(0,33f)
         assertFalse(read(100,45f).ready)
-        assertNull(read(899,45f).reason)
-        assertNotNull(read(900,45f).reason)
-        assertFalse(read(1100,33f,0.04f,true).ready)
+        assertNull(read(1599,45f).reason)
+        assertNotNull(read(1600,45f).reason)
+        assertFalse(read(1700,33f,0.04f,true).ready)
         assertFalse(read(2000,33f,0f,true).ready)
         assertFalse(read(2699,33f,0f,true).ready)
         assertTrue(read(2700,33f,0f,true).ready)
@@ -41,15 +41,15 @@ class StrabismusStabilityTest {
 
     @Test fun slightDistanceDriftDoesNotInterruptButARealDepartureStillDoes() {
         for (phase in listOf(ScreeningStep.FIXATION, ScreeningStep.FAR_FIXATION, ScreeningStep.COVER)) {
-            for (edge in listOf(30.5f, 35.5f)) {
+            for (edge in listOf(30f, 36f)) {
                 val guard = StrabismusStability()
                 fun read(t: Long, cm: Float) = guard.observe(t, phase, eyes(), cm, true, false)
                 read(0, 33f)
                 for (t in 100L..1_200L step 100L) assertTrue(read(t, edge).ready)
-                val outside = if (edge < 33f) 30.4f else 35.6f
+                val outside = if (edge < 33f) 29.9f else 36.1f
                 assertNull(read(1_300, outside).reason)
-                assertNull(read(2_099, outside).reason)
-                assertNotNull(read(2_100, outside).reason)
+                assertNull(read(2_799, outside).reason)
+                assertNotNull(read(2_800, outside).reason)
             }
         }
     }
@@ -75,9 +75,9 @@ class StrabismusStabilityTest {
     @Test fun initialMissingDistanceCanRecoverWithoutAnUnreachableAnchor() {
         val guard = StrabismusStability()
         guard.observe(0,ScreeningStep.FIXATION,eyes(),0f,true,false)
-        assertNotNull(guard.observe(800,ScreeningStep.FIXATION,eyes(),0f,true,false).reason)
-        assertFalse(guard.observe(900,ScreeningStep.FIXATION,eyes(),33f,true,true).ready)
-        assertTrue(guard.observe(1600,ScreeningStep.FIXATION,eyes(),33f,true,true).ready)
+        assertNotNull(guard.observe(1500,ScreeningStep.FIXATION,eyes(),0f,true,false).reason)
+        assertFalse(guard.observe(1600,ScreeningStep.FIXATION,eyes(),33f,true,true).ready)
+        assertTrue(guard.observe(2300,ScreeningStep.FIXATION,eyes(),33f,true,true).ready)
     }
 
     @Test fun coverRetainsDistanceSupervisionEvenWhenOneEyeIsCovered() {

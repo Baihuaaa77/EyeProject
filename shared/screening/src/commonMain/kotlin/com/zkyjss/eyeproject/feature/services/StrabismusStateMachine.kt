@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.*
 internal class StrabismusStateMachine(private val host: ScreeningEngine) {
     private var lastHeldEvidenceMs = 0L
     private var actionWaitStartMs = 0L
-    private val retriedReleases = mutableSetOf<VisionEye>()
     private data class CoverCounts(val total: Int, val valid: Int, val eligible: Int, val eligibleValid: Int, val optical: Int)
     private var countsBeforeCover: CoverCounts? = null
     fun startFixation() {
@@ -57,35 +56,22 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
             reflectionCode.begin(ScreeningStep.FAR_FIXATION)
             _state.update { it.copy(guidePending = false, farWaiting = false, instruction = "${ScreeningInstructions.farTarget}，头和手机保持不动（${StrabismusProtocol.FAR_FIXATION_SECONDS} 秒）。", warning = null) }
             runTimedStep(StrabismusProtocol.FAR_FIXATION_SECONDS) {
-                checkLights(far = true)
+                advanceFixation(far = true)
             }
         }
     }
 
-    /** 本段先验码，再进入下一段，避免用户做完遮盖才发现看近或看远不可用。 */
-    private suspend fun checkLights(far: Boolean) = with(host) {
+    /** 交接本段缓存，后台分析只参与最终判读，不阻断下一项。 */
+    private fun advanceFixation(far: Boolean) = with(host) {
         val phase = if (far) ScreeningStep.FAR_FIXATION else ScreeningStep.FIXATION
         if (_state.value.step != phase || _state.value.stabilityInterrupted) return@with
         platform.setExposureLocked(false)
-        val frames = if (far) farSymFrames else nearSymFrames
-        val ticks = if (far) farSymTicks else nearSymTicks
-        val hasInput = frames.isNotEmpty() && ticks.isNotEmpty()
-        _state.update { it.copy(alignmentChecking = true, instruction = AlignmentGuidance.CHECK) }
-        val job = analyzeLights(far)
-        if (far) farAnalysis = job else nearAnalysis = job
-        val result = job?.await()
-        currentCoroutineContext().ensureActive()
-        if (_state.value.step != phase || !_state.value.alignmentChecking) return@with
-        val problem = if (!hasInput) AlignmentGuidance.CAMERA else AlignmentGuidance.problem(result)
-        if (problem != null) {
-            interruptStability(problem, manual = true)
-            return@with
-        }
-        _state.update { it.copy(alignmentChecking = false, reflectionRetryStep = null) }
-        when {
-            _state.value.recheckingAlignment -> finish(nearAnalysis?.await(), farAnalysis?.await())
-            far -> startCover()
-            else -> startFarFixation()
+        if (far) {
+            farAnalysis = analyzeLights(true)
+            startCover()
+        } else {
+            nearAnalysis = analyzeLights(false)
+            startFarFixation()
         }
     }
 
@@ -96,7 +82,6 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
                 CoverCounts(totalFrames, validFrames, qualityEligibleFrames, qualityEligibleValidFrames, opticalValidFrames)
             resetGazeWindow()
             coverIndex = 0
-            retriedReleases.clear()
             coverHoldJob?.cancel(); coverMonitorJob?.cancel()
             coverDetector.clear()
             coverStageStartMs = platform.nowMs()
@@ -112,8 +97,6 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
     /** 上下灯连续分时，去遮盖按实际灯位折算到同一参考系。 */
     fun monitorCover() = with(host) {
         coverMonitorJob?.cancel()
-        retriedReleases.clear()
-        glintWatch.clear()
         codedCover.clear()
         leftCoverTrack.clear()
         rightCoverTrack.clear()
@@ -137,14 +120,22 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
                 // 单个动作的等待上限也约束「识别后反复回退」，避免一直卡在保持倒计时。
                 if (!s.guidePending && !s.reflectionPreparing && coverIndex < coverSequence.size &&
                     platform.nowMs() - actionWaitStartMs >= 15_000L) {
-                    if (s.coverHolding) {
-                        coverHoldJob?.cancel()
-                        retryHeldAction("保持中断", platform.nowMs())
-                    }
-                    interruptStability(AlignmentGuidance.COVER, manual = true)
+                    // 识别超时按实际采到的动作结算，缺测不补造遮盖标记。
+                    coverHoldJob?.cancel()
+                    finishCover()
+                    return@launch
                 }
             }
         }
+    }
+
+    private suspend fun finishCover() = with(host) {
+        _state.update { it.copy(coverHolding = false, coverRetryAvailable = false, warning = null) }
+        platform.setExposureLocked(false)
+        val near = nearAnalysis?.await()
+        val far = farAnalysis?.await()
+        if (currentCoroutineContext().isActive && _state.value.step == ScreeningStep.COVER && !_state.value.stabilityInterrupted)
+            finish(near, far)
     }
 
     fun retryCoverDetection() = with(host) {
@@ -171,29 +162,7 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
             warning = message, instruction = "等待相机识别：${coverSequence[coverIndex].label}") }
     }
 
-    /** 不用延迟出现的反光补算早期眼动。保留已完成的另一眼，每眼最多补采一轮。 */
-    private fun retryMissingRelease(): Boolean = with(host) {
-        val state = _state.value
-        val marks = state.coverMarks
-        val release = marks.lastOrNull() ?: return false
-        val eye = release.uncovered ?: return false
-        if (eye in retriedReleases || marks.size != coverIndex || !state.coverHolding ||
-            marks.getOrNull(marks.size - 2)?.let { it.covered == eye && it.source == "CAMERA" } != true) return false
-        val near = readyNearReference() ?: return false
-        if (!StrabismusMeasures.needsReleaseRetry(samples, release, near)) return false
-        retriedReleases += eye
-        coverIndex -= 2
-        coverStageStartMs = platform.nowMs()
-        actionWaitStartMs = coverStageStartMs
-        coverDetector.resetCandidate()
-        _state.update { it.copy(coverMarks = marks.dropLast(2), coverHolding = false,
-            coverRetryAvailable = false, instruction = coverSequence[coverIndex].label,
-            warning = "没看清${eye.label}，再试一次") }
-        true
-    }
-
     private fun completeHold(deadline: Long) = with(host) {
-        if (retryMissingRelease()) return@with
         // 保留已开始的下一动作证据，不能因提示/定时任务晚一帧运行而永远拒绝它。
         coverStageStartMs = deadline
         actionWaitStartMs = platform.nowMs()
@@ -254,13 +223,7 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
                     // 精简三环节（看近 → 看远 → 4 步动态遮盖），完成后直接结算，删去追视环节。
                     helpSession.delay(StrabismusProtocol.REFIX_SEARCH_MS + 150L)
                     if (_state.value.step == ScreeningStep.COVER) {
-                        if (retryMissingRelease()) return@launch
-                        _state.update { it.copy(coverHolding = false) }
-                        platform.setExposureLocked(false)
-                        val near = nearAnalysis?.await()
-                        val far = farAnalysis?.await()
-                        if (isActive && _state.value.step == ScreeningStep.COVER && !_state.value.stabilityInterrupted)
-                            finish(near,far)
+                        finishCover()
                     }
                 } else {
                     helpSession.delay((action.holdMs - (platform.nowMs() - eventTime)).coerceAtLeast(0L))
@@ -298,7 +261,7 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
         _state.update { it.copy(secondsLeft = StrabismusProtocol.FIXATION_SECONDS,
             instruction = "盯住中央萤火虫，保持约 ${StrabismusProtocol.DISTANCE_CM.toInt()} 厘米不动。", warning = null) }
         runTimedStep(StrabismusProtocol.FIXATION_SECONDS) {
-            checkLights(far = false)
+            advanceFixation(far = false)
         }
     }
 

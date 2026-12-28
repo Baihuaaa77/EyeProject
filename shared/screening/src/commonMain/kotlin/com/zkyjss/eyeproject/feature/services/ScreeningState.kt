@@ -111,6 +111,7 @@ data class ScreeningState(
     val faceDetected: Boolean = false,
     val alignmentDistanceReady: Boolean = false,
     val distanceCm: Float = 0f,
+    val guideReferenceWidth: Float = 0.5f,
     val lux: Float? = null,
     val lightSensorAvailable: Boolean? = null,
     val cameraBrightness: Float? = null,
@@ -142,11 +143,7 @@ data class ScreeningState(
     val acceptedFrames: Int = 0,
     val secondsLeft: Int = 0,
     val instruction: String = "",
-    /** 距离恢复后自动重做本段。需要用户改变姿态或环境时才显示确认按钮。 */
-    val alignmentChecking: Boolean = false,
-    val recheckingAlignment: Boolean = false,
-    val alignmentRetryLabel: String? = null,
-    val reflectionRetryStep: ScreeningStep? = null,
+    /** 持续距离异常时暂停，就位后自动重做本段。 */
     val stabilityInterrupted: Boolean = false,
     val stabilityReason: String? = null,
     val stabilityReady: Boolean = false,

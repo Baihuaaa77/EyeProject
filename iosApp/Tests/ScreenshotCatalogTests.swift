@@ -139,11 +139,9 @@ final class ScreenshotCatalogTests: XCTestCase {
                 values: ["distanceCm": 45, "distanceZone": 1, "stabilityInterrupted": true, "instruction": "距离过远，请拿近一点"])
             try await testShot("75b-眼位-自动重测", "STRABISMUS", "FIXATION", dark,
                 values: ["distanceCm": 33, "distanceZone": 0, "stabilityInterrupted": true, "instruction": "请保持稳定，即将自动重测"])
-            for (key, hint) in [("75c", "请尝试把手机拿低一些，并微微低头"), ("75d", "请尝试到光线均匀处重新测试")] {
-                try await testShot(key + "-眼位-反光引导", "STRABISMUS", "COVER", dark,
-                    values: ["distanceCm": 33, "distanceZone": 0, "stabilityInterrupted": true, "instruction": hint,
-                             "alignmentRetryLabel": "重测本环节", "stabilityReady": true])
-            }
+            try await testShot("75c-老视-多距离引导", "PRESBYOPIA", "DISTANCE_CURVE", dark,
+                values: ["distanceCm": 52, "targetDistanceCm": 67, "guidePending": true, "stepTitle": "多距离视力",
+                         "guideText": "双眼看 E 选方向，够不到可跳过 67 cm。"])
             try await testShot("76-眼位-看远准备", "STRABISMUS", "FAR_FIXATION", dark, values: ["guidePending": true, "stepTitle": "看远 · 8 秒", "guideText": "手机放在眼前约 33 cm，顶边略低于视线。越过手机看 6 米外的固定目标，点开始后保持不动 8 秒。"])
             try await testShot("76a-眼位-看远距离偏远", "STRABISMUS", "FAR_FIXATION", dark,
                 values: ["guidePending": true, "stepTitle": "看远 · 8 秒", "guideText": "手机放在眼前约 33 cm，顶边略低于视线。越过手机看 6 米外的固定目标，点开始后保持不动 8 秒。", "distanceCm": 38.52])
@@ -220,25 +218,31 @@ final class ScreenshotCatalogTests: XCTestCase {
             runtime.state.removeValue(forKey: "subjectId")
             runtime.state["targetDistanceCm"] = 0
         }
-        if kind == "DRY_EYE" && !["Setup", "FormalGuide", "Countdown", "Practice", "Natural", "Open"].contains(phase) {
+        if kind == "DRY_EYE" && !["Setup", "PracticeGuide", "FormalGuide", "Countdown", "Practice", "Natural", "OpenCue", "Open"].contains(phase) {
             runtime.state["targetDistanceCm"] = 0
         }
         runtime.state.merge(values, uniquingKeysWith: { _, new in new })
         if kind == "STRABISMUS" {
-            runtime.state["distanceToleranceCm"] = 2.0
+            runtime.state["distanceToleranceCm"] = 3.0
             let guide = runtime.bool("guidePending") && ["FIXATION", "FAR_FIXATION", "COVER", "PURSUIT"].contains(phase)
             runtime.state["alignmentDistanceRequired"] = phase == "ENVIRONMENT" || guide || runtime.bool("farWaiting")
             let cm = runtime.number("distanceCm")
             let seen = runtime.bool("faceDetected") && cm > 0
-            runtime.state["alignmentDistanceReady"] = seen && abs(cm - target) <= 2
+            runtime.state["alignmentDistanceReady"] = seen && abs(cm - target) <= 3
             runtime.state["alignmentDistanceCue"] = !seen ? "请正对手机" : runtime.bool("alignmentDistanceReady") ? "距离合适" :
                 (cm > target ? "手机拿近至\(Int(target))cm" : "手机拿远至\(Int(target))cm")
         }
         if kind == "PRESBYOPIA" { runtime.state["distanceToleranceCm"] = 4.0 }
-        if phase == "PUSH_UP" { runtime.state["targetDistanceCm"] = 0 }
+        if phase == "PUSH_UP" && runtime.string("pushStage") == "APPROACH" && !runtime.bool("guidePending") { runtime.state["targetDistanceCm"] = 0 }
         let current = runtime.number("distanceCm")
         let goal = runtime.number("targetDistanceCm")
-        let inRange = current > 0 && goal > 0 && abs(current - goal) <= runtime.number("distanceToleranceCm")
+        let minimum = phase == "PUSH_UP"
+        runtime.state["minimumOnly"] = minimum
+        runtime.state["canSkipCurve67"] = phase == "DISTANCE_CURVE" && goal == 67
+        runtime.state["distanceLabel"] = DistanceGuide.shared.label(cm: Float(current))
+        runtime.state["distancePosition"] = DistanceGuide.shared.position(cm: Float(current), target: Float(goal),
+            tolerance: Float(runtime.number("distanceToleranceCm")), minimumOnly: minimum)
+        let inRange = current > 0 && goal > 0 && (minimum ? current >= goal : abs(current - goal) <= runtime.number("distanceToleranceCm"))
         runtime.state["distanceInRange"] = runtime.bool("faceDetected") && inRange
         if kind == "DRY_EYE" && (phase == "Setup" || phase == "FormalGuide") {
             runtime.state["gateReady"] = runtime.bool("distanceInRange")
