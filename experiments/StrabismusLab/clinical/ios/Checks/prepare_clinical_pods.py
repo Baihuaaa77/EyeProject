@@ -16,7 +16,7 @@ def fetch(start):
     header = file.with_suffix('.head')
     for attempt in range(3):
         proc = subprocess.run(['curl', '-fsSL', '--connect-timeout', '12', '--max-time', '55',
-                               '-D', str(header), '-o', str(file), '--range', f'{start}-{end}', URL])
+                               '--max-filesize', str(end + 1 - start), '-D', str(header), '-o', str(file), '--range', f'{start}-{end}', URL])
         if not proc.returncode and file.stat().st_size == end + 1 - start:
             if f'content-range: bytes {start}-{end}/{SIZE}' in header.read_text(errors='replace').lower():
                 print(f'{start}-{end} OK', flush=True)
@@ -44,15 +44,21 @@ if __name__ == '__main__':
     fixed('https://dl.google.com/cpdc/20260727-225049/MediaPipeTasksVision-1.0.0.tar.gz',
           vision+'-1.0.0.tar.gz', 'bd386a43caa40ae957e5f42907076c885992383e642188d64ed96dad5bbdcb76')
     dest = pathlib.Path(URL.split('/')[-1])
-    with futures.ThreadPoolExecutor(max_workers=8) as pool:
-        chunks = list(pool.map(fetch, range(0, SIZE, CHUNK)))
+    common_sha = '952403622f5f331ccdc65a1931f5fc6a4c798bd129579fb8accc94c16aed8369'
+    # 高速构建机优先一次完成，慢链路按范围重试。只交给链接器已校验的归档。
+    result = subprocess.run(['curl', '-fsSL', '--connect-timeout', '12', '--max-time', '90',
+                             '-o', str(dest), URL])
+    if result.returncode or dest.stat().st_size != SIZE:
+        with futures.ThreadPoolExecutor(max_workers=8) as pool:
+            chunks = list(pool.map(fetch, range(0, SIZE, CHUNK)))
+        with dest.open('wb') as out:
+            for part in chunks:
+                out.write(part.read_bytes())
     digest = hashlib.sha256()
-    with dest.open('wb') as out:
-        for part in chunks:
-            data = part.read_bytes()
-            digest.update(data)
-            out.write(data)
-    if digest.hexdigest() != '952403622f5f331ccdc65a1931f5fc6a4c798bd129579fb8accc94c16aed8369':
+    with dest.open('rb') as archive:
+        for block in iter(lambda: archive.read(1024 * 1024), b''):
+            digest.update(block)
+    if digest.hexdigest() != common_sha:
         raise RuntimeError('公共框架摘要不符')
     for name in (common, vision):
         path = pathlib.Path(name + '.podspec.json')

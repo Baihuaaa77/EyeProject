@@ -5,20 +5,20 @@ on:
       use_intel:
         description: 使用 Intel Mac 编译 iPhone 真机包，关闭后使用 Apple 芯片构建机
         type: boolean
-        default: true
+        default: false
   push:
     branches:
       - "codex/strabismus-clinical-1-7"
 permissions:
   contents: read
 concurrency:
-  group: strabismus-clinical-ios-${{ github.ref }}
+  group: strabismus-clinical-linked-ios-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   unsigned-ipa:
     name: 构建并核验未签名真机 IPA
-    # 临床分支推送走 Intel 队列。手动构建可切换主机，产物始终核验真机 arm64。
-    runs-on: ${{ (github.event_name == 'push' || inputs.use_intel) && 'macos-26-intel' || 'macos-26' }}
+    # 临床分支推送走 Apple 芯片队列。手动构建可切换主机。
+    runs-on: ${{ (github.event_name == 'push' || !inputs.use_intel) && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
@@ -30,11 +30,6 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: "3.3"
-          working-directory: iosApp
-          bundler-cache: true
       - run: chmod +x gradlew
       - name: 共享核心单测与 Swift 语法预检
         run: |
@@ -53,38 +48,43 @@ jobs:
           unzip -q xcodegen.zip
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
-      - name: 生成独立 Xcode 工程并安装 Pods
+      - name: 准备经过摘要核验的 MediaPipe 静态框架
         working-directory: experiments/StrabismusLab/clinical/ios
+        timeout-minutes: 12
         run: |
           set -euo pipefail
-          xcodegen generate --spec project.yml
-          export BUNDLE_GEMFILE="$GITHUB_WORKSPACE/iosApp/Gemfile"
-          export COCOAPODS_DISABLE_STATS=true
-          export S1_SPEC_DIR="$RUNNER_TEMP/clinical-specs"
-          mkdir -p "$S1_SPEC_DIR"
+          mkdir -p "$RUNNER_TEMP/clinical-specs" build/links
           script="$PWD/Checks/prepare_clinical_pods.py"
-          if ! (cd "$S1_SPEC_DIR" && python3 -c 'import subprocess,sys;subprocess.run([sys.executable, sys.argv[1]], check=True, timeout=480)' "$script"); then
-            echo "::warning::固定依赖预取未完成，改走原始 Podfile"
-            unset S1_SPEC_DIR
-          fi
-          python3 - <<'PY'
-          import os, subprocess
-          for trial in range(2):
-              try:
-                  subprocess.run(["bundle", "exec", "pod", "install", "--verbose"], check=True, timeout=360)
-                  break
-              except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
-                  if trial:
-                      raise
-                  os.environ.pop("S1_SPEC_DIR", None)
-                  print("重试官方 CocoaPods 依赖", flush=True)
-          PY
+          (cd "$RUNNER_TEMP/clinical-specs" && python3 "$script")
+          for name in Common Vision; do
+            tar -xf "$RUNNER_TEMP/clinical-specs/MediaPipeTasks${name}-1.0.0.tar.gz" -C build/links
+            test -s "build/links/frameworks/MediaPipeTasks${name}.xcframework/ios-arm64/MediaPipeTasks${name}.framework/MediaPipeTasks${name}"
+          done
+          test -s build/links/frameworks/graph_libraries/libMediaPipeTasksCommon_device_graph.a
+      - name: 生成 iPhone 工程并静态链接
+        working-directory: experiments/StrabismusLab/clinical/ios
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          ruby -ryaml -rjson - <<'RUBY'
+          doc = YAML.load_file('project.yml')
+          settings = doc.fetch('settings').fetch('base')
+          libs = '$(SRCROOT)/build/links/frameworks'
+          %w[Common Vision].each do |product|
+            settings['FRAMEWORK_SEARCH_PATHS'] += " #{libs}/MediaPipeTasks#{product}.xcframework/ios-arm64"
+          end
+          settings['OTHER_LDFLAGS'] += " -ObjC -framework MediaPipeTasksVision -framework MediaPipeTasksCommon -force_load #{libs}/graph_libraries/libMediaPipeTasksCommon_device_graph.a"
+          spec = JSON.parse(File.read(File.join(ENV['RUNNER_TEMP'], 'clinical-specs/MediaPipeTasksCommon.podspec.json')))
+          spec.fetch('frameworks').each { |sdk| settings['OTHER_LDFLAGS'] += " -framework #{sdk}" }
+          File.write('clinical-device.json', JSON.generate(doc))
+          RUBY
+          xcodegen generate --spec clinical-device.json
       - name: 构建并核验未签名真机 IPA
         working-directory: experiments/StrabismusLab/clinical/ios
         run: |
           set -euo pipefail
           mkdir -p build
-          xcodebuild build -workspace StrabismusClinical.xcworkspace -scheme StrabismusClinical -configuration Release \
+          xcodebuild build -project StrabismusClinical.xcodeproj -scheme StrabismusClinical -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath build/Device \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > build/xcodebuild.log 2>&1 \
             || { grep -n 'error:' build/xcodebuild.log || true; tail -n 160 build/xcodebuild.log; exit 1; }
