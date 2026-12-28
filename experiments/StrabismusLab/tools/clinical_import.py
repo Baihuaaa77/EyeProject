@@ -120,7 +120,7 @@ async def stage_ios(work, root, bundle):
     async with await create_using_usbmux(serial=phones[0].serial, autopair=False, connection_type="USB") as client:
         async with InstallationProxyService(client) as service:
             apps = await service.get_apps(application_type="User")
-        ids = [k for k, app in apps.items() if app.get("CFBundleName") == "StrabismusClinical"
+        ids = [k for k, app in apps.items() if app.get("CFBundleExecutable") == "StrabismusClinical"
                and (not bundle or k == bundle)]
         check(len(ids) == 1, "未找到唯一的眼位采集版，可用 --bundle 指定重签后的临床包名")
         async with await HouseArrestService.create(client, ids[0], documents_only=True) as device:

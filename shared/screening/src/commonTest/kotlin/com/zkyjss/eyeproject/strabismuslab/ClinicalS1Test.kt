@@ -8,7 +8,7 @@ import kotlin.test.*
 
 class ClinicalS1Test {
     private val intr = LabCameraIntrinsics(1000.0, 1000.0, 540.0, 960.0, 7.3, 47.0)
-    private fun run(take: Int = 1) = ClinicalRun("S1-0ABC-0001", true, take, "iOS", "TEST", "1.7.0", "TEST", 7.3, 1000)
+    private fun run(take: Int = 1) = ClinicalRun("S1-0ABC-0001", true, take, "iOS", "TEST", "1.7.1", "TEST", 7.3, 1000)
     private val visible = run {
         fun eye(label: String, x: Float) = EyeLandmarks(label, emptyList(), listOf(Point2f(x, 910f)), 35.45f, 35.45f)
         val face = FaceMetrics(BoundingBox(100f, 150f, 800f, 900f), eye("LEFT", 636f), eye("RIGHT", 444f),
@@ -53,11 +53,16 @@ class ClinicalS1Test {
         assertTrue(run.press(6001, 123))
         assertFalse(run.press(6002, 124))
         assertEquals("S1-0ABC-0001_33cm_glasses_123", run.sampleId)
-        assertEquals(listOf(3, 3, 2, 1, 0), listOf(0L, 999L, 1000L, 2999L, 3000L).map(ClinicalS1::countdown))
+        assertEquals(listOf(0, 5, 5, 4, 3, 2, 1, 1, 0),
+            listOf(-1L, 0L, 999L, 1000L, 2000L, 3000L, 4000L, 4999L, 5000L).map(ClinicalS1::countdown))
+        assertEquals(15700L, ClinicalS1.timeoutMs())
+        val meta = Json.parseToJsonElement(run.metadata()).jsonObject
+        assertEquals("5000", meta["countdownMs"]!!.jsonPrimitive.content)
+        assertEquals("11501", meta["startHostMs"]!!.jsonPrimitive.content)
         assertEquals(listOf(LabStage.NEAR_FIXATION), run.config.activeStages)
         assertFalse(run.config.autoStartWhenReady)
-        assertEquals(32, (0..63).count { ClinicalS1.illuminated(3500L + it * 125) })
-        assertFalse(ClinicalS1.illuminated(11500L))
+        assertEquals(32, (0..63).count { ClinicalS1.illuminated(5500L + it * 125) })
+        assertFalse(ClinicalS1.illuminated(13500L))
         assertFails { run(3) }
         assertFails { ClinicalS1.configuration("P16-G01", true, 0.0) }
     }
@@ -67,12 +72,12 @@ class ClinicalS1Test {
         ready(r)
         assertTrue(r.press(6000, 123))
         val journal = StringBuilder()
-        for (elapsed in 0L..11500L step 10L) {
+        for (elapsed in 0L..13500L step 10L) {
             val t = 6000 + elapsed
             r.display(t, 1.0)
             if (elapsed % 50L == 0L) {
                 val patch = r.frame(absent, intr, t, meta.copy(sourceTimestampMs = t - 28))
-                if (elapsed < 3000) assertNull(patch) else journal.appendLine(assertNotNull(patch))
+                if (elapsed < 5000) assertNull(patch) else journal.appendLine(assertNotNull(patch))
             }
         }
         val report = assertNotNull(r.report)
@@ -86,8 +91,8 @@ class ClinicalS1Test {
             assertEquals(ClinicalS1.illuminated(ms), event.intensity > 0.5)
             assertTrue(report.fixedPlan!!.matches(event.toDisplayEvent()))
         }
-        assertNotNull(r.videoRow(0, 1, 9000, 0))
-        assertNull(r.videoRow(0, 1, 9001, 0))
+        assertNotNull(r.videoRow(0, 1, 11000, 0))
+        assertNull(r.videoRow(0, 1, 11001, 0))
         assertTrue(Json.parseToJsonElement(r.status(171, 171, 1080, 1920, "")).jsonObject["complete"]!!.jsonPrimitive.content.toBoolean())
         assertFalse(Json.parseToJsonElement(r.status(170, 171, 1080, 1920, "")).jsonObject["complete"]!!.jsonPrimitive.content.toBoolean())
         val replay = LabFixedReplay.analyzeJson(report.toJson(false), journal.toString())
@@ -99,9 +104,9 @@ class ClinicalS1Test {
         val r = run()
         ready(r)
         assertTrue(r.press(6000, 123))
-        r.display(9500, 1.0)
-        assertNotNull(r.frame(visible, intr, 9510, meta))
-        r.interrupt(9650, "BACKGROUND")
+        r.display(11500, 1.0)
+        assertNotNull(r.frame(visible, intr, 11510, meta))
+        r.interrupt(11650, "BACKGROUND")
         assertFalse(r.fullDuration())
         assertEquals(1, r.report!!.frames.size)
         assertEquals(LabSessionStatus.CANCELLED, r.report!!.sessionStatus)
@@ -111,11 +116,11 @@ class ClinicalS1Test {
         val r = run()
         ready(r)
         assertTrue(r.press(6000, 123))
-        val arrived = visible.copy(analysisElapsedRealtimeMs = 9650L, sourceElapsedRealtimeMs = 9650L)
-        assertNotNull(r.frame(arrived, intr, 9650L, meta))
-        assertNotNull(r.frame(arrived, intr, 9700L, meta.copy(sourceTimestampMs = 9660L)))
-        r.interrupt(9750L, "BACKGROUND")
-        assertEquals(listOf(null, 9660L), r.report!!.frames.map { it.sourceTimestampMs })
+        val arrived = visible.copy(analysisElapsedRealtimeMs = 11650L, sourceElapsedRealtimeMs = 11650L)
+        assertNotNull(r.frame(arrived, intr, 11650L, meta))
+        assertNotNull(r.frame(arrived, intr, 11700L, meta.copy(sourceTimestampMs = 11660L)))
+        r.interrupt(11750L, "BACKGROUND")
+        assertEquals(listOf(null, 11660L), r.report!!.frames.map { it.sourceTimestampMs })
     }
 
     @Test fun croppedEyeBlocksPressButCannotInterruptRecording() {
@@ -127,7 +132,7 @@ class ClinicalS1Test {
         assertTrue(r.guide.hint.contains("双眼"))
         r.frame(visible, intr, 6150, meta)
         assertTrue(r.press(6160, 123))
-        assertNotNull(r.frame(cropped, intr, 9700, meta))
+        assertNotNull(r.frame(cropped, intr, 11700, meta))
         assertNull(r.report)
     }
 

@@ -62,7 +62,7 @@ final class ClinicalFiles {
     }
 }
 
-enum ClinicalError: Error { case sequence, storage, encoder, mapping }
+enum ClinicalError: Error { case sequence, storage, encoder }
 
 /// 同一幅未镜像 BGRA 画面用于眼区取样和原片。编码与分析均不依赖是否验码成功。
 final class ClinicalArchive {
@@ -74,7 +74,7 @@ final class ClinicalArchive {
     private var writer: AVAssetWriter?
     private var input: AVAssetWriterInput?
     private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
-    private var sent = [Int64: (Int32, Int64)]()
+    private var sent = [(pts: Int64, frame: Int32, host: Int64)]()
     private var origin: Int64?
     private var width: Int32 = 0
     private var height: Int32 = 0
@@ -99,6 +99,7 @@ final class ClinicalArchive {
         height = Int32(CVPixelBufferGetHeight(buffer))
         do {
             let output = try AVAssetWriter(outputURL: videoURL, fileType: .mp4)
+            output.movieTimeScale = 1000
             let settings: [String: Any] = [
                 AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: Int(width), AVVideoHeightKey: Int(height),
                 AVVideoCompressionPropertiesKey: [
@@ -144,7 +145,7 @@ final class ClinicalArchive {
             issue = "ENCODER_APPEND"
             return
         }
-        sent[pts] = (index, host)
+        sent.append((pts, index, host))
     }
 
     private func write(_ name: String, _ body: String) throws {
@@ -163,28 +164,23 @@ final class ClinicalArchive {
         var ledger = ""
         var n: Int32 = 0
         guard !sent.isEmpty else { return (ledger, n) }
-        do {
-            let asset = AVURLAsset(url: videoURL)
-            let reader = try AVAssetReader(asset: asset)
-            guard let track = asset.tracks(withMediaType: .video).first else { throw ClinicalError.encoder }
-            let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-            reader.add(output)
-            guard reader.startReading() else { throw ClinicalError.encoder }
-            while let sample = output.copyNextSampleBuffer() {
-                let pts = CMTimeConvertScale(CMSampleBufferGetPresentationTimeStamp(sample),
-                                             timescale: 1000, method: .roundHalfAwayFromZero).value
-                guard let (frame, host) = sent.removeValue(forKey: pts),
-                      let line = run.videoRow(videoIndex: n, frameIndex: frame, hostMs: host, ptsUs: pts * 1000)
-                else { throw ClinicalError.mapping }
-                ledger.append(line + "\n")
-                n += 1
+        // 以成功写入的顺序生成完整索引。另行核验成片，不因一次读回失败丢弃后续记录。
+        for stamp in sent {
+            guard let line = run.videoRow(videoIndex: n, frameIndex: stamp.frame,
+                                          hostMs: stamp.host, ptsUs: stamp.pts * 1000) else {
+                if issue.isEmpty { issue = "FRAME_JOURNAL" }
+                continue
             }
-            if reader.status != .completed || !sent.isEmpty { issue = "MISSING_FRAME" }
-        } catch { issue = "MP4_INDEX" }
+            ledger.append(line + "\n")
+            n += 1
+        }
+        if issue.isEmpty && !ClinicalVideoClock.verify(url: videoURL, submitted: sent.map({ $0.pts })) {
+            issue = "MP4_TIMING"
+        }
         return (ledger, n)
     }
 
-    func finish(_ run: ClinicalRun, completion: @escaping (Bool) -> Void) {
+    func finish(_ run: ClinicalRun, completion: @escaping (Bool, String) -> Void) {
         do { try eyes.synchronize(); try eyes.close() } catch { issue = "PATCH_CLOSE" }
         let save = { [self] in
             DispatchQueue.global(qos: .userInitiated).async { [self] in
@@ -204,8 +200,8 @@ final class ClinicalArchive {
                     let sums = try files.map { try checksum($0) + "  " + $0.lastPathComponent + "\n" }.joined()
                     try write("SHA256SUMS", sums)
                     let fields = try JSONSerialization.jsonObject(with: Data(status.utf8)) as? [String: Any]
-                    completion(fields?["complete"] as? Bool == true)
-                } catch { completion(false) }
+                    completion(fields?["complete"] as? Bool == true, issue)
+                } catch { completion(false, "STORAGE") }
             }
         }
         if let output = writer, output.status == .writing, !sent.isEmpty {

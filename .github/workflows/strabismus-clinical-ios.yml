@@ -41,6 +41,8 @@ jobs:
           set -euo pipefail
           ./gradlew -p shared :model:jvmTest :domain:jvmTest :screening:jvmTest
           cd experiments/StrabismusLab/clinical/ios
+          swiftc Sources/ClinicalVideoClock.swift Checks/main.swift -o "$RUNNER_TEMP/s1-clock"
+          "$RUNNER_TEMP/s1-clock"
           swiftc -frontend -parse -D CLINICAL_S1 Sources/*.swift ../../ios/Sources/{StrabismusLabCamera,LabStagePreview,LabTheme}.swift
       - name: 安装固定版本的 XcodeGen
         run: |
@@ -74,8 +76,8 @@ jobs:
           test ! -e "$app/_CodeSignature"
           test ! -e "$app/embedded.mobileprovision"
           ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")"
-          test "$ver" = 1.7.0
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 30
+          test "$ver" = 1.7.1
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")" = 31
           test "$(/usr/libexec/PlistBuddy -c 'Print :LabGitCommit' "$app/Info.plist")" = "$GITHUB_SHA"
           test ! -e "$app/hand_landmarker.task"
           for cue in guide near far pose ready blue one two pause; do test -s "$app/s1_$cue.m4a"; done

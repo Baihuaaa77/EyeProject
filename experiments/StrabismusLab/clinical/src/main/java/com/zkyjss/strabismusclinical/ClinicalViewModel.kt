@@ -161,7 +161,7 @@ internal class ClinicalViewModel(app: Application) : AndroidViewModel(app) {
         val token = generation.get()
         val state = mutable.value
         if (!state.active || serial.isShutdown) return
-        if (ms - lastArrival > 8000 || (state.screen == Screen.RUN && ms - state.pressedMs > ClinicalS1.END_MS + 2200)) {
+        if (ms - lastArrival > 8000 || (state.screen == Screen.RUN && ms - state.pressedMs > ClinicalS1.timeoutMs())) {
             interrupt("CAMERA_TIMEOUT")
         } else if (state.screen == Screen.RUN && ms - state.pressedMs < ClinicalS1.END_MS) {
             serial.execute { if (token == generation.get()) active?.display(ms, brightness) }

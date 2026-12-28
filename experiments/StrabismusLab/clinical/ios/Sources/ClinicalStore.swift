@@ -149,7 +149,7 @@ final class ClinicalStore: NSObject, ObservableObject {
                 DispatchQueue.main.async {
                     guard self.page == .guide else { return }
                     self.pressed = now
-                    self.count = 3
+                    self.count = Int(ClinicalS1.shared.countdown(elapsedMs: 0))
                     self.busy = false
                     self.page = .collecting
                     self.cues.begin()
@@ -163,7 +163,7 @@ final class ClinicalStore: NSObject, ObservableObject {
         guard page == .collecting || page == .guide else { return }
         let setting = UIScreen.main.brightness
         if setting < 0.999 { UIScreen.main.brightness = 1 }
-        if now - lastFrame > 8000 || (pressed >= 0 && now - pressed > 13700) {
+        if now - lastFrame > 8000 || (pressed >= 0 && now - pressed > ClinicalS1.shared.timeoutMs()) {
             stop("CAMERA_TIMEOUT")
             return
         }
@@ -236,7 +236,7 @@ final class ClinicalStore: NSObject, ObservableObject {
             self.page = .saving
             self.restoreScreen()
         }
-        let done: (Bool) -> Void = { [weak self] complete in
+        let done: (Bool, String) -> Void = { [weak self] complete, problem in
             DispatchQueue.main.async {
                 guard let self else { return }
                 let old = self.visit.glasses
@@ -248,16 +248,17 @@ final class ClinicalStore: NSObject, ObservableObject {
                 self.pressed = -1
                 self.page = .desk
                 if !complete {
-                    if reason == "STORAGE" { self.message = "无法写入，请检查存储空间" }
-                    else if attempted { self.message = "本条未完成，请重新采集" }
+                    if reason == "STORAGE" || problem == "STORAGE" { self.message = "无法写入，请检查存储空间" }
+                    else if !problem.isEmpty { self.message = "保存核验异常，请保留记录并联系研究人员（\(problem)）" }
+                    else if attempted { self.message = "拍摄中断，请重新采集本条" }
                     else if reason.hasPrefix("CAMERA") { self.message = "相机不可用，请重新打开" }
                 }
                 if attempted && UIApplication.shared.applicationState == .active {
-                    self.cues.saved(self.visit.completed, complete: complete)
+                    self.cues.saved(self.visit.completed, complete: complete, speakResult: problem.isEmpty && reason != "STORAGE")
                 }
                 self.endBackgroundJob()
             }
         }
-        if let file { file.finish(run, completion: done) } else { done(false) }
+        if let file { file.finish(run, completion: done) } else { done(false, "") }
     }
 }

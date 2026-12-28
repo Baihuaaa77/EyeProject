@@ -67,13 +67,33 @@ def inspect_video(video, status, ledger):
           "视频实解时间戳或帧数与帧表不符")
 
 
+def verify_countdown(meta):
+    # 1.7.0 未单列倒计时，实际光码起点仍须由两次单调时钟读数交叉核实。
+    legacy = meta["appVersion"] == "1.7.0"
+    expected = 3000 if legacy else 5000
+    check(meta.get("countdownMs", 3000 if legacy else None) == expected and
+          meta["startHostMs"] - meta["pressedHostMs"] == expected + 500, "倒计时或常亮缓冲与版本不符")
+    return expected
+
+
+def legacy_index(rows, prefix):
+    # 仅复原原编码器采用的相对主机时刻，后续还须与全部实解帧逐一对照。
+    check(len(rows) > len(prefix) == 1, "与旧版首帧索引故障不符")
+    keys = ("sourceTimestampMs", "stage", "exposureSec", "exposureSource", "exposureLocked", "distanceCm")
+    result = [dict(videoFrameIndex=i, engineFrameIndex=r["index"], hostTimeMs=r["timestampMs"],
+                   ptsUs=(r["timestampMs"] - rows[0]["timestampMs"]) * 1000,
+                   **{k: r.get(k) for k in keys}) for i, r in enumerate(rows)]
+    check(result[0] == prefix[0], "首帧与旧版索引不符")
+    return result
+
+
 def verify_protocol(meta, report):
     cfg, plan = report["config"], report["fixedPlan"]
     check(meta["sessionId"] == report["sessionId"] and cfg["subjectId"] == meta["subjectId"]
           and cfg["glassesState"] == meta["glassesLabel"] == ("框架眼镜" if meta["glasses"] == "glasses" else "裸眼")
           and report["platform"] == meta["platform"] and report["deviceModel"] == meta["deviceModel"],
           "记录与报告身份不一致")
-    check(meta["durationMs"] == 8000 and meta["startHostMs"] - meta["pressedHostMs"] == 3500
+    check(meta["durationMs"] == 8000
           and meta["mirrored"] is False and cfg["targetDistanceCm"] == meta["targetDistanceCm"] == 33
           and cfg["distanceToleranceCm"] == meta["distanceToleranceCm"] == 3 and cfg["reactionBufferMs"] == 500
           and cfg["includeNear"] and cfg["nearDurationSec"] == 8 and not cfg["autoStartWhenReady"]
@@ -87,7 +107,7 @@ def verify_protocol(meta, report):
           and "".join(map(str, plan["slots"])) == SLOTS, "中心单灯灯位或码序不符")
 
 
-def inspect(folder, baseline, row, synthetic):
+def inspect(folder, baseline, row, synthetic, output):
     files = fingerprint(folder)
     meta = validate_id(folder, synthetic)
     check("capture_status.json" in files, "缺少归档状态")
@@ -102,6 +122,7 @@ def inspect(folder, baseline, row, synthetic):
                exposureLockedRatio=baseline["exposure_locked_ratio"])
     report = read_obj(folder/"session_summary.json")
     verify_protocol(meta, report)
+    row["countdownMs"] = verify_countdown(meta)
     row.update(termination=report.get("terminationReason"), width=report["sourceWidth"], height=report["sourceHeight"],
                videoWidth=status["videoWidth"], videoHeight=status["videoHeight"], medianFps=report["medianFps"])
     check(status["sessionStatus"] == report["sessionStatus"], "归档状态与会话状态不同")
@@ -124,6 +145,11 @@ def inspect(folder, baseline, row, synthetic):
                   "CSV 与记录未对齐")
     check(len(rows) == status["engineFrames"] == status["patchRows"] and len(video) == status["videoFrames"],
           "记录与归档计数不同")
+    recovered = (meta["platform"] == "iOS" and meta["appVersion"] == "1.7.0"
+                 and status["storageIssue"] == "MP4_INDEX" and status["fullDuration"]
+                 and status["sessionStatus"] == "COMPLETED" and not status["complete"])
+    if recovered:
+        video = legacy_index(rows, video)
     previous = -1
     aligned = []
     camera_rows = []
@@ -155,10 +181,10 @@ def inspect(folder, baseline, row, synthetic):
                medianCaptureLatencyMs=statistics.median(aligned) if aligned else None)
     if video:
         inspect_video(folder/"original.mp4", status, video)
-    if not status["complete"]:
+    if not status["complete"] and not recovered:
         row.update(archive="INCOMPLETE", reason="中断或未完整保存")
         return
-    check(set(files) == FILENAMES - {"SHA256SUMS"} and status["fullDuration"] and not status["storageIssue"]
+    check(set(files) == FILENAMES - {"SHA256SUMS"} and status["fullDuration"] and (recovered or not status["storageIssue"])
           and status["sessionStatus"] == "COMPLETED" and len(video) == len(rows) > 0, "完成声明与实存文件冲突")
     attempts = report["attempts"]
     check(len(attempts) == 1 and attempts[0]["stage"] == "NEAR_FIXATION"
@@ -176,7 +202,14 @@ def inspect(folder, baseline, row, synthetic):
             check(event["activeLightOffsetXMm"] == meta["fixationXMm"]
                   and event["activeLightOffsetYMm"] == 47, "实发灯位与中心不符")
         seen.add(chip)
-    row.update(archive="COMPLETE", shownChips=len(seen), brightChips=sum(int(SLOTS[c]) for c in seen),
+    if recovered:
+        dest = output/"recovered"/folder.name
+        dest.mkdir(parents=True)
+        with (dest/"video_frames.jsonl").open("x", encoding="utf-8") as stream:
+            for record in video:
+                stream.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
+        row["recoveredFrames"] = len(video)
+    row.update(archive="RECOVERED_INDEX" if recovered else "COMPLETE", shownChips=len(seen), brightChips=sum(int(SLOTS[c]) for c in seen),
                spanMs=rows[-1]["timestampMs"]-rows[0]["timestampMs"],
                maxGapMs=max((b["timestampMs"]-a["timestampMs"] for a, b in zip(rows, rows[1:])), default=0),
                exposureSource=" ".join(sorted(set(f.get("exposureSource") or "" for f in rows))),
@@ -236,7 +269,8 @@ def pair_rows(rows):
 
 
 def stats(rows, pairs):
-    result = dict(attempts=len(rows), complete=sum(r["archive"] == "COMPLETE" for r in rows),
+    result = dict(attempts=len(rows), recovered=sum(r["archive"] == "RECOVERED_INDEX" for r in rows),
+                  complete=sum(r["archive"] == "COMPLETE" for r in rows),
                   replayed=sum(r["replayed"] for r in rows), usable=sum(r["usable"] for r in rows),
                   subjects=len(pairs), completePairs=sum(p["completePair"] for p in pairs),
                   firstUsable=sum(p["usable1"] for p in pairs), bothUsable=sum(p["bothUsable"] for p in pairs),
@@ -263,7 +297,7 @@ def process(root, out, synthetic):
                    archive="INVALID", replayed=False, usable=False, reason="ARCHIVE_ERROR")
         rows.append(row)
         try:
-            previous = inspect(folder, snapshots[folder.name], row, synthetic)
+            previous = inspect(folder, snapshots[folder.name], row, synthetic, out)
             if previous is not None:
                 originals[folder.name] = previous
                 batch.append((folder, out/"review"/(folder.name+".json")))
@@ -331,6 +365,8 @@ def main():
     total = process(root, out, synthetic)["total"]
     print("尝试 %d 条，档案完整 %d 条，复算 %d 条，双条均可用 %d/%d 例" %
           (total["attempts"], total["complete"], total["replayed"], total["bothUsable"], total["subjects"]))
+    if total["recovered"]:
+        print("已单独恢复 %d 条旧版视频索引，保留原状态，不计入完成配对" % total["recovered"])
     if total["noCameraClock"]:
         print("有 %d 条记录无一帧可匹配相机时钟，请核查设备时基和视频帧表" % total["noCameraClock"])
     # 单纯光学拒判与现场中断是研究记录。整条相机时钟丢失应明确提示技术复核。

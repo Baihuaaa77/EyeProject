@@ -80,10 +80,11 @@ final class ClinicalCues {
     }
     func startLight() { sound("eye_start", 0.3) }
 
-    func saved(_ count: Int, complete: Bool) {
+    func saved(_ count: Int, complete: Bool, speakResult: Bool) {
         hush()
         UINotificationFeedbackGenerator().notificationOccurred(complete ? .success : .warning)
         sound(complete ? "eye_complete" : "eye_warning", 0.4)
+        guard speakResult else { return }
         let item = DispatchWorkItem { [weak self] in self?.speak(complete ? (count == 2 ? "two" : "one") : "pause") }
         pending = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: item)

@@ -148,7 +148,7 @@ class ClinicalActivity : ComponentActivity() {
                 Screen.GUIDE, Screen.RUN -> {
                     var elapsed by remember(state.pressedMs) { mutableLongStateOf(-1L) }
                     LaunchedEffect(state.pressedMs) {
-                        var lastNumber = 3
+                        var lastNumber = ClinicalS1.countdown(0L)
                         var locked = false
                         while (true) {
                             withFrameNanos {

@@ -9,7 +9,7 @@ import kotlin.math.roundToInt
 /** 临床 S1 固定协议。手机页和实际记录使用同一个单调时钟原点。 */
 object ClinicalS1 {
     const val PROTOCOL = "S1-33-CENTER-8-V1"
-    const val COUNTDOWN_MS = 3000L
+    const val COUNTDOWN_MS = 5000L
     const val BUFFER_MS = 500L
     const val LIGHT_MS = 8000L
     const val END_MS = COUNTDOWN_MS + BUFFER_MS + LIGHT_MS
@@ -36,7 +36,7 @@ object ClinicalS1 {
 
     fun countdown(elapsedMs: Long): Int = when {
         elapsedMs < 0L || elapsedMs >= COUNTDOWN_MS -> 0
-        else -> 3 - (elapsedMs / 1000L).toInt()
+        else -> ((COUNTDOWN_MS - elapsedMs + 999L) / 1000L).toInt()
     }
 
     /** 绘制线程只查冻结灯序，不等待相机线程的末帧分析。引导和反应缓冲常亮。 */
@@ -46,6 +46,8 @@ object ClinicalS1 {
         if (relative >= LIGHT_MS) return false
         return plan.slot((relative / plan.chipMs).toInt()) == 1
     }
+
+    fun timeoutMs(): Long = END_MS + 2200L
 
     fun progress(elapsedMs: Long): Float =
         ((elapsedMs - COUNTDOWN_MS - BUFFER_MS).toFloat() / LIGHT_MS).coerceIn(0f, 1f)
@@ -207,6 +209,7 @@ class ClinicalRun(
         put("gitCommit", revision)
         put("pressedAtEpochMs", epochMs)
         put("pressedHostMs", pressedMs)
+        put("countdownMs", ClinicalS1.COUNTDOWN_MS)
         put("startHostMs", pressedMs + ClinicalS1.COUNTDOWN_MS + ClinicalS1.BUFFER_MS)
         put("durationMs", ClinicalS1.LIGHT_MS)
         put("mirrored", false)

@@ -6,7 +6,7 @@ import zipfile
 from pathlib import Path
 
 from clinical_import import PROTOCOL, commit_batch, fingerprint, sha256, stage_zip
-from clinical_s1 import AXES, pair_rows, review
+from clinical_s1 import AXES, pair_rows, review, verify_countdown, legacy_index
 
 SAMPLE = "S1-A123-0001_33cm_glasses_1777000000000"
 
@@ -29,6 +29,24 @@ class ArchiveTests(unittest.TestCase):
         if seal:
             (folder/"SHA256SUMS").write_text(sha256(meta)+"  dataset_meta.json\n", encoding="utf-8")
         return work
+
+    def test_versioned_countdown(self):
+        old = dict(appVersion="1.7.0", pressedHostMs=1000, startHostMs=4500)
+        self.assertEqual(verify_countdown(old), 3000)
+        new = dict(old, appVersion="1.7.1", countdownMs=5000, startHostMs=6500)
+        self.assertEqual(verify_countdown(new), 5000)
+        for wrong in (dict(new, startHostMs=4500), dict(old, countdownMs=5000), dict(old, appVersion="1.7.1")):
+            with self.assertRaises(ValueError):
+                verify_countdown(wrong)
+
+    def test_repair_preserves_irregular_clock(self):
+        rows = [dict(index=i+1, timestampMs=t) for i, t in enumerate((200, 238, 299, 384))]
+        first = dict(videoFrameIndex=0, engineFrameIndex=1, hostTimeMs=200, ptsUs=0, sourceTimestampMs=None,
+                     stage=None, exposureSec=None, exposureSource=None, exposureLocked=None, distanceCm=None)
+        self.assertEqual([e["ptsUs"] for e in legacy_index(rows, [first])], [0, 38000, 99000, 184000])
+        for prefix in ([], [dict(first, ptsUs=10)], [first, first]):
+            with self.assertRaises(ValueError):
+                legacy_index(rows, prefix)
 
     def test_duplicate_and_conflict(self):
         actual = commit_batch(self.create("first"), self.root, True)
