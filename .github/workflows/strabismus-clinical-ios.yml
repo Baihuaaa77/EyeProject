@@ -1,4 +1,4 @@
-name: 眼位采集 · 临床 S1 iOS IPA
+name: 眼位采集 · 临床 S1 双端安装包
 on:
   workflow_dispatch:
     inputs:
@@ -11,11 +11,12 @@ on:
       - "codex/strabismus-clinical-1-7"
 permissions:
   contents: read
-concurrency:
-  group: strabismus-clinical-linked-ios-${{ github.ref }}
-  cancel-in-progress: true
+# 每个平台分别排队。Mac 节点回收较慢时，安卓仍可独立产出。
 jobs:
   android:
+    concurrency:
+      group: clinical-android-${{ github.ref }}
+      cancel-in-progress: true
     name: 构建临床版安卓 arm64 安装包（签名留在本地）
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -35,6 +36,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   unsigned-ipa:
+    concurrency:
+      group: clinical-iphone-${{ github.ref }}
+      cancel-in-progress: true
     name: 构建并核验未签名真机 IPA
     # 推送走 Intel Mac 队列，手动构建可切换主机。两者均构建 arm64 真机包。
     runs-on: ${{ (github.event_name == 'push' || inputs.use_intel) && 'macos-26-intel' || 'macos-26' }}
