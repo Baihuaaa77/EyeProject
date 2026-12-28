@@ -17,6 +17,8 @@ final class ScreeningBridgeTests: XCTestCase {
     }
 
     func testFeedbackSoundsAreBundledWithTheApp() throws {
+        let music = try XCTUnwrap(Bundle.main.url(forResource: "eye_sprout", withExtension: "mp3"), "缺少干眼浇水伴奏")
+        XCTAssertGreaterThan(try Data(contentsOf: music).count, 0)
         for sound in ["eye_start", "eye_answer", "eye_phase", "eye_target", "eye_warning", "eye_tick", "eye_complete"] {
             let url = try XCTUnwrap(Bundle.main.url(forResource: sound, withExtension: "wav"), "缺少提示音：\(sound)")
             let data = try Data(contentsOf: url)
@@ -26,7 +28,10 @@ final class ScreeningBridgeTests: XCTestCase {
         }
     }
     func testAllThreeTasksUseTheSharedProfileAndCommands() {
-        let controller = MobileScreeningController(systemEvent: { _ in }, recordSaved: { _, _ in })
+        let controller = MobileScreeningController(
+            systemEvent: { _ in }, recordSaved: { _, _ in },
+            checkpointSaved: { _, _ in }, checkpointCleared: { _ in }
+        )
         controller.configureDisplay(widthPixels: 1170, heightPixels: 2532, pixelsPerMm: 18)
         for kind in ["DRY_EYE", "PRESBYOPIA", "STRABISMUS"] {
             controller.selectTest(name: kind)
