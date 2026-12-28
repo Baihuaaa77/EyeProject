@@ -2,5 +2,11 @@ platform :ios, '16.0'
 use_frameworks! :linkage => :static
 
 target 'StrabismusClinical' do
-  pod 'MediaPipeTasksVision', '1.0.0'
+  if ENV['S1_SPEC_DIR']
+    %w[MediaPipeTasksCommon MediaPipeTasksVision].each do |name|
+      pod name, :podspec => File.join(ENV.fetch('S1_SPEC_DIR'), "#{name}.podspec.json")
+    end
+  else
+    pod 'MediaPipeTasksVision', '1.0.0'
+  end
 end
