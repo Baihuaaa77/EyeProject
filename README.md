@@ -11,7 +11,9 @@ Android 用 Compose，iOS 用 SwiftUI。干眼、老视、眼位（斜视）、�
 | 正常版 | `master` | Android 包名 `com.zkyjss.eyeproject`，iOS 标识 `com.zkyjss.eyeproject.ios` |
 | 游戏版 | `feat/gamified-screenings` | 两端标识均在正常版末尾加 `.game`。正式自测有独立场景与交互 |
 | 独立斜视研究 | `feat/strabismus-lab-ios` | 读该树 `experiments/StrabismusLab/AGENTS.md` 与当前计划。该树主 App 的双端标识混用，交付请进入对应产品树 |
-| 眼位移植实验 | `codex/strabismus-lab-main` | 用于核对早期移植，当前产品行为以对应产品树为准 |
+| 独立临床采集 | `codex/strabismus-clinical-1-7` | 眼位采集双端、医生操作与临床复算 |
+
+[工作树位置、版本标签和归档恢复](docs/WORKTREES.md)
 
 两版都有护眼操和无相机试玩。判断版本看分支、[Android 配置](app/build.gradle.kts)和 [iOS 配置](iosApp/project.yml)。跨版修复先运行 `git diff --stat master feat/gamified-screenings -- feature/services shared/screening iosApp`，留意各版干眼协议和平台接线。该命令只比较提交，未提交改动在各树单独检查。
 

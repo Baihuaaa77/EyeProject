@@ -2,7 +2,7 @@ name: 屏幕注视追踪 iOS IPA
 on:
   workflow_dispatch:
   push:
-    branches: [master, codex/gaze-lab-ios, codex/gaze-lab-model-switches]
+    branches: [master]
     paths:
       - '.github/workflows/gaze-lab-ios.yml'
       - 'experiments/GazeLab/ios/**'
