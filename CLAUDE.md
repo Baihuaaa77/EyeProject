@@ -1,6 +1,6 @@
 # EyeProject 协作约定
 
-用中文交流、写注释和文档。改动前先确认目标工作树。运行 `python scripts/workspace.py` 或 `git worktree list`，在目标目录按路径核对改动，例如 `git status -sb -- feature/services`。**正常版用 `master`，游戏版用 `feat/gamified-screenings`，独立斜视研究用 `feat/strabismus-lab-ios`**。工作树共享 Git 历史，各自有独立文件。本机根 `build/` 含活动工作树和备份，实验 `build/` 含证据，禁止整目录清空。
+用中文交流、写注释和文档。改动前先确认目标工作树。运行 `python scripts/workspace.py` 或 `git worktree list`，在目标目录按路径核对改动，例如 `git status -sb -- feature/services`。**正常版用 `master`，游戏版用 `feat/gamified-screenings`，独立斜视研究用 `feat/strabismus-lab-ios`**。四个长期分支的分工和历史标签见[工作树与版本管理](docs/WORKTREES.md)。科研树维护实验，医院采集只在 `codex/strabismus-clinical-1-7` 发布。跨树按提交同步，禁止覆盖整棵目录。工作树共享 Git 历史，各自有独立文件。本机根 `build/` 含活动工作树和备份，实验 `build/` 含证据，禁止整目录清空。
 
 ## 只读任务相关内容
 

@@ -10,7 +10,7 @@ ROLES = {
     "master": "正常版",
     "feat/gamified-screenings": "游戏版",
     "feat/strabismus-lab-ios": "独立斜视研究",
-    "codex/strabismus-lab-main": "眼位移植实验",
+    "codex/strabismus-clinical-1-7": "独立临床采集",
 }
 
 
@@ -32,7 +32,7 @@ def main():
     if result.returncode:
         return result.returncode
 
-    lines = []
+    lines = ["与本地记录的上游比较，未联网刷新。"]
     for record in result.stdout.decode("utf-8").strip("\0").split("\0\0"):
         # Git 用空字符分隔字段，目录名可含空格和中文。
         fields = {}
@@ -46,6 +46,16 @@ def main():
         role = ROLES.get(branch, "其他分支" if branch else "分离头指针")
         missing = "prunable" in fields or not (path / ".git").exists()
         status = "目录不可用" if missing else worktree_status(path)
+        if not missing and branch:
+            count = subprocess.run(
+                ["git", "--no-optional-locks", "rev-list", "--left-right", "--count", "HEAD...@{upstream}"],
+                cwd=path, capture_output=True, text=True,
+            )
+            if count.returncode:
+                status += " · 无法比较上游"
+            else:
+                ahead, behind = count.stdout.split()
+                status += f" · 领先 {ahead} / 落后 {behind}" if (ahead, behind) != ("0", "0") else " · 已对齐"
         marker = "当前" if path == ROOT else "    "
         lines.append(f"{marker}  {role}  {branch}  {fields.get('HEAD', '')[:8]}  {status}\n      {path}")
     sys.stdout.buffer.write(("\n".join(lines) + "\n").encode("utf-8"))

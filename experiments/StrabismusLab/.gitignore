@@ -1,0 +1,18 @@
+# 研究源代码和实验日志按路径提交。样本、生成物和文献副本仅本机保存。
+/output/
+/tmp/
+/RelatedWork/
+/analysis/results/
+/simulation/blender/output*/
+/simulation/blender/assets/mpfb_heads/*.blend*
+/Benchtop_Experiments/**/*.blend*
+/Benchtop_Experiments/**/*.png
+/Benchtop_Experiments/**/*.stl
+/Benchtop_Experiments/**/*.zip
+/Benchtop_Experiments/**/*.pdf
+/Benchtop_Experiments/**/*.svg
+/Benchtop_Experiments/**/head_v2/*.csv
+/Benchtop_Experiments/**/head_v2/*.json
+/Benchtop_Experiments/**/validation/*.json
+/docs/*.pptx
+/docs/采集排程/*.pdf

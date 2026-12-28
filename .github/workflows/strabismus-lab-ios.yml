@@ -8,8 +8,7 @@ on:
         default: false
   push:
     branches:
-      - master
-      - "feat/strabismus-lab*"
+      - "feat/strabismus-lab-ios"
     paths:
       - ".github/workflows/strabismus-lab-ios.yml"
       - "experiments/StrabismusLab/ios/**"
