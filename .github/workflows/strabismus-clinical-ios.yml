@@ -5,7 +5,7 @@ on:
       use_intel:
         description: 使用 Intel Mac 编译 iPhone 真机包，关闭后使用 Apple 芯片构建机
         type: boolean
-        default: false
+        default: true
   push:
     branches:
       - "codex/strabismus-clinical-1-7"
@@ -17,8 +17,8 @@ concurrency:
 jobs:
   unsigned-ipa:
     name: 构建并核验未签名真机 IPA
-    # 临床分支推送走 Apple 芯片队列。手动构建可切换主机。
-    runs-on: ${{ (github.event_name == 'push' || !inputs.use_intel) && 'macos-26' || 'macos-26-intel' }}
+    # 推送走 Intel Mac 队列，手动构建可切换主机。两者均构建 arm64 真机包。
+    runs-on: ${{ (github.event_name == 'push' || inputs.use_intel) && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
