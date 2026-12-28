@@ -52,6 +52,7 @@ internal const val ALIGNMENT_PREVIEW_ASPECT = 7f / 6f
 // 轮廓以 40 cm 的正面取景为基准。眼位准备时放大头部，并等比加高取景框。
 private const val EYE_POSITION_SCALE = 40f / StrabismusProtocol.DISTANCE_CM
 internal const val EYE_POSITION_PREVIEW_ASPECT = ALIGNMENT_PREVIEW_ASPECT / EYE_POSITION_SCALE
+internal fun previewScale(targetCm: Float) = (40f / targetCm).coerceIn(1f, 1.3f)
 private val previewMaxWidth = 420.dp
 
 /** 短屏先收紧上方插图，保留头肩画面与测距提示。 */
@@ -78,6 +79,7 @@ internal fun HeadAlignmentGuide(
     yawLimit: Float = 20f,
     pitchLimit: Float = 20f,
     eyePositionReady: Boolean? = null,
+    targetCm: Float = 40f,
 ) {
     val colors = LocalEyeColors.current
     val typography = LocalEyeTypography.current
@@ -87,7 +89,7 @@ internal fun HeadAlignmentGuide(
     val poseOk = abs(yawDeg ?: 0f) <= yawLimit && abs(pitchDeg ?: 0f) <= pitchLimit && abs(rollDeg ?: 0f) <= 18f
     val frame by alignmentPreview(cameraController)
     val eyePosition = eyePositionReady != null
-    val aspect = if (eyePosition) EYE_POSITION_PREVIEW_ASPECT else ALIGNMENT_PREVIEW_ASPECT
+    val aspect = if (eyePosition) EYE_POSITION_PREVIEW_ASPECT else ALIGNMENT_PREVIEW_ASPECT / previewScale(targetCm)
     val aligned = frame != null && centered && poseOk && coverReady && eyePositionReady != false
     val outlineColor by animateColorAsState(
         targetValue = if (aligned) colors.testReady else colors.white,
@@ -113,7 +115,7 @@ internal fun HeadAlignmentGuide(
             }
 
             Box(Modifier.fillMaxSize().drawWithCache {
-                val outline = headAndShoulders(size, eyePosition)
+                val outline = headAndShoulders(size, eyePosition, targetCm)
                 val outside = Path().apply {
                     fillType = PathFillType.EvenOdd
                     addRect(Rect(Offset.Zero, size))
@@ -144,12 +146,12 @@ internal fun HeadAlignmentGuide(
 }
 
 /** 前摄按宽度铺满并居中裁切。以 40 cm 取景为参考，头部约占画面宽度的一半，眼睛略高于中线。 */
-internal fun headAndShoulders(size: Size, eyePosition: Boolean = false): Path = Path().apply {
+internal fun headAndShoulders(size: Size, eyePosition: Boolean = false, targetCm: Float = 40f): Path = Path().apply {
     val w = size.width
     val h = size.height
     val cx = w / 2f
     // 肩线在靠近手机时仍保留边距，头部和颈部按取景比例放大。
-    val scale = if (eyePosition) EYE_POSITION_SCALE else 1f
+    val scale = if (eyePosition) EYE_POSITION_SCALE else previewScale(targetCm)
     fun x(offset: Float) = cx + (offset * scale).coerceIn(-0.47f, 0.47f) * w
     fun curve(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) =
         cubicTo(x(x1), y1 * h, x(x2), y2 * h, x(x3), y3 * h)

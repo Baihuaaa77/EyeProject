@@ -376,6 +376,7 @@ class MobileScreeningController(
                 put("gestureProgress",s.gestureFeedback.progress.toDouble())
                 put("gestureNeedsRelease",s.gestureFeedback.needsRelease)
                 put("naturalSeconds",s.naturalSeconds); put("afterRest",s.afterRest); put("canExtend",s.canExtend); put("canRest",s.canRestRetest); put("progress",s.progressFraction)
+                put("playWateringMusic", s.playWateringMusic)
                 put("phase1BlinkCount", s.phase1BlinkCount)
                 put("phase2BlinkCount", s.phase2BlinkCount)
                 put("trialCount", s.trialCount)

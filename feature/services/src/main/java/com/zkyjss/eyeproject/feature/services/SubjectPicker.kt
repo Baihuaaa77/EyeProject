@@ -129,18 +129,19 @@ internal fun SubjectPicker(
 internal fun PreTestQuestions(kind: String, subjectId: String, initial: Map<String, String> = emptyMap(), onConfirm: (Map<String, String>) -> Unit) {
     val colors = LocalEyeColors.current
     val typography = LocalEyeTypography.current
+    val grid = kind == "DRY_EYE"
     var answers by remember(subjectId) { mutableStateOf(initial) }
     val requester = remember { BringIntoViewRequester() }
     Column(
-        Modifier.fillMaxWidth().bringIntoViewRequester(requester).eyeGlass(colors, EyeShapes.panel).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        Modifier.fillMaxWidth().bringIntoViewRequester(requester).eyeGlass(colors, EyeShapes.panel).padding(if (grid) 12.dp else 20.dp),
+        verticalArrangement = Arrangement.spacedBy(if (grid) 12.dp else 16.dp),
     ) {
-        EyeText("这次的情况", style = typography.title, color = colors.textPrimary)
+        EyeText("这次的情况", style = if (grid) typography.subtitle else typography.title, color = colors.textPrimary)
         PreTestCheck.visible(kind, answers).forEach { question ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                EyeText(question.title + if (question.multiple) "（可多选）" else "", style = typography.subtitle, color = colors.textPrimary)
+                EyeText(question.title + if (question.multiple) "（可多选）" else "", style = if (grid) typography.body else typography.subtitle, color = colors.textPrimary)
                 EyeChoiceList(question.options.orEmpty(), answers[question.key].orEmpty(), question.multiple,
-                    { value -> answers = answers + (question.key to value) }, question.hints, question.exclusive)
+                    { value -> answers = answers + (question.key to value) }, question.hints, question.exclusive, grid = grid)
             }
         }
         EyeButton("开始测试", EyeButtonRole.PRIMARY, { onConfirm(PreTestCheck.clean(kind, answers)) }, Modifier.fillMaxWidth(),

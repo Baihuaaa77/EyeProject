@@ -1,7 +1,7 @@
 package com.zkyjss.eyeproject.feature.services
 
 /**
- * 干眼流程阶段：问卷 → 准备（40 cm 门禁）→ 练习说明 → 练习 → 正式说明 → 倒计时 →
+ * 干眼流程阶段：问卷 → 准备（35 cm 门禁）→ 练习说明 → 练习 → 正式说明 → 倒计时 →
  * 自然眨眼 → 手动确认 → 持续睁眼 → 结果。可选闭眼休息后复测，计时参数见 [DryEyeProtocol]。
  */
 enum class DryEyePhase { Profile, Setup, PracticeGuide, Practice, FormalGuide, Countdown, Natural, OpenCue, Open, Rest, Result }
@@ -40,7 +40,7 @@ data class DryEyeTestUiState(
     val lux: Float? = null,
     val qualityWarning: String? = null,
     /**
-     * 测试中出现异常（看不到双眼、距离超出 40±5 cm）持续片刻即暂停：计时停止、不出题，弹窗说明原因；
+     * 测试中出现异常（看不到双眼、距离超出 35±5 cm）持续片刻即暂停：计时停止、不出题，弹窗说明原因；
      * 恢复正常（[gateReady]）后由用户点「继续」接着计时与作答（专家确认的方案二）。
      */
     val paused: Boolean = false,
@@ -51,6 +51,7 @@ data class DryEyeTestUiState(
     val direction: Int = 0,
     val level: Float = DryEyeProtocol.LEVELS[DryEyeProtocol.START_LEVEL_INDEX],
     val optotypePx: Float = 0f,
+    val wateredThisStage: Boolean = false,
     val lastAnswerCorrect: Boolean? = null,
     val gestureFeedback: GestureFeedback = GestureFeedback(),
     // 数据
@@ -71,6 +72,10 @@ data class DryEyeTestUiState(
     val saveError: String? = null,
     val error: String? = null,
 ) {
+    /** 本段首次浇水后开始伴奏，转段、暂停和离开作答场景时静音。 */
+    val playWateringMusic: Boolean get() = wateredThisStage && !paused &&
+        (phase == DryEyePhase.Practice || phase == DryEyePhase.Natural || phase == DryEyePhase.Open)
+
     /** 临界或中风险的标准时长结果才可延长自然眨眼；两端按钮与引擎共用同一判定。 */
     val canExtend: Boolean get() = phase == DryEyePhase.Result && report?.valid == true &&
         (report.borderline || report.riskLevel == ScreeningRiskLevel.MEDIUM ||

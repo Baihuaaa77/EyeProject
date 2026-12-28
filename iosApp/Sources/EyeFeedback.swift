@@ -135,7 +135,28 @@ final class EyeFeedback: ObservableObject {
         } catch { fallback.impactOccurred(); fallback.prepare() }
     }
 
+    // 独立于作答短音，连续浇水不重置播放位置，转段后留给语音提示。
+    private var wateringPlayer: AVAudioPlayer?
+    private var wateringActive = false
+    func setWateringMusic(_ requested: Bool) {
+        let active = requested && soundEnabled && soundVolume > 0
+        guard active != wateringActive else { return }
+        wateringActive = active
+        guard active else {
+            wateringPlayer?.stop()
+            wateringPlayer = nil
+            return
+        }
+        guard let url = Bundle.main.url(forResource: "eye_sprout", withExtension: "mp3"),
+              let music = try? AVAudioPlayer(contentsOf: url) else { return }
+        music.volume = Float(0.22 * min(1, soundVolume))
+        music.numberOfLoops = -1
+        wateringPlayer = music
+        music.play()
+    }
+
     func stop() {
+        setWateringMusic(false)
         players.values.forEach { $0.stop() }
         engine?.stop(completionHandler: nil)
     }

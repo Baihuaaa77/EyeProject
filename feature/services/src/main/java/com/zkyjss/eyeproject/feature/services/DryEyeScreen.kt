@@ -92,7 +92,7 @@ import com.zkyjss.eyeproject.core.ui.component.EyeDisclosure
 import com.zkyjss.eyeproject.core.ui.component.EyeText
 
 /**
- * 干眼自测页：问卷 → 40 cm 准备 → 视标练习 → 自然眨眼 → 手动确认 → 持续睁眼（全程辨认视标）→ 结果。
+ * 干眼自测页：问卷 → 35 cm 准备 → 视标练习 → 自然眨眼 → 手动确认 → 持续睁眼（全程辨认视标）→ 结果。
  * 结果页可延长测试或闭眼休息 1 分钟后复测。
  */
 @Composable
@@ -118,6 +118,10 @@ fun DryEyeScreen(
     DisposableEffect(viewModel) { onDispose { viewModel.setHelpPresented(false) } }
     if (helpOpen) TestHelpDialog(dryEyeHelp(state), closeHelp)
 
+    WateringMusicEffect(
+        active = state.playWateringMusic && settings.soundEnabled && !settingsOpen && !helpOpen && !exitConfirmationOpen,
+        volume = settings.soundVolume,
+    )
     TestFeedbackEffect(settings, voice, settingsOpen || helpOpen, viewModel::feedbackCues)
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (it) viewModel.startMonitoring(lifecycleOwner) else viewModel.permissionDenied()
@@ -142,7 +146,7 @@ fun DryEyeScreen(
     // 与共用反馈门控一致：倒计时期间同样要求固定距离，光边和语音不能缺席。
     val distanceMatters = state.phase in setOf(DryEyePhase.Setup, DryEyePhase.FormalGuide, DryEyePhase.Countdown,
         DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open)
-    // 干眼 40cm 浇水挑战：练习、自然眨眼与持续睁眼全阶段兼容点击、语音与手势三种作答方式
+    // 干眼 35cm 浇水挑战：练习、自然眨眼与持续睁眼全阶段兼容点击、语音与手势三种作答方式
     val gestureActive = settings.gestureAnswersEnabled && !settingsOpen && !helpOpen && !exitConfirmationOpen && !state.paused &&
         state.phase in setOf(DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open)
     DisposableEffect(viewModel, gestureActive) {
@@ -286,7 +290,7 @@ fun DryEyeScreen(
 
 internal val guideCueDryEyePractice = ScreeningInstructions.practiceCue
 
-/** 准备页：小芽浇水挑战视觉 + 前置镜像摄像头对准视窗 + 40 cm 实时距离校准 + 开始测试门禁。 */
+/** 准备页：小芽浇水挑战视觉 + 前置镜像摄像头对准视窗 + 35 cm 实时距离校准 + 开始测试门禁。 */
 @Composable
 internal fun SetupGate(
     state: DryEyeTestUiState,
@@ -296,7 +300,8 @@ internal fun SetupGate(
     val typography = LocalEyeTypography.current
     SproutSetupCard(
         // 为测距条和上下间距留出位置。
-        modifier = Modifier.heightIn(max = alignmentArtworkHeight(reserved = 80.dp, minimum = 136.dp)),
+        modifier = Modifier.heightIn(max = alignmentArtworkHeight(reserved = 80.dp, minimum = 136.dp,
+            aspect = ALIGNMENT_PREVIEW_ASPECT / previewScale(DryEyeProtocol.TARGET_DISTANCE_CM))),
         title = "戴眼镜",
         distanceCm = state.distanceCm,
         targetCm = DryEyeProtocol.TARGET_DISTANCE_CM,
@@ -311,6 +316,7 @@ internal fun SetupGate(
         pitchDeg = state.headPitchDeg,
         rollDeg = state.headRollDeg,
         cameraController = cameraController,
+        targetCm = DryEyeProtocol.TARGET_DISTANCE_CM,
     )
     DistanceBanner(distanceStatus(state.distanceCm, state.faceDetected, DryEyeProtocol.TARGET_DISTANCE_CM, DryEyeProtocol.DISTANCE_TOLERANCE_CM), compact = true)
     state.error?.let { EyeText(it, style = typography.body, color = colors.danger) }
@@ -325,7 +331,7 @@ private fun NoticeCard(text: String) {
     )
 }
 
-/** 正式说明：两段 40 cm 浇水挑战由用户确认转段，先讲清楚再开始。 */
+/** 正式说明：两段 35 cm 浇水挑战由用户确认转段，先讲清楚再开始。 */
 @Composable
 private fun FormalGuideContent(state: DryEyeTestUiState) {
     val colors = LocalEyeColors.current
@@ -333,7 +339,7 @@ private fun FormalGuideContent(state: DryEyeTestUiState) {
     DistanceBanner(distanceStatus(state.distanceCm, state.faceDetected, DryEyeProtocol.TARGET_DISTANCE_CM, DryEyeProtocol.DISTANCE_TOLERANCE_CM), compact = true)
     TestGuide(
         GuideMotion.BLINK,
-        "40cm 浇水挑战 · ${state.naturalSeconds} 秒 + ${DryEyeProtocol.OPEN_SECONDS} 秒",
+        "${DryEyeProtocol.TARGET_DISTANCE_CM.toInt()}cm 浇水挑战 · ${state.naturalSeconds} 秒 + ${DryEyeProtocol.OPEN_SECONDS} 秒",
         ScreeningInstructions.formalCue(state.naturalSeconds),
     )
     state.error?.let { EyeText(it, style = LocalEyeTypography.current.body, color = colors.danger) }
@@ -396,9 +402,9 @@ internal fun TrialContent(state: DryEyeTestUiState, voiceEnabled: Boolean = true
         else -> "自然眨眼"
     }
     val headline = when (state.phase) {
-        DryEyePhase.Practice -> "热身练习 · 40cm 看清 E 字"
-        DryEyePhase.Open -> "稳住睁眼 · 40cm 看清 E 字"
-        else -> "第一关 | 40cm 看清 E 字"
+        DryEyePhase.Practice -> "热身练习 · ${DryEyeProtocol.TARGET_DISTANCE_CM.toInt()}cm 看清 E 字"
+        DryEyePhase.Open -> "稳住睁眼 · ${DryEyeProtocol.TARGET_DISTANCE_CM.toInt()}cm 看清 E 字"
+        else -> "第一关 | ${DryEyeProtocol.TARGET_DISTANCE_CM.toInt()}cm 看清 E 字"
     }
     val blinkCount = if (state.phase == DryEyePhase.Open) state.phase2BlinkCount else state.phase1BlinkCount
     val size = with(LocalDensity.current) { state.optotypePx.toDp() }
@@ -421,7 +427,8 @@ internal fun TrialContent(state: DryEyeTestUiState, voiceEnabled: Boolean = true
                 direction = state.direction,
                 size = size,
                 visible = state.trialVisible,
-                stageBadge = if (state.gateReady) "40cm 保持稳定" else "40cm 校准中",
+                stageBadge = if (state.gateReady) "${DryEyeProtocol.TARGET_DISTANCE_CM.toInt()}cm 保持稳定" else "${DryEyeProtocol.TARGET_DISTANCE_CM.toInt()}cm 校准中",
+                targetDistanceCm = DryEyeProtocol.TARGET_DISTANCE_CM,
                 distanceInRange = state.gateReady,
                 stageHeadline = headline,
                 correctCount = state.correctCount,

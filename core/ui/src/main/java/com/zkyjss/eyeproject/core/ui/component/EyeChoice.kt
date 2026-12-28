@@ -50,13 +50,14 @@ fun EyeChoiceList(
     hints: Map<String, String> = emptyMap(),
     exclusive: Set<String> = emptySet(),
     compact: Boolean = false,
+    grid: Boolean = false,
 ) {
     val haptics = rememberEyeHaptics()
     val stored = "、$value、"
     val selectedOptions = options.filter { "、$it、" in stored }.sortedBy { stored.indexOf("、$it、") }
     val optionContent: @Composable (String) -> Unit = { option ->
     val selected = if (multiple) option in selectedOptions else value == option
-    EyeOptionRow(option, hints[option], selected, multiple) {
+    EyeOptionRow(option, hints[option], selected, multiple, dense = grid) {
         haptics.tap()
         if (!multiple) onChange(if (selected) "" else option)
         else {
@@ -69,7 +70,7 @@ fun EyeChoiceList(
         }
     }
     }
-    if (compact && hints.isEmpty() && options.all { it.length <= 6 }) {
+    if (grid || (compact && hints.isEmpty() && options.all { it.length <= 6 })) {
         BoxWithConstraints {
             val columns = if (maxWidth >= 280.dp && LocalDensity.current.fontScale <= 1.25f) 2 else 1
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -90,7 +91,7 @@ fun EyeChoiceList(
 
 /** 整行可点的选项：左侧单选圆点 / 多选方框，选中时整行高亮。 */
 @Composable
-fun EyeOptionRow(label: String, hint: String?, selected: Boolean, multiple: Boolean, onClick: () -> Unit) {
+fun EyeOptionRow(label: String, hint: String?, selected: Boolean, multiple: Boolean, dense: Boolean = false, onClick: () -> Unit) {
     val colors = LocalEyeColors.current
     val typography = LocalEyeTypography.current
     val bg by animateColorAsState(if (selected) colors.primarySoft else colors.surfaceVariant, tween(EyeMotion.SHORT), label = "选项底色")
@@ -101,13 +102,14 @@ fun EyeOptionRow(label: String, hint: String?, selected: Boolean, multiple: Bool
         Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
     }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).eyeSoftSurface(colors, EyeShapes.medium, SolidColor(bg), pressed = selected, compact = true).then(selection).padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().heightIn(min = if (dense) 48.dp else 56.dp).eyeSoftSurface(colors, EyeShapes.medium, SolidColor(bg), pressed = selected, compact = true).then(selection)
+            .padding(horizontal = if (dense) 8.dp else 16.dp, vertical = if (dense) 8.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (dense) 6.dp else 12.dp)
     ) {
         SelectionMark(selected, multiple)
         Column(Modifier.weight(1f)) {
-            EyeText(label, style = typography.body, color = colors.textPrimary)
+            EyeText(label, style = if (dense) typography.bodySecondary else typography.body, color = colors.textPrimary)
             if (hint != null) EyeText(hint, style = typography.bodySecondary, color = colors.textSecondary)
         }
     }

@@ -145,7 +145,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         stopMonitoring()
         if (phase in setOf(DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open, DryEyePhase.OpenCue)) {
             backgroundPaused = true
-            pause("已切回后台或熄屏，测试已自动暂停；回到约 40 cm 后点「继续测试」接着测")
+            pause("已切回后台或熄屏，测试已自动暂停；回到约 ${DryEyeProtocol.TARGET_DISTANCE_CM.toInt()} cm 后点「继续测试」接着测")
             recordContextEvent("BACKGROUND_PAUSED", phase, "PAUSED", "应用进入后台或屏幕熄灭")
         } else {
             recordContextEvent("BACKGROUND_INTERRUPTED", phase, "INTERRUPTED", "当前阶段不可跨后台恢复")
@@ -208,7 +208,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
     fun confirmFormalGuide() {
         if (_uiState.value.phase != DryEyePhase.FormalGuide || testJob != null) return
         if (!_uiState.value.gateReady) {
-            _uiState.update { it.copy(error = "请先回到约 40 cm 并正对屏幕") }
+            _uiState.update { it.copy(error = "请先回到约 ${DryEyeProtocol.TARGET_DISTANCE_CM.toInt()} cm 并正对屏幕") }
             return
         }
         testJob = scope.launch { try { runFormal() } finally { testJob = null } }
@@ -330,7 +330,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         gateLostSinceMs = 0L
         _uiState.update { it.copy(phase = DryEyePhase.Practice, instruction = "练习：${ScreeningInstructions.trialCue}", error = null,
             progressFraction = 0f, remainingSeconds = DryEyeProtocol.PRACTICE_SECONDS,
-            lastAnswerCorrect = null, trialCount = 0, correctCount = 0, wrongCount = 0) }
+            wateredThisStage = false, lastAnswerCorrect = null, trialCount = 0, correctCount = 0, wrongCount = 0) }
         val start = platform.nowMs()
         val trials = mutableListOf<DryEyeTrial>()
         var pausedTotal = 0L
@@ -410,7 +410,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
                 instruction = if (theaterMode) DryEyeStoryScript.sceneAt(0).narration else "看 E 选方向，同时像平时一样自然眨眼",
                 progressFraction = 0f, remainingSeconds = naturalSeconds,
                 phase1Blinks = emptyList(), phase2Blinks = emptyList(), phase1BlinkCount = 0, phase2BlinkCount = 0,
-                trialCount = 0, correctCount = 0, wrongCount = 0, lastAnswerCorrect = null,
+                trialCount = 0, correctCount = 0, wrongCount = 0, wateredThisStage = false, lastAnswerCorrect = null,
                 distanceSamples = emptyList(), error = null)
         }
         var completed = false
@@ -466,7 +466,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
                     blinkDetector.interrupt()
                     pausedTotal = platform.nowMs() - start - naturalMs
                     openStarted = true
-                    _uiState.update { it.copy(phase = DryEyePhase.Open, progressFraction = 0f, remainingSeconds = DryEyeProtocol.OPEN_SECONDS,
+                    _uiState.update { it.copy(phase = DryEyePhase.Open, wateredThisStage = false, lastAnswerCorrect = null, progressFraction = 0f, remainingSeconds = DryEyeProtocol.OPEN_SECONDS,
                         instruction = if (theaterMode) "稳住水膜，尽量保持睁眼 ${DryEyeProtocol.OPEN_SECONDS} 秒" else "尽量保持睁眼，继续看 E 选方向") }
                     if (!theaterMode) loop = launch { trialLoop(DryEyeStage.OPEN, activeSec, trials) }
                     continue
@@ -581,6 +581,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
                 it.copy(
                     trialVisible = false,
                     lastAnswerCorrect = trial.correct,
+                    wateredThisStage = it.wateredThisStage || trial.correct,
                     trialCount = out.size,
                     correctCount = out.count { t -> t.correct },
                     wrongCount = out.count { t -> !t.correct },
@@ -627,7 +628,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
     private var backgroundPaused = false
 
     /**
-     * 异常持续片刻才暂停：看不到双眼 1 秒、或距离超出 40±5 cm 达 1.5 秒，
+     * 异常持续片刻才暂停：看不到双眼 1 秒、或距离超出 35±5 cm 达 1.5 秒，
      * 避免眨眼瞬间关键点丢失或距离轻微抖动就打断。返回给用户看的原因。
      */
     private fun anomalyPersisted(): String? {
@@ -653,7 +654,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         _uiState.update { it.copy(paused = true, pauseReason = reason, trialVisible = false) }
     }
 
-    /** 弹窗里点「继续」：恢复正常（双眼可见且在 40±5 cm）才接受，接着计时与作答。 */
+    /** 弹窗里点「继续」：恢复正常（双眼可见且在 35±5 cm）才接受，接着计时与作答。 */
     fun resumeFromPause() {
         val s = _uiState.value
         if (!s.paused || !s.gateReady) return
@@ -751,7 +752,12 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         recordScope.launch(recordDispatcher) {
             runCatching {
                 val data = RecordObject().apply {
-                    put("protocolVersion", 1)
+                    put("protocolVersion", DryEyeProtocol.VERSION)
+                    put("targetDistanceCm", DryEyeProtocol.TARGET_DISTANCE_CM)
+                    put("distanceToleranceCm", DryEyeProtocol.DISTANCE_TOLERANCE_CM)
+                    put("trialTimeoutMs", DryEyeProtocol.TRIAL_TIMEOUT_MS)
+                    put("interTrialMs", DryEyeProtocol.INTER_TRIAL_MS)
+                    put("practiceSeconds", DryEyeProtocol.PRACTICE_SECONDS)
                     put("kind", "DRY_EYE")
                     put("sessionId", snapshot.sessionId)
                     put("sessionStartedAtMs", snapshot.sessionStartedAtMs)
@@ -822,7 +828,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
     }
 
     companion object {
-        /** 门禁距离（cm）：40±5 cm 才能开始。 */
+        /** 门禁距离（cm）：35±5 cm 才能开始。 */
         const val TARGET_DISTANCE_CM = DryEyeProtocol.TARGET_DISTANCE_CM
         private const val EYES_GRACE_MS = 1_000L
         private const val DISTANCE_GRACE_MS = 1_500L

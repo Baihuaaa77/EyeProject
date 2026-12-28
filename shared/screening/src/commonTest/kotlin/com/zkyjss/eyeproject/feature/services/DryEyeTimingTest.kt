@@ -27,12 +27,23 @@ class DryEyeTimingTest {
         override suspend fun compareHistory(state: ScreeningState, assessment: ScreeningAssessment) = emptyList<String>()
     }
 
-    /** 约 40 cm、双眼可见、头位端正的相机帧（虹膜 11.7 px、焦距 400 px）。 */
+    /** 约 35 cm、双眼可见、头位端正的相机帧（虹膜 13.37 px、焦距 400 px）。 */
     private fun frame(now: Long): FaceLandmarkFrame {
         val eye = EyeLandmarks("LEFT", listOf(Point2f(0f, 0f), Point2f(20f, -10f), Point2f(60f, -10f), Point2f(80f, 0f),
-            Point2f(60f, 10f), Point2f(20f, 10f)), listOf(Point2f(40f, 0f)), 11.7f)
+            Point2f(60f, 10f), Point2f(20f, 10f)), listOf(Point2f(40f, 0f)), 13.37f)
         return FaceLandmarkFrame(listOf(FaceMetrics(BoundingBox(0f, 0f, 300f, 300f), eye, eye, headPose = HeadPoseEstimate(0f, 0f, 0f))),
             400, 400, now, 0, 30f, 150f, now)
+    }
+
+    @Test fun wateringMusicStaysInTheActiveStage() {
+        val ready = DryEyeTestUiState(phase = DryEyePhase.Natural)
+        assertFalse(ready.playWateringMusic)
+        val watered = ready.copy(wateredThisStage = true)
+        assertTrue(watered.playWateringMusic)
+        assertTrue(watered.copy(lastAnswerCorrect = false).playWateringMusic)
+        assertFalse(watered.copy(paused = true).playWateringMusic)
+        assertFalse(watered.copy(phase = DryEyePhase.OpenCue).playWateringMusic)
+        assertFalse(watered.copy(phase = DryEyePhase.Result).playWateringMusic)
     }
 
     @Test fun timeLimitStartsWhenTheOptotypeIsDrawn() = runTest {
@@ -44,6 +55,9 @@ class DryEyeTimingTest {
         engine.startTest(); engine.confirmPracticeGuide(); runCurrent()
         val first = engine.uiState.value
         assertTrue(first.trialVisible, "练习开始后出第一题")
+        assertTrue(first.distanceCm in 34f..36f && first.gateReady)
+        assertEquals(35f, DryEyeProtocol.TARGET_DISTANCE_CM)
+        assertEquals(1_200L, DryEyeProtocol.INTER_TRIAL_MS)
 
         assertTrue(first.instruction.contains(ScreeningInstructions.trialCue))
         assertEquals(ScreeningInstructions.practiceCue, dryEyeHelp(first).cue)
@@ -58,7 +72,10 @@ class DryEyeTimingTest {
         assertFalse(engine.uiState.value.trialVisible && engine.uiState.value.trialId == first.trialId, "画出后满时限超时")
 
         // 下一题界面一直不回报：仍在发出后满时限结束，不会无限等待
-        advanceTimeBy(400); runCurrent()
+        advanceTimeBy(1_100); runCurrent()
+        assertFalse(engine.uiState.value.trialVisible, "超时后也留足题间间隔")
+        assertFalse(engine.uiState.value.playWateringMusic)
+        advanceTimeBy(50); runCurrent()
         val second = engine.uiState.value
         assertTrue(second.trialVisible && second.trialId == first.trialId + 1)
         advanceTimeBy(DryEyeProtocol.TRIAL_TIMEOUT_MS + 50L); runCurrent()
@@ -88,7 +105,8 @@ class DryEyeTimingTest {
         repeat(3) { sample(first.direction) }
         assertEquals(true, engine.uiState.value.lastAnswerCorrect)
         assertFalse(engine.uiState.value.trialVisible)
-        repeat(8) {
+        assertTrue(engine.uiState.value.playWateringMusic)
+        repeat(18) {
             val s = engine.uiState.value
             if (s.trialVisible) engine.markTrialPresented(s.trialId, platform.nowMs())
             sample(first.direction)
@@ -157,7 +175,7 @@ class DryEyeTimingTest {
         engine.close()
     }
     @Test fun formalHelpIncludesTheSelectedDurationAndManualConfirmation() {
-        assertEquals("3 秒", ScreeningInstructions.trialWindow)
+        assertEquals("4 秒", ScreeningInstructions.trialWindow)
         for (duration in listOf(DryEyeProtocol.NATURAL_SECONDS, DryEyeProtocol.EXTENDED_NATURAL_SECONDS)) {
             val state = DryEyeTestUiState(phase = DryEyePhase.FormalGuide, naturalSeconds = duration)
             val cue = dryEyeHelp(state).cue

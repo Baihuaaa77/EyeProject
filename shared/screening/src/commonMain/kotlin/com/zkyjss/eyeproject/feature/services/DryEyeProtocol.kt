@@ -20,19 +20,20 @@ import kotlin.math.pow
  * - 视力下降时间 = 睁眼阶段视标较该阶段起始下降 ≥ 2 档的时刻
  */
 object DryEyeProtocol {
-    const val TARGET_DISTANCE_CM = 40f
+    const val VERSION = 2
+    const val TARGET_DISTANCE_CM = 35f
     const val DISTANCE_TOLERANCE_CM = 5f
     /** 练习后进入正式测试。自然眨眼结束后等待用户确认，再计时持续睁眼。 */
-    const val PRACTICE_SECONDS = 8
+    const val PRACTICE_SECONDS = 12
     const val NATURAL_SECONDS = 30
     const val EXTENDED_NATURAL_SECONDS = 180
     /** 保留在导出记录中的旧缓冲参数，不参与转段计时。 */
     const val OPEN_CUE_MS = 4_500L
     const val OPEN_SECONDS = 15
     const val REST_SECONDS = 60
-    /** 单题视标作答时限 3 秒。 */
-    const val TRIAL_TIMEOUT_MS = 3_000L
-    const val INTER_TRIAL_MS = 300L
+    /** 单题最多 4 秒，题间留出完整的浇水动画时间。 */
+    const val TRIAL_TIMEOUT_MS = 4_000L
+    const val INTER_TRIAL_MS = 1_200L
     /** 等界面回报「已画出」的上限；超过则以发出显示的时刻起算（不再继续等）。 */
     const val PRESENT_WAIT_MS = 250L
     /** 放大起始视标至 0.2（专家反馈原 0.3 起始视标偏小）。 */
@@ -220,7 +221,7 @@ object DryEyeAssessment {
                 if (open.size < minOpenTrials) add("睁眼阶段有效视标题数不足（${open.size} 题）")
             }
             if (session.validFrameRatio < 0.8) add("双眼可见的有效帧不足 80%")
-            if (session.distanceInRangeRatio < 0.7) add("约 40 cm 距离内的时间不足 70%")
+            if (session.distanceInRangeRatio < 0.7) add("约 ${DryEyeProtocol.TARGET_DISTANCE_CM.toInt()} cm 距离内的时间不足 70%")
             if (session.headTurnRatio > 0.3) add("头部明显偏转的时间超过 30%")
         }
 

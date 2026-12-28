@@ -63,7 +63,7 @@ final class ScreenshotCatalogTests: XCTestCase {
                 let runtime = fixture(kind, kind == "DRY_EYE" ? "Profile" : "PROFILE")
                 try await capture("32-测前快问-" + kind, SubPage(title: "测前快问") { PreTestCheckView(runtime: runtime) }, dark, navigation: true, scroll: true)
                 for (tag, cm) in [("距离合适", 40.0), ("太近了", 24.0), ("太远了", 62.0)] {
-                    let target = kind == "STRABISMUS" ? 33.0 : 40.0
+                    let target = kind == "STRABISMUS" ? 33.0 : kind == "DRY_EYE" ? 35.0 : 40.0
                     try await testShot("33-测试准备-\(kind)-\(tag)", kind, kind == "DRY_EYE" ? "Setup" : "ENVIRONMENT", dark,
                         values: ["distanceCm": tag == "距离合适" ? target : cm, "targetDistanceCm": target], scroll: true)
                 }
@@ -74,7 +74,7 @@ final class ScreenshotCatalogTests: XCTestCase {
             try await testShot("42-干眼-正式方法演示", "DRY_EYE", "FormalGuide", dark)
             try await testShot("43-干眼-倒计时", "DRY_EYE", "Countdown", dark, values: ["secondsLeft": 3])
             for phase in ["Natural", "Open"] {
-                for (tag, cm) in [("距离合适", 40.0), ("太近了", 24.0), ("太远了", 62.0)] {
+                for (tag, cm) in [("距离合适", 35.0), ("太近了", 24.0), ("太远了", 62.0)] {
                     try await testShot("44-干眼-\(phase == "Natural" ? "自然眨眼" : "持续睁眼")-\(tag)", "DRY_EYE", phase, dark, values: ["distanceCm": cm])
                 }
             }
@@ -207,7 +207,7 @@ final class ScreenshotCatalogTests: XCTestCase {
     private func fixture(_ kind: String, _ phase: String, _ values: [String: Any] = [:]) -> EyeRuntime {
         let runtime = EyeRuntime(kind: kind)
         runtime.controller.selectTest(name: kind)
-        let target = kind == "COLOR_VISION" ? 0.0 : kind == "STRABISMUS" ? 33.0 : 40.0
+        let target = kind == "COLOR_VISION" ? 0.0 : kind == "STRABISMUS" ? 33.0 : kind == "DRY_EYE" ? 35.0 : 40.0
         runtime.state = ["phase": phase, "title": ["DRY_EYE":"干眼自测", "PRESBYOPIA":"老视自测", "STRABISMUS":"眼位自测", "COLOR_VISION":"色觉自测"][kind]!,
             "instruction": "保持头和手机稳定，按提示完成测试", "distanceCm": target, "targetDistanceCm": target, "distanceToleranceCm": 5.0,
             "faceDetected": true, "gateReady": true, "trialVisible": true, "trialId": 1, "direction": 0, "optotypePx": 42.0,

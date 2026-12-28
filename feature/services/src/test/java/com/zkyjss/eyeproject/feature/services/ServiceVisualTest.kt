@@ -262,7 +262,7 @@ class ServiceVisualTest {
             EyeProjectTheme {
                 TestSessionLayout("干眼自测", {}, {}, centered = false,
                     actions = { TestActions("开始测试", {}) }) {
-                    SetupGate(DryEyeTestUiState(faceDetected = true, distanceCm = 41f, gateReady = true))
+                    SetupGate(DryEyeTestUiState(faceDetected = true, distanceCm = 35f, gateReady = true))
                 }
             }
         }
@@ -278,7 +278,7 @@ class ServiceVisualTest {
         compose.setContent {
             EyeProjectTheme {
                 Column(Modifier.fillMaxSize().background(LocalEyeColors.current.appBackground).padding(20.dp)) {
-                    val state = DryEyeTestUiState(distanceCm = 30f, faceDetected = true, gateReady = false)
+                    val state = DryEyeTestUiState(distanceCm = 29f, faceDetected = true, gateReady = false)
                     SetupGate(state)
                     TestActions("开始测试", { started = true }, state.gateReady)
                 }
@@ -491,6 +491,10 @@ class ServiceVisualTest {
         compose.onNodeWithText("这几天眼睛有这些感觉吗？（可多选）").assertExists()
         compose.onNodeWithText("这些感觉多久出现一次？").assertDoesNotExist()
         compose.onNodeWithText("开始测试").assertIsNotEnabled()
+        compose.onNodeWithText("眼睛发干、发涩").performScrollTo().performClick()
+        compose.onNodeWithText("这些感觉多久出现一次？").assertExists()
+        compose.onNodeWithText("都没有").performScrollTo().performClick()
+        compose.onNodeWithText("这些感觉多久出现一次？").assertDoesNotExist()
         compose.onNodeWithText("怕光").performScrollTo().performClick()
         compose.onNodeWithText("这些感觉多久出现一次？").assertExists()
         compose.onNodeWithText("有时").performScrollTo().performClick()
@@ -523,7 +527,7 @@ class ServiceVisualTest {
     @Test fun dryEyePauseDialog() {
         var resumed = false
         var ready by mutableStateOf(false)
-        compose.setContent { EyeProjectTheme { PauseDialog("太近了，请拿远到40cm", ready, { resumed = true }) {} } }
+        compose.setContent { EyeProjectTheme { PauseDialog("太近了，请拿远到35cm", ready, { resumed = true }) {} } }
         compose.onNodeWithText("测试已暂停").assertExists()
         compose.onNodeWithText("继续测试").assertIsNotEnabled()
         capture("25-干眼-异常暂停")
@@ -912,7 +916,7 @@ class ServiceVisualTest {
         compose.mainClock.advanceTimeBy(200)
         compose.onNodeWithText("持续睁眼").assertExists()
         compose.onNodeWithText("已眨眼 1 次").assertExists()
-        compose.onNodeWithText("稳住睁眼 · 40cm 看清 E 字").assertExists()
+        compose.onNodeWithText("稳住睁眼 · 35cm 看清 E 字").assertExists()
         capture("dry-eye-open")
         page = 1
         compose.mainClock.advanceTimeBy(200)
@@ -934,13 +938,13 @@ class ServiceVisualTest {
         compose.onNodeWithText("距离合适").assertIsDisplayed()
         compose.onNodeWithText("持续睁眼").assertIsDisplayed()
         capture("dry-eye-screen-open-ok")
-        state.value = state.value.copy(distanceCm = 30f)
+        state.value = state.value.copy(distanceCm = 29f, gateReady = false)
         compose.onNodeWithText("太近了").assertIsDisplayed()
         capture("dry-eye-screen-open-close")
         state.value = state.value.copy(distanceCm = 52f)
         compose.onNodeWithText("太远了").assertIsDisplayed()
         capture("dry-eye-screen-open-far")
-        state.value = state.value.copy(phase = DryEyePhase.Natural, distanceCm = 41f)
+        state.value = state.value.copy(phase = DryEyePhase.Natural, distanceCm = 35f, gateReady = true)
         compose.onNodeWithText("距离合适").assertIsDisplayed()
         capture("dry-eye-screen-natural")
     }

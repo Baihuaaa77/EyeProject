@@ -373,6 +373,8 @@ struct SubjectPickerView: View {
 /// 换人时整块重建、清空重答；[initial] 为预填答案。与安卓 PreTestQuestions 同一排版与文案。
 struct PreTestCheckView: View {
     @ObservedObject var runtime: EyeRuntime
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var grid: Bool { runtime.kind == "DRY_EYE" }
     @State private var answers: [String: String]
 
     init(runtime: EyeRuntime, initial: [String: String] = [:]) {
@@ -382,14 +384,14 @@ struct PreTestCheckView: View {
 
     var body: some View {
         let questions = runtime.checkQuestions(answers)
-        VStack(alignment: .leading, spacing: 16) {
-            Text("这次的情况").font(EyeStyle.title).foregroundStyle(EyeStyle.text)
+        VStack(alignment: .leading, spacing: grid ? 12 : 16) {
+            Text("这次的情况").font(grid ? EyeStyle.subtitle : EyeStyle.title).foregroundStyle(EyeStyle.text)
             ForEach(Array(questions.enumerated()), id: \.offset) { _, q in question(q) }
             if let error = runtime.error { Text(error).font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.readableText(EyeStyle.danger)) }
             Button("开始测试") { EyeHaptics.tap(); runtime.confirmCheck(answers) }
                 .buttonStyle(EyeButtonStyle()).disabled(!runtime.checkComplete(answers))
         }
-        .padding(20).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(grid ? 12 : 20).frame(maxWidth: .infinity, alignment: .leading)
         .eyeGlass()
     }
 
@@ -399,8 +401,8 @@ struct PreTestCheckView: View {
         let options = q["options"] as? [String] ?? []
         let multiple = q["multiple"] as? Bool == true
         VStack(alignment: .leading, spacing: 8) {
-            Text((q["title"] as? String ?? key) + (multiple ? "（可多选）" : "")).font(EyeStyle.subtitle).foregroundStyle(EyeStyle.text)
-            ForEach(options, id: \.self) { option in
+            Text((q["title"] as? String ?? key) + (multiple ? "（可多选）" : "")).font(grid ? EyeStyle.body : EyeStyle.subtitle).foregroundStyle(EyeStyle.text)
+            let choices = ForEach(options, id: \.self) { option in
                 let selected = ("、" + value + "、").contains("、" + option + "、")
                 Button {
                     EyeHaptics.tap()
@@ -415,12 +417,26 @@ struct PreTestCheckView: View {
                         answers[key] = selected ? "" : option
                     }
                 } label: {
-                    HStack {
-                        Text(option).foregroundStyle(EyeStyle.text)
-                        Spacer()
-                        if selected { Image(systemName: "checkmark").foregroundStyle(EyeStyle.primary) }
+                    HStack(spacing: 6) {
+                        if grid {
+                            Image(systemName: multiple ? (selected ? "checkmark.square.fill" : "square") : (selected ? "largecircle.fill.circle" : "circle"))
+                                .foregroundStyle(selected ? EyeStyle.primary : EyeStyle.secondary)
+                                .accessibilityHidden(true)
+                        }
+                        Text(option).foregroundStyle(EyeStyle.text).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        if !grid && selected { Image(systemName: "checkmark").foregroundStyle(EyeStyle.primary) }
                     }
-                }.buttonStyle(EyeCardButtonStyle(selected: selected))
+                }.buttonStyle(EyeCardButtonStyle(selected: selected, dense: grid))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            if grid && typeSize < .xxLarge {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 136, maximum: 240), spacing: 8)], spacing: 8) {
+                    choices
+                }
+            } else {
+                choices
             }
         }
     }

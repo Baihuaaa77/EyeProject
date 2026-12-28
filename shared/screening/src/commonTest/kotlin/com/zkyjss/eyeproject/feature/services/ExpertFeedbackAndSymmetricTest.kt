@@ -113,7 +113,7 @@ class ExpertFeedbackAndSymmetricTest {
     }
 
     @Test fun lowBlinkRateIsNotRiskAndAllDiseasesUseUnifiedFourLevels() {
-        assertEquals(3_000L, DryEyeProtocol.TRIAL_TIMEOUT_MS)
+        assertEquals(4_000L, DryEyeProtocol.TRIAL_TIMEOUT_MS)
         // 眨眼 0 次（极低眨眼率）在视力稳定、无症状时不应判为风险
         val trials = List(16) { i ->
             DryEyeTrial(

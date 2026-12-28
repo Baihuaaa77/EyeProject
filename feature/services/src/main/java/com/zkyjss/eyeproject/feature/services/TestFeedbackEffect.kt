@@ -2,6 +2,7 @@ package com.zkyjss.eyeproject.feature.services
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.media.SoundPool
 import android.os.Build
 import android.os.SystemClock
@@ -17,6 +18,31 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.concurrent.ConcurrentHashMap
+
+/** 伴奏独立于短提示音。只在首次浇水时启动，题目变化不会重播，退出立即释放。 */
+@Composable
+internal fun WateringMusicEffect(active: Boolean, volume: Float) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(active, volume, owner, context) {
+        if (!active || volume <= 0f) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val player = runCatching { MediaPlayer.create(context, R.raw.eye_sprout) }.getOrNull()
+                ?: return@repeatOnLifecycle
+            try {
+                val level = 0.22f * volume.coerceIn(0f, 1f)
+                player.setVolume(level, level)
+                player.isLooping = true
+                player.start()
+                kotlinx.coroutines.awaitCancellation()
+            } catch (_: IllegalStateException) {
+                // 播放器失效时仍允许继续作答。
+            } finally {
+                player.release()
+            }
+        }
+    }
+}
 
 /** 前台轮询共享事件；菜单、权限弹窗与后台期间静默并丢弃过期事件。 */
 @Composable

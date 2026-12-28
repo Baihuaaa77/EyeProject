@@ -314,7 +314,8 @@ struct EyeTestView: View {
             if runtime.kind == "DRY_EYE" || runtime.kind == "PRESBYOPIA" {
                 // 顶栏以下优先保留完整取景和底部操作，短屏将小芽与水滴移到文字两侧。
                 let cameraWidth = min(HeadAndShoulders.maxWidth, viewport.width - EyeSpacing.gutter * 2)
-                let remaining = viewport.height - cameraWidth / HeadAndShoulders.previewAspect
+                let outline = HeadAndShoulders(targetCm: CGFloat(runtime.calibrationDistanceCm))
+                let remaining = viewport.height - cameraWidth / outline.aspect
                 SproutSetupCardView(
                     compact: remaining < 390,
                     title: runtime.kind == "DRY_EYE" ? "戴眼镜" : "近视力浇水挑战",
@@ -481,7 +482,8 @@ struct EyeTestView: View {
         } else if phase == "Natural" || phase == "Open" || phase == "Practice" {
             let blinks = Int(runtime.number(phase == "Open" ? "phase2BlinkCount" : "phase1BlinkCount"))
             let label = phase == "Practice" ? "热身浇水" : phase == "Open" ? "持续睁眼" : "自然眨眼"
-            let headline = phase == "Practice" ? "热身练习 · 40cm 看清 E 字" : phase == "Open" ? "稳住睁眼 · 40cm 看清 E 字" : "第一关 | 40cm 看清 E 字"
+            let distance = "\(Int(runtime.number("targetDistanceCm")))cm"
+            let headline = phase == "Practice" ? "热身练习 · \(distance) 看清 E 字" : phase == "Open" ? "稳住睁眼 · \(distance) 看清 E 字" : "第一关 | \(distance) 看清 E 字"
             HStack {
                 Text(label).font(EyeStyle.subtitle).foregroundStyle(phase == "Open" ? EyeStyle.warning : EyeStyle.primary)
                 Spacer()
@@ -492,7 +494,7 @@ struct EyeTestView: View {
             }
             SproutWateringAnswerPadView(
                 runtime: runtime,
-                stageBadge: runtime.bool("gateReady") ? "40cm 保持稳定" : "40cm 校准中",
+                stageBadge: runtime.bool("gateReady") ? "\(distance) 保持稳定" : "\(distance) 校准中",
                 stageHeadline: headline
             )
         } else {
@@ -947,7 +949,7 @@ private struct DryEyePauseView: View {
                     .padding(.horizontal, EyeSpacing.md)
             }
             TestStepLayout {
-                TestStepCue(symbol: "pause", text: ready ? "已保留进度" : (reason.isEmpty ? "请正对手机，保持40cm" : reason))
+                TestStepCue(symbol: "pause", text: ready ? "已保留进度" : (reason.isEmpty ? "请正对手机，保持\(Int(runtime.calibrationDistanceCm))cm" : reason))
             } actions: {
                 Button("继续测试") { EyeHaptics.tap(); resume() }.buttonStyle(EyeButtonStyle()).disabled(!ready)
                 Button("结束测试") { EyeHaptics.tap(); stop() }.buttonStyle(EyeButtonStyle(role: .secondary))

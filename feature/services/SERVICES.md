@@ -14,7 +14,7 @@
 
 | 项目 | Android 页面 | 共享实现与排查要点 |
 |---|---|---|
-| 干眼 | `DryEyeScreen.kt` | `DryEyeEngine` 从练习进入自然眨眼，转段提示结束后开始持续睁眼。视标、超时与时长查 `DryEyeProtocol`，采集质量查 `DryEyeReliability`。 |
+| 干眼 | `DryEyeScreen.kt` | `DryEyeEngine` 从练习进入自然眨眼，转段提示结束后开始持续睁眼。游戏版干眼协议 v2 目标 35±5 cm，练习 12 秒，每题最多 4 秒、题间 1.2 秒。每段首次答对后循环播放随包的《清晨小芽》，音量跟随音效设置。视标、超时与时长查 `DryEyeProtocol`，采集质量查 `DryEyeReliability`。 |
 | 老视 | `ScreeningScreens.kt` | `PresbyopiaIntake` 按戴镜情况分流。`PresbyopiaStateMachine` 处理近视力和双眼多距离，只有 A1、A2 继续单眼移近法和可选的远近切换。 |
 | 眼位（斜视） | `ScreeningScreens.kt`、`StrabismusDarkSession.kt` | `StrabismusStateMachine` 依次处理看近、越过手机看远、交替遮盖。遮盖结束后直接结算。光码分析查 `SymmetricDualCodeAnalyzer` 与 `ScreeningResultWriter`。 |
 | 色觉 | `ColorVisionScreen.kt` | `ColorVisionEngine` 无需相机，先看示例图再答检测图。图版与有效性查 `ColorVision.kt`。示例答错时本轮无效。色觉不在 `RecordSummaries.EXPLAINABLE_KINDS` 中。 |

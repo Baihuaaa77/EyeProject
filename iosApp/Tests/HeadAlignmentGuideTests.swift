@@ -65,15 +65,15 @@ final class HeadAlignmentGuideTests: XCTestCase {
     @MainActor
     func testDryEyeReadinessOnlyGatesSetupAndFormalGuide() {
         let runtime = EyeRuntime(kind: "DRY_EYE")
-        runtime.state = ["phase": "Setup", "targetDistanceCm": 40, "distanceToleranceCm": 5, "gateReady": false]
-        XCTAssertEqual(runtime.calibrationDistanceCm, 40)
+        runtime.state = ["phase": "Setup", "targetDistanceCm": 35, "distanceToleranceCm": 5, "gateReady": false]
+        XCTAssertEqual(runtime.calibrationDistanceCm, 35)
         XCTAssertEqual(runtime.distanceActionCue, "请正对手机")
         runtime.state["phase"] = "PracticeGuide"
         XCTAssertNil(runtime.distanceActionCue)
         runtime.state["phase"] = "FormalGuide"
         runtime.state["faceDetected"] = true
         runtime.state["distanceCm"] = 45.3
-        XCTAssertEqual(runtime.distanceActionCue, "手机拿近至40cm")
+        XCTAssertEqual(runtime.distanceActionCue, "手机拿近至35cm")
         runtime.state["distanceCm"] = 40
         runtime.state["gateReady"] = true
         XCTAssertNil(runtime.distanceActionCue)

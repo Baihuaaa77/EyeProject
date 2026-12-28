@@ -22,7 +22,7 @@ internal object DryEyeReliability {
     fun rows(session: DryEyeSession): List<ResultRow> = buildList {
         add(ResultRow("测试完整性", if (session.completed) "已完成" else "未完整完成"))
         add(ResultRow("双眼可见比例", percent(session.validFrameRatio)))
-        add(ResultRow("约 40 cm 距离达标比例", percent(session.distanceInRangeRatio)))
+        add(ResultRow("约 ${DryEyeProtocol.TARGET_DISTANCE_CM.toInt()} cm 距离达标比例", percent(session.distanceInRangeRatio)))
         add(ResultRow("头部明显偏转比例", percent(session.headTurnRatio)))
         add(ResultRow("分析帧率", session.analysisFps?.let { "${decimalString(it, 1)} 帧/秒" } ?: "未记录"))
         val samples = session.distanceSamplesCm

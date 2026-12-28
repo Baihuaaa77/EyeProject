@@ -427,9 +427,11 @@ struct EyeButtonStyle: ButtonStyle {
 /// 入口卡与选项行：纯色圆角面，按下轻缩，与安卓 EyeSelectCard 一致，不出现系统的整块变灰。
 struct EyeCardButtonStyle: ButtonStyle {
     var selected = false
+    var dense = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(EyeStyle.body).foregroundStyle(EyeStyle.text)
-            .padding(.horizontal, 16).padding(.vertical, 14).frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        configuration.label.font(dense ? EyeStyle.bodySecondary : EyeStyle.body).foregroundStyle(EyeStyle.text)
+            .padding(.horizontal, dense ? 8 : 16).padding(.vertical, dense ? 8 : 14)
+            .frame(maxWidth: .infinity, minHeight: dense ? 48 : 56, alignment: .leading)
             .eyeGlass(cornerRadius: EyeStyle.radiusLarge, fill: selected ? AnyShapeStyle(EyeStyle.primarySoft) : nil, pressed: selected)
             .contentShape(RoundedRectangle(cornerRadius: EyeStyle.radiusLarge))
             .scaleEffect(configuration.isPressed ? 0.98 : 1)

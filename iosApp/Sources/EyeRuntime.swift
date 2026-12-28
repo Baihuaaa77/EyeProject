@@ -31,8 +31,8 @@ final class EyeRuntime: ObservableObject {
     private var exitConfirmationPresented = false
     private var calibratingDistance = false
 
-    // 眼位校准与准备使用同一个目标距离，其他自测沿用 40 cm 尺量基准。
-    var calibrationDistanceCm: Double { kind == "STRABISMUS" ? number("targetDistanceCm") : 40 }
+    // 干眼、眼位校准与准备使用同一个目标距离，其他自测沿用 40 cm 尺量基准。
+    var calibrationDistanceCm: Double { (kind == "STRABISMUS" || kind == "DRY_EYE") ? number("targetDistanceCm") : 40 }
 
     // 准备、教程与看远等待共用引擎的就位判定。校准时按尺量距离操作，暂停测试语音。
     var alignmentBlocked: Bool {
@@ -207,6 +207,7 @@ final class EyeRuntime: ObservableObject {
             lastSnapshot = snapshot
             state = Self.object(snapshot)
         }
+        feedback.setWateringMusic(isForeground && !settingsPresented && !exitConfirmationPresented && bool("playWateringMusic"))
         speakPrompts()
         voice.setListening(isForeground && !settingsPresented && allowsVoiceAnswer && bool("voiceActive"))
         updateGestureAnswers()
