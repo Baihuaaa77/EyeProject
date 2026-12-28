@@ -133,7 +133,11 @@ internal fun PreTestQuestions(kind: String, subjectId: String, initial: Map<Stri
     var answers by remember(subjectId) { mutableStateOf(initial) }
     val requester = remember { BringIntoViewRequester() }
     Column(
-        Modifier.fillMaxWidth().bringIntoViewRequester(requester).eyeGlass(colors, EyeShapes.panel).padding(if (grid) 12.dp else 20.dp),
+        // 干眼问卷已在成员卡片内，避免叠加两层横向留白挤掉第二列。
+        Modifier.fillMaxWidth().bringIntoViewRequester(requester).then(
+            if (grid) Modifier.padding(vertical = 8.dp)
+            else Modifier.eyeGlass(colors, EyeShapes.panel).padding(20.dp)
+        ),
         verticalArrangement = Arrangement.spacedBy(if (grid) 12.dp else 16.dp),
     ) {
         EyeText("这次的情况", style = if (grid) typography.subtitle else typography.title, color = colors.textPrimary)

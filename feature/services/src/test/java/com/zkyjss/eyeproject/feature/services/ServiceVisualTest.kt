@@ -475,7 +475,7 @@ class ServiceVisualTest {
     }
 
     /** 测前快问：选好人后只问这几天的情况（干眼两三题），答完才能开始；答案原样交给引擎。 */
-    @Test @Config(qualifiers = "zh-rCN-w390dp-h1400dp-mdpi")
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h1400dp-mdpi")
     fun preTestQuestionsAskOnlyWhatChanges() {
         val me = SubjectProfile("me", "SELF", "我", mapOf("出生年份" to "1990"), 0L)
         var confirmed: Map<String, String>? = null
@@ -483,15 +483,18 @@ class ServiceVisualTest {
             EyeProjectTheme {
                 Column(Modifier.fillMaxSize().background(LocalEyeColors.current.appBackground).verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SubjectPicker("DRY_EYE", listOf(me), "me", {}, {}, {}, nowMs = 1_792_000_000_000L)
-                    PreTestQuestions("DRY_EYE", "me") { confirmed = it }
+                    SubjectPicker("DRY_EYE", listOf(me), "me", {}, {}, {}, nowMs = 1_792_000_000_000L,
+                        questions = { PreTestQuestions("DRY_EYE", "me") { confirmed = it } })
                 }
             }
         }
         compose.onNodeWithText("这几天眼睛有这些感觉吗？（可多选）").assertExists()
         compose.onNodeWithText("这些感觉多久出现一次？").assertDoesNotExist()
         compose.onNodeWithText("开始测试").assertIsNotEnabled()
-        compose.onNodeWithText("眼睛发干、发涩").performScrollTo().performClick()
+        val first = compose.onNodeWithText("眼睛发干、发涩")
+        val second = compose.onNodeWithText("像进了沙子")
+        assertEquals(first.fetchSemanticsNode().boundsInRoot.top, second.fetchSemanticsNode().boundsInRoot.top)
+        first.performScrollTo().performClick()
         compose.onNodeWithText("这些感觉多久出现一次？").assertExists()
         compose.onNodeWithText("都没有").performScrollTo().performClick()
         compose.onNodeWithText("这些感觉多久出现一次？").assertDoesNotExist()

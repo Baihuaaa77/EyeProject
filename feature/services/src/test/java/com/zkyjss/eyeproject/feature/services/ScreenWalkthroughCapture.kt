@@ -52,13 +52,13 @@ class ScreenWalkthroughCapture {
         @Suppress("UNCHECKED_CAST")
         val state = DryEyeEngine::class.java.getDeclaredField("_uiState").apply { isAccessible = true }
             .get(vm.engine) as MutableStateFlow<DryEyeTestUiState>
-        val ready = DryEyeTestUiState(faceDetected = true, distanceCm = 40f, gateReady = true, lux = 320f)
+        val ready = DryEyeTestUiState(faceDetected = true, distanceCm = DryEyeProtocol.TARGET_DISTANCE_CM, gateReady = true, lux = 320f)
         state.value = DryEyeTestUiState()
         compose.setContent { EyeProjectTheme { DryEyeScreen(onBack = {}, onEditSubject = {}, viewModel = vm) } }
         shot("干眼-01-选择被测者")
         state.value = ready.copy(phase = DryEyePhase.Setup)
         shot("干眼-02-准备与测距")
-        state.value = ready.copy(phase = DryEyePhase.Setup, distanceCm = 31f, gateReady = false)
+        state.value = ready.copy(phase = DryEyePhase.Setup, distanceCm = 28f, gateReady = false)
         shot("干眼-03-准备-太近")
         state.value = ready.copy(phase = DryEyePhase.Setup, distanceCm = 49f, gateReady = false)
         shot("干眼-03a-准备-太远")
@@ -79,7 +79,7 @@ class ScreenWalkthroughCapture {
         state.value = ready.copy(phase = DryEyePhase.Natural, trialVisible = true, trialId = 2, direction = 1, optotypePx = 24f,
             remainingSeconds = DryEyeProtocol.NATURAL_SECONDS / 2, progressFraction = 0.5f, phase1BlinkCount = 4)
         shot("干眼-08-自然眨眼")
-        state.value = state.value.copy(distanceCm = 32f, gateReady = false)
+        state.value = state.value.copy(distanceCm = 28f, gateReady = false)
         shot("干眼-08a-自然眨眼-太近")
         state.value = state.value.copy(distanceCm = 48f, gateReady = false, headTurned = true, qualityWarning = "请把头摆正")
         shot("干眼-08b-自然眨眼-太远且头偏")
@@ -129,6 +129,8 @@ class ScreenWalkthroughCapture {
             subject = TestSubject("me", "妈妈", "SELF"))
         state.value = base.copy(step = ScreeningStep.PROFILE, fields = mapOf("年龄" to "52"))
         compose.setContent { EyeProjectTheme { PresbyopiaScreen(onBack = {}, onEditSubject = {}, viewModel = vm) } }
+        // 页面初始化会重置被测者，按实际流程选中成员再验证问卷。
+        compose.onNodeWithText(me.nickname).performScrollTo().performClick()
         shot("老视-01-选择被测者与戴镜问卷")
         compose.onNodeWithText(PresbyopiaIntake.REFRACTION_YES).performScrollTo().performClick()
         compose.onNodeWithText(PresbyopiaIntake.USE_SAME).performScrollTo().performClick()
