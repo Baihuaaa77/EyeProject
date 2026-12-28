@@ -1,70 +1,42 @@
-# EyeProject — 眼健康助手
+# 眼健康助手 · EyeProject
 
-安卓 / iOS 眼健康自测应用。用手机前置摄像头和 MediaPipe Face Landmarker 采集眼部数据，
-四项自测共用一套 Kotlin Multiplatform 测试引擎，安卓用 Compose、苹果用 SwiftUI 呈现。
+Android 用 Compose，iOS 用 SwiftUI。干眼、老视、眼位（斜视）、色觉四项自测共用 Kotlin Multiplatform 引擎。结果用于筛查提示，不能代替诊断。
 
-> 自测结果只用于筛查提示，不是诊断。
+## 先选工作树
 
-## 能做什么
+从本目录运行 `python scripts/workspace.py`，只读查看分支、路径与本地改动状态。也可用 `git worktree list`。进入目标目录后按任务查看改动，例如 `git status -sb -- feature/services shared/screening`。下面的路径指向**你所在的这份代码**。
 
-| 模块 | 内容 |
+| 任务 | Git 分支 | 识别方法 |
+|---|---|---|
+| 正常版 | `master` | Android 包名 `com.zkyjss.eyeproject`，iOS 标识 `com.zkyjss.eyeproject.ios` |
+| 游戏版 | `feat/gamified-screenings` | 两端标识均在正常版末尾加 `.game`。正式自测有独立场景与交互 |
+| 独立斜视研究 | `feat/strabismus-lab-ios` | 读该树 `experiments/StrabismusLab/AGENTS.md` 与当前计划。该树主 App 的双端标识混用，交付请进入对应产品树 |
+| 眼位移植实验 | `codex/strabismus-lab-main` | 用于核对早期移植，当前产品行为以对应产品树为准 |
+
+两版都有护眼操和无相机试玩。判断版本看分支、[Android 配置](app/build.gradle.kts)和 [iOS 配置](iosApp/project.yml)。跨版修复先运行 `git diff --stat master feat/gamified-screenings -- feature/services shared/screening iosApp`，留意各版干眼协议和平台接线。该命令只比较提交，未提交改动在各树单独检查。
+
+## 按任务找代码
+
+| 要改什么 | 先看哪里 |
 |---|---|
-| 服务 | 干眼、老视、斜视（眼位）、色觉四项自测：测前示范、距离与姿态监督、语音作答、结果报告与原始数据导出 |
-| 首页 | 眼健康指数、今日感受打卡、用屏与环境感知、实时眨眼与距离检测、护眼操、休息提醒、用眼趋势、爱科 AI 问询 |
-| 我的 | 账户、家庭成员资料、测试记录、云端同步（分项同意、导出）、权限与通知 |
+| 四项自测、协议、评分、记录 | [服务页](feature/services/SERVICES.md) → [共享核心](shared/SHARED.md) → [引擎实现](shared/screening/src/commonMain/kotlin/com/zkyjss/eyeproject/feature/services/) |
+| 首页、实时检测、护眼、问诊 | [首页](feature/home/HOME.md) · [相机](core/camera/CAMERAX.md) · [调试实验页](feature/testmodel/TESTMODEL.md) |
+| 账户、档案、历史、同步 | [我的](feature/mine/MINE.md) · [数据仓储](core/data/DATA.md) · [网络](core/network/NETWORK.md) · [服务端](backend/server/SERVER.md) |
+| 入口、导航、样式 | [安卓装配](app/APP.md) · [iOS 源码](iosApp/Sources/) · [设计规范](DESIGN.md) · [令牌](core/designsystem/DESIGNSYSTEM.md) · [组件](core/ui/UI.md) |
+| 其他模块、实验与历史资料 | [文档索引](docs/README.md) · [协作约定](AGENTS.md) |
 
-联网功能（账户、同步、AI 解读与问询）需要自行部署后端；不配置后端地址时应用完全离线可用。
+共享实现位于 `shared/{model,domain,screening,sync}`。安卓 `core:model`、`core:domain` 转发共享 API。未设置服务器时两端有默认地址，安卓支持构建期覆盖。测试记录上传另受登录与授权控制。
 
-## 目录
+## 验证
 
-```
-app/            入口、导航宿主、DI 装配、系统组件（提醒闹钟）
-build-logic/    Gradle 约定插件
-core/           model / common / domain / data / network / camera / notifications / designsystem / ui
-feature/        home / services / mine / testmodel（实验页，仅调试构建可见入口）
-shared/         KMP 共用代码：领域模型、算法、四项自测引擎、同步契约（安卓、iOS、服务端共用）
-iosApp/         SwiftUI 应用（XcodeGen 工程，CocoaPods 引入 MediaPipe）
-backend/        Ktor 服务端与离线训练脚本
-experiments/CornealCodeLab/ 独立光码映光验证应用（v0.6.0，自动测距、完整虹膜搜索、交互视频与单文件数据导出）
-scripts/        图标、提示音生成脚本；scripts/ios 为 iOS 校验与打包脚本
-docs/           规范、设计与实录文档
-```
+在目标工作树根目录按改动范围串行运行。Android 用 JDK 17、NDK 27.3.13750724 和 CMake 3.22.1。完整打包和平台限制见[构建约定](build-logic/CONVENTIONS.md)与 [iOS 指南](docs/iOS适配与双端构建.md)。
 
-每个模块根目录有同名的 `.md` 说明（如 `feature/services/SERVICES.md`），改动前先读。
-协作约定、模块地图与关键约束见 [CLAUDE.md](CLAUDE.md)（与 `AGENTS.md` 内容一致）。
-
-## 构建
-
-环境：JDK 17、Android NDK 27.3.13750724、CMake 3.22.1。预编译的原生库只有 arm64-v8a。
-
-```bash
-./gradlew.bat :app:compileDebugKotlin      # 快速验证
-./gradlew.bat assembleDebug                # 完整构建（含 C++，首次需联网拉取依赖）
-./gradlew.bat :feature:services:testDebugUnitTest :feature:home:testDebugUnitTest
-./gradlew.bat -p shared :model:jvmTest :domain:jvmTest :screening:jvmTest
-python scripts/ios/check_project.py        # 双端令牌、模型、文档一致性检查
+```powershell
+python scripts/ios/check_project.py
+.\gradlew.bat :app:compileDebugKotlin
+.\gradlew.bat -p shared :model:jvmTest :domain:jvmTest :screening:jvmTest :sync:jvmTest
+.\gradlew.bat :feature:services:testDebugUnitTest :feature:home:testDebugUnitTest :feature:mine:testDebugUnitTest
+.\gradlew.bat :app:assembleDebug
 ```
 
-- iOS 的构建、签名与打包见 [docs/iOS适配与双端构建.md](docs/iOS适配与双端构建.md)。
-- 后端见 [backend/server/SERVER.md](backend/server/SERVER.md) 与 [docs/后端部署说明.md](docs/后端部署说明.md)。
-- 推送到 `master` 会触发 GitHub Actions「双端回归与 iOS 编译」：共用算法测试、安卓回归与调试包、iOS 模拟器测试与未签名安装包。
-
-## 文档
-
-- [docs/NIA项目开发规范.md](docs/NIA项目开发规范.md)：分层与依赖规则（项目结构对齐 Now in Android）
-- [build-logic/CONVENTIONS.md](build-logic/CONVENTIONS.md)：约定插件与模块接入
-- [DESIGN.md](DESIGN.md)：视觉规范；[core/designsystem/DESIGNSYSTEM.md](core/designsystem/DESIGNSYSTEM.md)：设计令牌
-- [docs/三病种风险评估现状与改进方案-2026-10-16.md](docs/三病种风险评估现状与改进方案-2026-10-16.md)：判定规则与改进方向
-- [docs/科研方向-2026-11-10/](docs/科研方向-2026-11-10/)：两份 CHI 选题建议幻灯片
-
-## 当前主线
-
-唯一长期分支为 `master`，Android/iOS 主应用统一采用棕色深色界面（`DESIGN.md`）。
-主线保留自行遮眼引导、帮助弹窗暂停/继续、相机遮盖识别、v6 独立光码验证和 iPhone 自动截图任务。
-
-- 主应用及共用算法：`.github/workflows/verify-dual-platform.yml`。
-- 光码验证 v6：`experiments/CornealCodeLab`，工作流 `.github/workflows/corneal-code-lab.yml`。
-- iPhone 页面截图：`.github/workflows/capture-ios-pages.yml`，支持在 `master` 手动运行和推送触发。
-- 本机 `光码映光独立验证程序/` 是被忽略的交付/真机资料目录；受 Git 管理的唯一开发源码是 `experiments/CornealCodeLab/`。
-
-分支整合和验收记录见 [docs/Git主线整理-2026-11-15.md](docs/Git主线整理-2026-11-15.md)。
+本机部分工作树在 `build/worktrees/` 下。勿整目录清理 `build/`、实验数据或本地交付包。普通应用开发无需扫描这些目录。

@@ -1,59 +1,23 @@
-# build-logic
+# 构建约定
 
-> Gradle 复合构建：约定插件（convention plugins）集中管理 SDK 版本与插件应用，模块 build 文件只保留差异项（对标 NIA）。
+根 [settings.gradle.kts](../settings.gradle.kts) 注册 Android 模块，并通过 `includeBuild` 引入本目录与 [shared](../shared/settings.gradle.kts)。根构建文件保持最小。Ktor 服务端从 `backend/server` 单独构建。
 
-## 职责
+## 插件组合
 
-- 统一 compileSdk / minSdk / targetSdk / Java 17 / NDK 相关配置
-- 收敛插件组合，模块按需声明一行 id 即可
+以下 ID 均加 `eyeproject.` 前缀。已有模块的 `build.gradle.kts` 是接入示例。
 
-## 约定插件清单（convention/）
+| 需求 | 选用插件 |
+|---|---|
+| Android 应用或库 | `android.application` 或 `android.library`，统一 SDK 与 Java 17 |
+| Compose | 在对应基础插件上加 `android.application.compose` 或 `android.library.compose` |
+| Hilt 与 KSP | 加 `android.hilt` |
+| 类型安全路由等序列化 | 加 `kotlin.serialization` |
 
-| 插件 id | 实现类 | 作用 |
-|---|---|---|
-| `eyeproject.android.application` | `AndroidApplicationConventionPlugin` | com.android.application + SDK 37 / min 26 / target 37 / Java 17 |
-| `eyeproject.android.library` | `AndroidLibraryConventionPlugin` | com.android.library + SDK 37 / min 26 / Java 17 |
-| `eyeproject.android.application.compose` | `AndroidApplicationComposeConventionPlugin` | Compose 编译器插件 + `buildFeatures.compose` |
-| `eyeproject.android.library.compose` | `AndroidLibraryComposeConventionPlugin` | 同上（Library 版） |
-| `eyeproject.android.hilt` | `AndroidHiltConventionPlugin` | Hilt + KSP + hilt-android/compiler 依赖 |
-| `eyeproject.kotlin.serialization` | `AndroidKotlinSerializationConventionPlugin` | serialization 编译器插件（`@Serializable` 类型安全路由用） |
+新增 feature 参考 [services](../feature/services/build.gradle.kts)。先在根设置中注册，声明 namespace 与必要依赖，再由 app 引用并接入导航。依赖方向见 [NIA §2](../docs/NIA项目开发规范.md)。模块根补说明，在 [README](../README.md) 的任务表登记。无复用需求的配置留在模块内。
 
-## 模块接入指南
+## 版本与环境
 
-```kotlin
-// 普通 Android 库（model/domain/testing/common）
-plugins { id("eyeproject.android.library") }
-
-// Compose 库（designsystem/ui）
-plugins { id("eyeproject.android.library"); id("eyeproject.android.library.compose") }
-
-// 需要 Hilt（data/notifications/camera）
-plugins { id("eyeproject.android.library"); id("eyeproject.android.hilt") }
-
-// feature 模块标准组合
-plugins {
-    id("eyeproject.android.library")
-    id("eyeproject.android.library.compose")
-    id("eyeproject.android.hilt")
-    id("eyeproject.kotlin.serialization")
-}
-
-// app
-plugins {
-    id("eyeproject.android.application")
-    id("eyeproject.android.application.compose")
-    id("eyeproject.android.hilt")
-}
-```
-
-## 依赖与版本
-
-- 插件实现依赖在 `convention/build.gradle.kts` 硬编码：AGP 9.3.0、Kotlin 2.2.10（含 compose-compiler、kotlin-serialization）、Hilt 2.59.2、KSP 2.2.10-2.0.2
-- ⚠️ 这些版本与主工程 `gradle/libs.versions.toml` 各维护一份，**升级时两处必须同步**（后续可让 build-logic 读 version catalog 消除双份）
-- `build-logic/settings.gradle.kts`：独立构建，google + mavenCentral
-- `build-logic/gradle.properties`：`kotlin.compiler.execution.strategy=in-process`（沙箱内避免 Kotlin 编译守护进程写 `~/.kotlin` 被拒）
-
-## 注意事项
-
-- 根 `build.gradle.kts` 保持空壳（仅注释），不要往里加配置——一切经约定插件
-- 新增约定插件：在 `convention/build.gradle.kts` 的 `gradlePlugin.plugins` 注册 id + 实现类，并在本文档登记
+- 六个插件在 [convention/build.gradle.kts](convention/build.gradle.kts) 注册，实现位于 `convention/src/main/kotlin`。插件实现依赖和[主工程版本表](../gradle/libs.versions.toml)分别维护，升级时同步核对。共享构建独立管理 Kotlin/Native，保持 JVM 端兼容。
+- Android 使用 JDK 17、NDK **27.3.13750724**、CMake 3.22.1。本机 NDK 28 安装不完整，保留现有 ndkVersion。主应用 Release 保留 arm64-v8a，Debug 另支持 x86_64 模拟器。勿删除 ABI 过滤。
+- 保留 AGP 9 与 KSP 所需的 `android.disallowKotlinSourceSets=false` 等现有配置。首次 CMake 构建可能需联网拉取 abseil、flatbuffers、OpenCL。
+- 快速验证用 `.\gradlew.bat :app:compileDebugKotlin`，主应用调试包用 `.\gradlew.bat :app:assembleDebug`。需要全部安卓调试包时运行 `.\gradlew.bat assembleDebug`。

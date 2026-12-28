@@ -35,6 +35,6 @@
 | 路由、服务、认证与数据库 | `backend/server/src/main/kotlin/com/zkyjss/eyeproject/server/` |
 | 数据表与迁移 | `backend/server/src/main/resources/db/migration/` |
 | 离线研究工具 | `backend/screening_model.py`、`backend/README.md` |
-| 独立参考代码的范围 | `docs/newpart代码对比与整合建议-2026-10-20.md`、根 `settings.gradle.kts` |
+| 独立参考代码的范围 | `docs/archive/engineering/newpart代码对比与整合建议-2026-10-20.md`、根 `settings.gradle.kts` |
 
-根目录 `README.md` 仍有旧的疲劳监测模块、旧版本和旧 UI 依赖说明；本图以当前构建配置、路由和源码为准。
+此图记录 2026 年 10 月的结构，现行模块见[项目入口](../../../../README.md)。

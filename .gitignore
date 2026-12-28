@@ -41,6 +41,7 @@ iosApp/.bundle/
 **/*.mobileprovision
 **/AuthKey_*.p8
 iosApp/ExportOptions.local.plist
+/selfIdentity.plist
 
 # Python 缓存
 __pycache__/
