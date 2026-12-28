@@ -1,5 +1,7 @@
 # EyeProject — 眼健康助手
 
+当前为医院采集分支。先看[临床版说明](experiments/StrabismusLab/clinical/README.md)和[工作树与版本管理](docs/WORKTREES.md)。下文保留主项目介绍。
+
 安卓 / iOS 眼健康自测应用。用手机前置摄像头和 MediaPipe Face Landmarker 采集眼部数据，
 四项自测共用一套 Kotlin Multiplatform 测试引擎，安卓用 Compose、苹果用 SwiftUI 呈现。
 

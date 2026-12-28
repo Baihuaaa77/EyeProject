@@ -1,5 +1,7 @@
 # EyeProject — 眼健康助手
 
+用中文。改动前运行 `python -B scripts/workspace.py`，按路径检查 Git 状态。四个长期分支的分工和历史标签见[工作树与版本管理](docs/WORKTREES.md)。科研树维护实验，医院采集只在 `codex/strabismus-clinical-1-7` 发布。跨树按提交同步，禁止覆盖整棵目录。 本树优先遵循 [临床协议](experiments/StrabismusLab/clinical/README.md)。
+
 安卓 / iOS 眼健康自测应用：三项前台测试共用 Kotlin Multiplatform 核心，
 CameraX / AVFoundation + MediaPipe Face Landmarker 采集眼部数据，安卓 Compose 与苹果 SwiftUI 呈现。
 项目结构严格对齐 [Now in Android (NIA)](docs/NIA项目开发规范.md)。

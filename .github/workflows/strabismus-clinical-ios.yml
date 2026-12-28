@@ -9,6 +9,11 @@ on:
   push:
     branches:
       - "codex/strabismus-clinical-1-7"
+    paths-ignore:
+      - "**/*.md"
+      - "scripts/workspace.py"
+      - ".github/workflows/gaze-lab-ios.yml"
+      - ".github/workflows/strabismus-lab-ios.yml"
 permissions:
   contents: read
 # 每个平台分别排队。Mac 节点回收较慢时，安卓仍可独立产出。
