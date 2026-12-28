@@ -31,7 +31,7 @@ struct AlignmentGuide: View {
                         lights(t)
                     }
                 }
-                .frame(height: far ? 210 : (phase == "COVER" ? 248 : 288))
+                .frame(height: far ? 210 : (phase == "COVER" ? 204 : 288))
                 .background(EyeStyle.reflectionBackground, in: RoundedRectangle(cornerRadius: EyeStyle.radiusLarge))
                 Text(cue).font(EyeStyle.body).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
@@ -44,8 +44,8 @@ struct AlignmentGuide: View {
 
     private func lights(_ t: Double) -> some View {
         GeometryReader { geo in
-            let diameter = min(phase == "COVER" ? CGFloat(82) : 102, geo.size.width * 0.42)
-            let gap: CGFloat = phase == "COVER" ? 71 : 81
+            let diameter = min(phase == "COVER" ? CGFloat(62) : 102, geo.size.width * 0.42)
+            let gap: CGFloat = phase == "COVER" ? 62 : 81
             let upper = Int(t * 8) % 2 == 0
             let ring = CGFloat(48 + 4 * sin(t * 4 * .pi))
             ZStack {

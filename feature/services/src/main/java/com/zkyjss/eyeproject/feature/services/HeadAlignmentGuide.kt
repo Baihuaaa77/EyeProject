@@ -5,7 +5,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +20,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -52,7 +55,6 @@ internal const val ALIGNMENT_PREVIEW_ASPECT = 7f / 6f
 // 轮廓以 40 cm 的正面取景为基准。眼位准备时放大头部，并等比加高取景框。
 private const val EYE_POSITION_SCALE = 40f / StrabismusProtocol.DISTANCE_CM
 internal const val EYE_POSITION_PREVIEW_ASPECT = ALIGNMENT_PREVIEW_ASPECT / EYE_POSITION_SCALE
-internal fun previewScale(targetCm: Float) = DistanceGuide.outlineScale(targetCm)
 private val previewMaxWidth = 420.dp
 
 /** 短屏先收紧上方插图，保留头肩画面与测距提示。 */
@@ -72,6 +74,7 @@ internal fun HeadAlignmentGuide(
     yawDeg: Float?,
     pitchDeg: Float?,
     rollDeg: Float?,
+    distance: DistanceStatus?,
     modifier: Modifier = Modifier,
     cameraController: CameraController? = null,
     monocularEye: VisionEye? = null,
@@ -79,9 +82,8 @@ internal fun HeadAlignmentGuide(
     yawLimit: Float = 20f,
     pitchLimit: Float = 20f,
     eyePositionReady: Boolean? = null,
-    targetCm: Float = 40f,
     referenceWidth: Float = 0.5f,
-    distanceReady: Boolean = true,
+    distanceReady: Boolean = distance?.zone == DistanceZone.OK,
     compact: Boolean = false,
 ) {
     val colors = LocalEyeColors.current
@@ -91,6 +93,7 @@ internal fun HeadAlignmentGuide(
         abs(faceCenterX - 0.5f) <= 0.24f && abs(faceCenterY - 0.5f) <= 0.24f
     val poseOk = abs(yawDeg ?: 0f) <= yawLimit && abs(pitchDeg ?: 0f) <= pitchLimit && abs(rollDeg ?: 0f) <= 18f
     val frame by alignmentPreview(cameraController)
+    val targetCm = distance?.targetCm ?: PresbyopiaProtocol.NEAR_DISTANCE_CM
     val eyePosition = eyePositionReady != null
     val scale = DistanceGuide.outlineScale(if (eyePosition) StrabismusProtocol.DISTANCE_CM else targetCm, referenceWidth)
     val aspect = ALIGNMENT_PREVIEW_ASPECT / scale
@@ -101,49 +104,52 @@ internal fun HeadAlignmentGuide(
         label = "对准轮廓色",
     )
 
-    Box(
+    Column(
         modifier.fillMaxWidth(),
-        contentAlignment = Alignment.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(
-            Modifier.widthIn(max = if (compact) minOf(280.dp, 210.dp * aspect) else previewMaxWidth).fillMaxWidth().aspectRatio(aspect)
-                .clip(EyeShapes.large).background(colors.cameraSurface),
+        distance?.let { DistanceBanner(it, compact = true) }
+        // 远距离优先用足可用宽度，画面与轮廓一起缩放，紧凑模式只限制取景高度。
+        val maxWidth = if (compact) minOf(previewMaxWidth, 210.dp * aspect) else previewMaxWidth
+        Column(
+            Modifier.widthIn(max = maxWidth).fillMaxWidth().clip(EyeShapes.large).background(colors.cameraSurface),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            frame?.let { image ->
-                Image(
-                    bitmap = image,
-                    contentDescription = if (monocularEye == null) "前置相机实时预览" else "${monocularEye.label}测试，前置相机实时预览",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = -1f },
-                )
+            Box(Modifier.fillMaxWidth().aspectRatio(aspect).clipToBounds()) {
+                frame?.let { image ->
+                    Image(
+                        bitmap = image,
+                        contentDescription = if (monocularEye == null) "前置相机实时预览" else "${monocularEye.label}测试，前置相机实时预览",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = -1f },
+                    )
+                }
+
+                Box(Modifier.fillMaxSize().drawWithCache {
+                    val outline = headAndShoulders(size, eyePosition, targetCm, referenceWidth)
+                    val outside = Path().apply {
+                        fillType = PathFillType.EvenOdd
+                        addRect(Rect(Offset.Zero, size))
+                        addPath(outline)
+                    }
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))
+                    val edge = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, pathEffect = dash)
+                    val line = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, pathEffect = dash)
+                    onDrawBehind {
+                        // 只压暗轮廓外侧。双层圆头虚线在亮墙与深色衣物前都可辨认。
+                        drawPath(outside, colors.cameraSurface.copy(alpha = 0.34f))
+                        drawPath(outline, colors.cameraSurface.copy(alpha = 0.74f), style = edge)
+                        drawPath(outline, outlineColor, style = line)
+                    }
+                })
             }
-
-            Box(Modifier.fillMaxSize().drawWithCache {
-                val outline = headAndShoulders(size, eyePosition, targetCm, referenceWidth)
-                val outside = Path().apply {
-                    fillType = PathFillType.EvenOdd
-                    addRect(Rect(Offset.Zero, size))
-                    addPath(outline)
-                }
-                val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))
-                val edge = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, pathEffect = dash)
-                val line = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, pathEffect = dash)
-                onDrawBehind {
-                    // 只压暗轮廓外侧。双层圆头虚线在亮墙与深色衣物前都可辨认。
-                    drawPath(outside, colors.cameraSurface.copy(alpha = 0.34f))
-                    drawPath(outline, colors.cameraSurface.copy(alpha = 0.74f), style = edge)
-                    drawPath(outline, outlineColor, style = line)
-                }
-            })
-
-            // 放在肩线内侧，给额头、双眼和遮眼动作留出完整画面。
+            // 提示独占一行，不参与取景裁切，放大字号也不会盖住肩线。
             EyeText(
                 text = if (aligned) "已对准" else "请正对手机",
-                style = typography.subtitle,
+                style = typography.body,
                 color = colors.white,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
-                    .clip(EyeShapes.chip).background(colors.cameraSurface.copy(alpha = 0.78f))
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
     }
@@ -154,15 +160,19 @@ internal fun headAndShoulders(size: Size, eyePosition: Boolean = false, targetCm
     val w = size.width
     val h = size.height
     val cx = w / 2f
-    // 头颈随目标距离缩放，肩线延伸至取景框外，闭合边只用于遮罩。
+    // 肩线随头宽收窄，近距离保持原有取景，远距离从画面底部自然截断。
     val scale = DistanceGuide.outlineScale(if (eyePosition) StrabismusProtocol.DISTANCE_CM else targetCm, referenceWidth)
     fun x(offset: Float) = cx + offset * scale * w
     fun curve(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) =
         cubicTo(x(x1), y1 * h, x(x2), y2 * h, x(x3), y3 * h)
 
-    moveTo(-0.04f * w, 1.04f * h)
-    lineTo(-0.04f * w, 0.90f * h)
-    cubicTo(0.04f * w, 0.82f * h, x(-0.26f), 0.81f * h, x(-0.175f), 0.735f * h)
+    val shoulderScale = minOf(scale, 1f)
+    val shoulder = 0.54f * shoulderScale * w
+    val bend = 0.46f * shoulderScale * w
+    val endY = if (scale < 1f) 1.04f * h else 0.90f * h
+    moveTo(cx - shoulder, 1.04f * h)
+    lineTo(cx - shoulder, endY)
+    cubicTo(cx - bend, 0.82f * h, x(-0.26f), 0.81f * h, x(-0.175f), 0.735f * h)
     curve(-0.16f, 0.725f, -0.16f, 0.70f, -0.16f, 0.68f)
     curve(-0.205f, 0.64f, -0.22f, 0.58f, -0.225f, 0.535f)
     curve(-0.25f, 0.515f, -0.26f, 0.44f, -0.255f, 0.39f)
@@ -171,8 +181,8 @@ internal fun headAndShoulders(size: Size, eyePosition: Boolean = false, targetCm
     curve(0.26f, 0.44f, 0.25f, 0.515f, 0.225f, 0.535f)
     curve(0.22f, 0.58f, 0.205f, 0.64f, 0.16f, 0.68f)
     curve(0.16f, 0.70f, 0.16f, 0.725f, 0.175f, 0.735f)
-    cubicTo(x(0.26f), 0.81f * h, 0.96f * w, 0.82f * h, 1.04f * w, 0.90f * h)
-    lineTo(1.04f * w, 1.04f * h)
+    cubicTo(x(0.26f), 0.81f * h, cx + bend, 0.82f * h, cx + shoulder, endY)
+    lineTo(cx + shoulder, 1.04f * h)
     close()
 }
 

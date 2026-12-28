@@ -203,7 +203,9 @@ struct EyeTestView: View {
                 if phase == "COVER", !runtime.bool("coverHolding"), !runtime.string("warning").isEmpty {
                     Text(runtime.string("warning")).font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.reflectionTarget)
                 }
-                TestDistanceBanner(runtime: runtime)
+                if !runtime.bool("stabilityInterrupted") && !runtime.bool("farWaiting") {
+                    TestDistanceBanner(runtime: runtime)
+                }
                 HStack {
                     Button("退出") { confirmingExit = true }
                     Spacer()
@@ -263,7 +265,7 @@ struct EyeTestView: View {
     }
     private var showsDistance: Bool {
         pixelsPerMm > 0 && runtime.number("targetDistanceCm") > 0 &&
-            runtime.kind != "COLOR_VISION"
+            runtime.kind != "COLOR_VISION" && preparationStep == nil && !runtime.bool("paused")
     }
     private var distanceAtBottom: Bool { runtime.kind == "STRABISMUS" }
     /// 测试进行中（选人页、准备页、结果页以外）点返回先确认；规则与安卓各测试页一致。
@@ -303,11 +305,11 @@ struct EyeTestView: View {
     @ViewBuilder private func stepContent(_ step: PreparationStep, viewport: CGSize) -> some View {
         switch step {
         case .setup:
+            // 取景宽高与实际预览一致，预留测距条、间距和独立提示行。
+            let cameraWidth = min(HeadAndShoulders.maxWidth, viewport.width - EyeSpacing.gutter * 2)
+            let outline = HeadAndShoulders.guide(for: runtime)
+            let remaining = viewport.height - cameraWidth / outline.aspect - 90
             if runtime.kind == "DRY_EYE" || runtime.kind == "PRESBYOPIA" {
-                // 顶栏以下优先保留完整取景和底部操作，短屏将小芽与水滴移到文字两侧。
-                let cameraWidth = min(HeadAndShoulders.maxWidth, viewport.width - EyeSpacing.gutter * 2)
-                let outline = HeadAndShoulders(targetCm: CGFloat(runtime.calibrationDistanceCm))
-                let remaining = viewport.height - cameraWidth / outline.aspect
                 SproutSetupCardView(
                     compact: remaining < 390,
                     title: runtime.kind == "DRY_EYE" ? "戴眼镜" : "近视力浇水挑战",
@@ -317,10 +319,8 @@ struct EyeTestView: View {
                     faceDetected: runtime.bool("faceDetected")
                 )
             } else {
-                let cameraWidth = min(HeadAndShoulders.maxWidth, viewport.width - EyeSpacing.gutter * 2)
-                let outline = HeadAndShoulders(targetCm: CGFloat(runtime.number("targetDistanceCm")))
                 FireflySetupCardView(
-                    compact: viewport.height - cameraWidth / outline.aspect < 470,
+                    compact: remaining < 470,
                     title: "星光小萤火虫",
                     subtitle: "看近、看远、遮眼，约 30 秒"
                 )
@@ -937,7 +937,6 @@ private struct DryEyePauseView: View {
             }
             TestStepLayout(cameraSetup: true) {
                 if runtime.bool("paused") && runtime.number("targetDistanceCm") > 0 {
-                    TestDistanceBanner(runtime: runtime)
                     HeadAlignmentGuideView(runtime: runtime, setup: true, compact: true)
                 }
                 TestStepCue(symbol: "pause", text: ready ? "已保留进度" : (reason.isEmpty ? "请正对手机，保持\(Int(runtime.calibrationDistanceCm))cm" : reason))
@@ -2515,20 +2514,30 @@ struct HeadAndShoulders: Shape {
     static let maxWidth: CGFloat = 420
     var targetCm: CGFloat = 40
     var referenceWidth: CGFloat = 0.5
-    // 与共享测距相同的前摄视场，头颈按距离反比缩放，肩线伸出画面。
+    // 与共享测距相同的前摄视场，肩线随头宽收窄，远距离从画面底部自然截断。
     private var scale: CGFloat {
         CGFloat(DistanceGuide.shared.outlineScale(targetCm: Float(targetCm), referenceWidth: Float(referenceWidth)))
     }
     var aspect: CGFloat { Self.previewAspect / scale }
+
+    @MainActor static func guide(for runtime: EyeRuntime) -> Self {
+        let target = runtime.number("targetDistanceCm")
+        let reference = runtime.number("guideReferenceWidth")
+        return Self(targetCm: CGFloat(target > 0 ? target : runtime.calibrationDistanceCm),
+                    referenceWidth: CGFloat(reference > 0 ? reference : 0.5))
+    }
 
     func path(in rect: CGRect) -> Path {
         func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
             let scaledX = x * scale
             return CGPoint(x: rect.midX + scaledX * rect.width, y: rect.minY + y * rect.height)
         }
+        let shoulder = 0.54 / max(scale, 1)
+        let bend = 0.46 / max(scale, 1)
+        let endY: CGFloat = scale < 1 ? 1.04 : 0.90
         var path = Path()
-        path.move(to: point(-0.54 / scale, 0.90))
-        path.addCurve(to: point(-0.175, 0.735), control1: point(-0.46 / scale, 0.82), control2: point(-0.26, 0.81))
+        path.move(to: point(-shoulder, endY))
+        path.addCurve(to: point(-0.175, 0.735), control1: point(-bend, 0.82), control2: point(-0.26, 0.81))
         path.addCurve(to: point(-0.16, 0.68), control1: point(-0.16, 0.725), control2: point(-0.16, 0.70))
         path.addCurve(to: point(-0.225, 0.535), control1: point(-0.205, 0.64), control2: point(-0.22, 0.58))
         path.addCurve(to: point(-0.255, 0.39), control1: point(-0.25, 0.515), control2: point(-0.26, 0.44))
@@ -2537,9 +2546,9 @@ struct HeadAndShoulders: Shape {
         path.addCurve(to: point(0.225, 0.535), control1: point(0.26, 0.44), control2: point(0.25, 0.515))
         path.addCurve(to: point(0.16, 0.68), control1: point(0.22, 0.58), control2: point(0.205, 0.64))
         path.addCurve(to: point(0.175, 0.735), control1: point(0.16, 0.70), control2: point(0.16, 0.725))
-        path.addCurve(to: point(0.54 / scale, 0.90), control1: point(0.26, 0.81), control2: point(0.46 / scale, 0.82))
-        path.addLine(to: point(0.54 / scale, 1.04))
-        path.addLine(to: point(-0.54 / scale, 1.04))
+        path.addCurve(to: point(shoulder, endY), control1: point(0.26, 0.81), control2: point(bend, 0.82))
+        path.addLine(to: point(shoulder, 1.04))
+        path.addLine(to: point(-shoulder, 1.04))
         path.closeSubpath()
         return path
     }
@@ -2569,32 +2578,34 @@ struct HeadAlignmentGuideView: View {
     }
 
     var body: some View {
-        let target = runtime.number("targetDistanceCm")
-        let reference = runtime.number("guideReferenceWidth")
-        let outline = HeadAndShoulders(targetCm: CGFloat(target > 0 ? target : runtime.calibrationDistanceCm),
-                                       referenceWidth: CGFloat(reference > 0 ? reference : 0.5))
-        Rectangle().fill(EyeStyle.ink)
-            .aspectRatio(outline.aspect, contentMode: .fit)
-            .frame(maxWidth: compact ? min(280, 210 * outline.aspect) : HeadAndShoulders.maxWidth)
-            .overlay { LivePreview(view: runtime.previewView) }
-            .overlay(alignment: .bottom) {
-                LinearGradient(colors: [.clear, EyeStyle.ink.opacity(0.78)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 88)
+        let outline = HeadAndShoulders.guide(for: runtime)
+        let width = compact ? min(HeadAndShoulders.maxWidth, 210 * outline.aspect) : HeadAndShoulders.maxWidth
+        VStack(spacing: EyeSpacing.xs) {
+            if runtime.number("targetDistanceCm") > 0 {
+                TestDistanceBanner(runtime: runtime)
             }
-            .overlay {
-                outline
-                    .stroke(aligned ? EyeStyle.testReady : EyeStyle.text,
-                            style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [8, 6]))
-                    .shadow(color: EyeStyle.ink.opacity(0.6), radius: 2)
+            VStack(spacing: 0) {
+                Rectangle().fill(EyeStyle.ink)
+                    .aspectRatio(outline.aspect, contentMode: .fit)
+                    .overlay { LivePreview(view: runtime.previewView) }
+                    .overlay {
+                        outline
+                            .stroke(aligned ? EyeStyle.testReady : EyeStyle.text,
+                                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [8, 6]))
+                            .shadow(color: EyeStyle.ink.opacity(0.6), radius: 2)
+                    }
+                    .clipped()
+                // 引导文字独占一行，不改变预览的取景比例，也不覆盖肩线。
+                Text(aligned ? "已对准" : "请正对手机").font(EyeStyle.body).foregroundStyle(EyeStyle.text)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, EyeSpacing.xxs)
             }
-            .overlay(alignment: .bottom) {
-                Text(aligned ? "已对准" : "请正对手机").font(EyeStyle.subtitle).foregroundStyle(EyeStyle.text)
-                    .lineLimit(1).minimumScaleFactor(0.75)
-                    .padding(.bottom, EyeSpacing.lg)
-            }
+            .frame(maxWidth: width)
+            .background(EyeStyle.ink)
             .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("请正对手机")
             .accessibilityValue(aligned ? "已对准" : "")
+        }
     }
 }

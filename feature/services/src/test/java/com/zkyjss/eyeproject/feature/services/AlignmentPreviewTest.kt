@@ -58,6 +58,22 @@ class AlignmentPreviewTest {
         }
     }
 
+    @Test fun farGuideMatchesCameraProjectionAt67Cm() {
+        for (width in listOf(280, 350, 420)) for (reference in listOf(0.36f, 0.5f, 0.66f)) {
+            val expected = width * reference * 40f / 67f
+            val height = width * DistanceGuide.outlineScale(67f, reference) / ALIGNMENT_PREVIEW_ASPECT
+            val guide = Region().apply {
+                setPath(headAndShoulders(Size(width.toFloat(), height), targetCm = 67f, referenceWidth = reference)
+                    .asAndroidPath(), Region(0, 0, width, height.toInt()))
+            }
+            // 眼高处的虚线略宽于投影头宽，容纳轮廓边缘与像素取整。
+            val actual = (0 until width).count { guide.contains(it, (0.42f * height).toInt()) }
+            assertEquals(expected, actual.toFloat(), expected * 0.05f + 1f)
+            val shoulders = (0 until width).count { guide.contains(it, (0.96f * height).toInt()) }
+            assertEquals(expected * 2f, shoulders.toFloat(), expected * 0.08f + 2f)
+        }
+    }
+
     @Test fun previewOwnsItsPixelsEvenWhenNoResizingIsNeeded() {
         val source = Bitmap.createBitmap(360, 480, Bitmap.Config.ARGB_8888)
         val preview = checkNotNull(source.copyForAlignment())

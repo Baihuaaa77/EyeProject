@@ -230,9 +230,13 @@ class ServiceVisualTest {
         val frames = observers<(Bitmap, Long) -> Unit>("imageObservers")
         val errors = observers<(Throwable) -> Unit>("errorObservers")
         var showing by mutableStateOf(true)
+        var target by mutableStateOf(40f)
         compose.setContent {
             EyeProjectTheme {
-                if (showing) HeadAlignmentGuide(true, 0.5f, 0.5f, 0f, 0f, 0f, cameraController = camera)
+                if (showing) HeadAlignmentGuide(
+                    true, 0.5f, 0.5f, 0f, 0f, 0f, cameraController = camera,
+                    distance = distanceStatus(target, true, target, 5f), compact = true,
+                )
             }
         }
         val image = compose.onNodeWithContentDescription("前置相机实时预览")
@@ -246,7 +250,16 @@ class ServiceVisualTest {
         image.assertIsDisplayed()
         val bounds = image.fetchSemanticsNode().boundsInRoot
         assertEquals(ALIGNMENT_PREVIEW_ASPECT, bounds.width / bounds.height, 0.01f)
-        compose.onNodeWithText("已对准").assertIsDisplayed()
+        for (cm in listOf(33f, 35f, 40f, 50f, 67f)) {
+            target = cm
+            compose.waitForIdle()
+            val frame = image.fetchSemanticsNode().boundsInRoot
+            val status = compose.onNodeWithText("已就位").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val cue = compose.onNodeWithText("已对准").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(status.bottom < frame.top)
+            assertTrue(frame.bottom < cue.top)
+            assertEquals(ALIGNMENT_PREVIEW_ASPECT * cm / 40f, frame.width / frame.height, 0.015f)
+        }
         compose.runOnIdle { errors.single()(IllegalStateException("模拟相机中断")) }
         image.assertDoesNotExist()
         showing = false

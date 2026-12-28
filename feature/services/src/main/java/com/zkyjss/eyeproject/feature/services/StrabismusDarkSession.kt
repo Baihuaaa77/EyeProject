@@ -160,7 +160,7 @@ internal fun StrabismusDarkSession(
             if (s.step == ScreeningStep.COVER && !s.coverHolding && !s.warning.isNullOrBlank()) {
                 BaseEyeText(s.warning.orEmpty(), style = typography.bodySecondary, color = colors.white)
             }
-            distance()
+            if (!s.stabilityInterrupted && !s.farWaiting) distance()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 EyeButton("退出", EyeButtonRole.SECONDARY, { asking = true })
                 EyeButton("说明", EyeButtonRole.SECONDARY, onHelp)

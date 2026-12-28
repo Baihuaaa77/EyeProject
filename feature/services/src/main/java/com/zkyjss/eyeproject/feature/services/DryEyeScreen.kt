@@ -142,7 +142,7 @@ fun DryEyeScreen(
             viewModel.markTrialPresented(state.trialId, android.os.SystemClock.elapsedRealtime())
         }
     }
-    val distance = distanceStatus(state.distanceCm, state.faceDetected, DryEyeProtocol.TARGET_DISTANCE_CM, DryEyeProtocol.DISTANCE_TOLERANCE_CM)
+    val distance = state.previewDistance()
     // 与共用反馈门控一致：倒计时期间同样要求固定距离，光边和语音不能缺席。
     val distanceMatters = state.phase in setOf(DryEyePhase.Setup, DryEyePhase.FormalGuide, DryEyePhase.Countdown,
         DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open)
@@ -232,7 +232,7 @@ fun DryEyeScreen(
             },
             confirmExit = state.phase !in setOf(DryEyePhase.Profile, DryEyePhase.Setup, DryEyePhase.Result),
             status = {
-                if (state.phase !in setOf(DryEyePhase.Profile, DryEyePhase.Setup, DryEyePhase.Rest, DryEyePhase.Result))
+                if (!state.paused && state.phase in setOf(DryEyePhase.Practice, DryEyePhase.Natural, DryEyePhase.Open))
                     DistanceBanner(distance, compact = true)
             }) {
             if (!state.paused && state.phase in setOf(DryEyePhase.PracticeGuide, DryEyePhase.FormalGuide, DryEyePhase.OpenCue, DryEyePhase.Countdown)) {
@@ -276,7 +276,6 @@ fun DryEyeScreen(
         }
         if (distanceMatters) DistanceEdgeGlow(distance.zone)
         if (state.paused) PauseDialog(state.pauseReason, state.gateReady, viewModel::resumeFromPause, preview = {
-            DistanceBanner(distance, compact = true)
             DryEyePreview(state, viewModel.cameraController, compact = true)
         }) {
             viewModel.backToSetup("已结束，本次结果不计入")
@@ -307,8 +306,8 @@ internal fun SetupGate(
     val typography = LocalEyeTypography.current
     SproutSetupCard(
         // 为测距条和上下间距留出位置。
-        modifier = Modifier.heightIn(max = alignmentArtworkHeight(reserved = 80.dp, minimum = 136.dp,
-            aspect = ALIGNMENT_PREVIEW_ASPECT / previewScale(DryEyeProtocol.TARGET_DISTANCE_CM))),
+        modifier = Modifier.heightIn(max = alignmentArtworkHeight(reserved = 108.dp, minimum = 108.dp,
+            aspect = ALIGNMENT_PREVIEW_ASPECT / DistanceGuide.outlineScale(DryEyeProtocol.TARGET_DISTANCE_CM, state.guideReferenceWidth))),
         title = "戴眼镜",
         distanceCm = state.distanceCm,
         targetCm = DryEyeProtocol.TARGET_DISTANCE_CM,
@@ -316,15 +315,18 @@ internal fun SetupGate(
         faceDetected = state.faceDetected,
     )
     DryEyePreview(state, cameraController)
-    DistanceBanner(distanceStatus(state.distanceCm, state.faceDetected, DryEyeProtocol.TARGET_DISTANCE_CM, DryEyeProtocol.DISTANCE_TOLERANCE_CM), compact = true)
     state.error?.let { EyeText(it, style = typography.body, color = colors.danger) }
 }
+
+private fun DryEyeTestUiState.previewDistance() =
+    distanceStatus(distanceCm, faceDetected, DryEyeProtocol.TARGET_DISTANCE_CM, DryEyeProtocol.DISTANCE_TOLERANCE_CM)
 
 @Composable
 private fun DryEyePreview(state: DryEyeTestUiState, camera: com.zkyjss.eyeproject.core.camera.CameraController?, compact: Boolean = false) {
     HeadAlignmentGuide(state.faceDetected, state.faceCenterX, state.faceCenterY, state.headYawDeg, state.headPitchDeg,
-        state.headRollDeg, cameraController = camera, targetCm = DryEyeProtocol.TARGET_DISTANCE_CM,
-        referenceWidth = state.guideReferenceWidth, distanceReady = state.gateReady, compact = compact)
+        state.headRollDeg, cameraController = camera,
+        referenceWidth = state.guideReferenceWidth, distance = state.previewDistance(),
+        distanceReady = state.gateReady, compact = compact)
 }
 
 @Composable

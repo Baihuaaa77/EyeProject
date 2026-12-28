@@ -247,11 +247,15 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
             centered = activeTest, onHelp = openHelp.takeUnless { s.step == ScreeningStep.PROFILE || s.step == ScreeningStep.RESULT }, scroll = pageScroll, progress = screeningProgress(s),
             onExitPromptChanged = { exitConfirmationOpen = it },
             confirmExit = s.step !in setOf(ScreeningStep.PROFILE, ScreeningStep.ENVIRONMENT, ScreeningStep.RESULT),
-            // 斜视：距离条放到底部，注视目标紧贴顶栏下方
+            // 仅正式追视时固定在下方，引导页由前摄组件统一显示。
             statusAtBottom = kind == ScreeningKind.STRABISMUS,
             diagnosticSaved = kind == ScreeningKind.STRABISMUS,
             // 注视类任务里距离条固定为单行，文字变化不改变高度，避免挤动画布
-            status = { distance?.let { DistanceBanner(it, compact = true, singleLine = gazeTask) } },
+            status = {
+                if (activeTest && !coverWaitingUi && !s.resolutionAdvancePending) {
+                    distance?.let { DistanceBanner(it, compact = true, singleLine = gazeTask) }
+                }
+            },
             // 视标类任务（近视力、移近法、多距离视力、翻转拍）：提示浮在上方淡入，不把视标卡片往下挤
             overlay = { if (opticTask && !s.resolutionAdvancePending) TestNoticeOverlay(notice) },
         ) {
@@ -419,7 +423,7 @@ private fun CoverPreparation(s: ScreeningState, vm: ScreeningTestViewModel) {
             monocularEye = s.visionEye.takeUnless { it == VisionEye.BOTH },
             coverReady = s.presbyopiaCoverReady,
             referenceWidth = s.guideReferenceWidth,
-            distanceReady = s.screeningDistanceStatus()?.zone == DistanceZone.OK,
+            distance = s.screeningDistanceStatus(),
             yawLimit = if (moving) 25f else 20f,
             pitchLimit = if (moving) 25f else 20f,
         )
@@ -428,8 +432,13 @@ private fun CoverPreparation(s: ScreeningState, vm: ScreeningTestViewModel) {
 
 @Composable
 private fun EnvironmentContent(kind: ScreeningKind, s: ScreeningState, vm: ScreeningTestViewModel) {
+    val aspect = ALIGNMENT_PREVIEW_ASPECT / DistanceGuide.outlineScale(
+        if (kind == ScreeningKind.PRESBYOPIA) PresbyopiaProtocol.NEAR_DISTANCE_CM else StrabismusProtocol.DISTANCE_CM,
+        s.guideReferenceWidth,
+    )
     if (kind == ScreeningKind.PRESBYOPIA) {
         SproutSetupCard(
+            modifier = Modifier.heightIn(max = alignmentArtworkHeight(reserved = 108.dp, minimum = 108.dp, aspect = aspect)),
             title = "近视力浇水挑战",
             distanceCm = s.distanceCm,
             targetCm = PresbyopiaProtocol.NEAR_DISTANCE_CM,
@@ -440,7 +449,7 @@ private fun EnvironmentContent(kind: ScreeningKind, s: ScreeningState, vm: Scree
         TestGuide(
             GuideMotion.FIXATE, "手机离眼 ${StrabismusProtocol.DISTANCE_CM.toInt()} cm", "",
             illustration = Modifier.heightIn(max = alignmentArtworkHeight(
-                reserved = 70.dp, minimum = 76.dp, aspect = EYE_POSITION_PREVIEW_ASPECT,
+                reserved = 154.dp, minimum = 76.dp, aspect = aspect,
             )),
         )
     }
@@ -450,9 +459,8 @@ private fun EnvironmentContent(kind: ScreeningKind, s: ScreeningState, vm: Scree
 @Composable
 internal fun ScreeningPreview(s: ScreeningState, vm: ScreeningTestViewModel, compact: Boolean = false) {
     HeadAlignmentGuide(
-        targetCm = distanceGuideTarget(s)?.first ?: PresbyopiaProtocol.NEAR_DISTANCE_CM,
         referenceWidth = s.guideReferenceWidth,
-        distanceReady = s.screeningDistanceStatus()?.zone == DistanceZone.OK,
+        distance = s.screeningDistanceStatus(),
         compact = compact,
         faceDetected = s.faceDetected,
         faceCenterX = s.faceCenterX,

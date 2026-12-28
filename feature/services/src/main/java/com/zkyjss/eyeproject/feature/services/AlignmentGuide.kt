@@ -50,7 +50,7 @@ internal fun AlignmentGuide(s: ScreeningState) {
             // 遮盖环节下方还有动作教学入口，给小屏留出一行。
             val height = when {
                 far -> 210.dp
-                cover -> 248.dp
+                cover -> 204.dp
                 else -> 288.dp
             }
             Box(Modifier.fillMaxWidth().height(height).clip(EyeShapes.large)
@@ -60,8 +60,8 @@ internal fun AlignmentGuide(s: ScreeningState) {
                     if (far) {
                         farScene(t, colors.white, colors.primary, colors.success.copy(alpha = 0.58f))
                     } else {
-                        val r = minOf((if (cover) 41.dp else 51.dp).toPx(), size.width * 0.21f)
-                        val gap = (if (cover) 71.dp else 81.dp).toPx()
+                        val r = minOf((if (cover) 31.dp else 51.dp).toPx(), size.width * 0.21f)
+                        val gap = (if (cover) 62.dp else 81.dp).toPx()
                         val upper = (t * 8).toInt() % 2 == 0
                         for (i in 0..1) {
                             val point = center + Offset(0f, if (i == 0) -gap else gap)

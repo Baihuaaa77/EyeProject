@@ -13,6 +13,27 @@ final class HeadAlignmentGuideTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testFarGuideUsesCalibratedTargetInsteadOfCurrentReading() {
+        let runtime = EyeRuntime(kind: "PRESBYOPIA")
+        for reference: Double in [0.36, 0.5, 0.66] {
+            for current in [52, 67] {
+                runtime.state = ["targetDistanceCm": 67, "distanceCm": current, "guideReferenceWidth": reference]
+                let outline = HeadAndShoulders.guide(for: runtime)
+                let width: CGFloat = 350
+                let height = width / outline.aspect
+                let projected = width * CGFloat(reference) * 40 / 67
+                let path = outline.path(in: CGRect(x: 0, y: 0, width: width, height: height))
+                XCTAssertTrue(path.contains(CGPoint(x: width / 2 + projected * 0.49, y: height * 0.42)))
+                XCTAssertFalse(path.contains(CGPoint(x: width / 2 + projected * 0.54, y: height * 0.42)))
+                for side: CGFloat in [-1, 1] {
+                    XCTAssertTrue(path.contains(CGPoint(x: width / 2 + side * projected * 0.94, y: height * 0.96)))
+                    XCTAssertFalse(path.contains(CGPoint(x: width / 2 + side * projected * 1.05, y: height * 0.96)))
+                }
+            }
+        }
+    }
+
     func testCloserEyePositionProvidesMoreHeadroomWithinPreview() {
         let close = HeadAndShoulders(targetCm: 33)
         XCTAssertLessThan(close.aspect, HeadAndShoulders.previewAspect)
