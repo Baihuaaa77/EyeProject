@@ -4,7 +4,7 @@
 /RelatedWork/
 /analysis/results/
 /simulation/blender/output*/
-/simulation/blender/assets/mpfb_heads/*.blend*
+/simulation/blender/assets/**/*.blend*
 /Benchtop_Experiments/**/*.blend*
 /Benchtop_Experiments/**/*.png
 /Benchtop_Experiments/**/*.stl
