@@ -308,11 +308,11 @@ object ResultReports {
         }
         return ResultReport(
             kind = s.kind.name, level = level, badge = badge, title = title, advice = advice, mood = mood(level),
-            metrics = metrics, evidence = s.evidence, problems = if (valid) emptyList() else s.findings,
+            metrics = metrics, evidence = s.evidence, problems = if (valid) emptyList() else s.findings.distinct(),
             sections = sections, version = ScreeningAssessmentModel.version(s.kind),
             readings = when {
                 strabismus -> eyeReadings.takeIf { metrics.isNotEmpty() }.orEmpty()
-                !valid -> emptyList()
+                !valid -> s.partialNearReadings(path)
                 else -> s.nearReadings(path)
             },
             qualityNotes = if (strabismus) s.evidence.firstOrNull { it.key == "riskConfidence" }?.let { confidence ->
@@ -360,6 +360,7 @@ internal fun ResultReport.toRecordObject(): RecordObject = RecordObject().apply 
     } }))
     put("evidence", evidence.toRecordArray())
     put("problems", RecordArray(problems))
+    put("hasPartialReadings", !valid && readings.isNotEmpty())
     put("qualityNotes", RecordArray(qualityNotes))
     highlight?.let { h -> put("highlight", RecordObject().apply { put("label", h.label); put("value", h.value); put("note", h.note) }) }
     put("readings", RecordArray(readings.map { item -> RecordObject().apply {

@@ -54,7 +54,7 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
             faceCenterBaseline = null
             platform.setExposureLocked(true)
             reflectionCode.begin(ScreeningStep.FAR_FIXATION)
-            _state.update { it.copy(guidePending = false, farWaiting = false, instruction = "${ScreeningInstructions.farTarget}，头和手机保持不动（${StrabismusProtocol.FAR_FIXATION_SECONDS} 秒）。", warning = null) }
+            _state.update { it.copy(guidePending = false, farWaiting = false, instruction = ScreeningInstructions.farTarget, warning = null) }
             runTimedStep(StrabismusProtocol.FAR_FIXATION_SECONDS) {
                 advanceFixation(far = true)
             }

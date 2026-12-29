@@ -35,6 +35,36 @@ class DryEyeTimingTest {
             400, 400, now, 0, 30f, 150f, now)
     }
 
+    @Test fun blinkFramesCannotMoveTheDistanceOrRefreshItsAge() = runTest {
+        val platform = Platform { 1_000 + testScheduler.currentTime }
+        val engine = DryEyeEngine(platform, backgroundScope)
+        engine.skipProfile()
+        engine.startMonitoring()
+        suspend fun feed(closed: Boolean, count: Int) {
+            repeat(count) {
+                val normal = frame(platform.nowMs())
+                val face = normal.faces.single()
+                val open = face.leftEye!!
+                val eye = if (!closed) open else open.copy(
+                    earPoints = open.earPoints.map { Point2f(it.x, 0f) }, irisDiameterPx = 24f)
+                platform.onFrame?.invoke(normal.copy(faces = listOf(face.copy(leftEye = eye, rightEye = eye))))
+                advanceTimeBy(50)
+                runCurrent()
+            }
+        }
+        feed(false, 16)
+        val stable = engine.uiState.value.distanceCm
+        assertTrue(stable in 34f..36f)
+        feed(true, 4)
+        assertEquals(stable, engine.uiState.value.distanceCm)
+        feed(false, 5)
+        assertEquals(stable, engine.uiState.value.distanceCm)
+        feed(true, 12)
+        assertEquals(0f, engine.uiState.value.distanceCm)
+        assertFalse(engine.uiState.value.gateReady)
+        engine.close()
+    }
+
     @Test fun wateringMusicStaysInTheActiveStage() {
         val ready = DryEyeTestUiState(phase = DryEyePhase.Natural)
         assertFalse(ready.playWateringMusic)

@@ -64,6 +64,31 @@ class ExpertFeedbackAndSymmetricTest {
         assertTrue("右眼" in guide)
     }
 
+    @Test fun insufficientReportPreservesSuccessfulStagesAndNamesMissingEyes() {
+        val state = ScreeningState(kind = ScreeningKind.PRESBYOPIA, step = ScreeningStep.RESULT,
+            presbyopiaPath = PresbyopiaPath.B,
+            answers = List(4) { VisionAnswer(ScreeningStep.NEAR_VISION, 40f, 0.5f, 1, 1, true, 700L, 18f, VisionEye.RIGHT) },
+            curvePoints = listOf(CurvePoint(50f, 0.4f)), curveSkippedDistances = setOf(67f))
+        val result = ScreeningAssessmentModel.presbyopia(state)
+        val report = checkNotNull(ResultReports.screening(state.copy(riskLevel = result.riskLevel,
+            features = result.features, evidence = result.evidence, findings = result.findings)))
+        assertFalse(report.valid)
+        assertTrue(report.problems.any { "左眼近视力" in it })
+        assertTrue(report.problems.any { "67 cm 已跳过" in it })
+        assertEquals(listOf("右眼近视力", "50 cm 视力"), report.readings.map { it.label })
+        assertTrue(report.readings.all { it.verdict == "已测得" })
+    }
+
+    @Test fun voiceCuesStayStableAcrossFarGuideAndMatchCoverActions() {
+        val far = ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.FAR_FIXATION)
+        assertEquals(screeningVoiceCue(far), screeningVoiceCue(far.copy(guidePending = true)))
+        assertEquals(screeningVoiceCue(far), screeningVoiceCue(far.copy(farWaiting = true)))
+        assertTrue("顶边" !in screeningVoiceCue(far))
+        val cover = far.copy(step = ScreeningStep.COVER, guidePending = false)
+        assertTrue("压眼球" !in screeningVoiceCue(cover.copy(guidePending = true)))
+        assertEquals("遮右眼", screeningVoiceCue(cover))
+    }
+
     @Test fun displayLimitedPresbyopiaMarksScreenLimitClearly() {
         val answers = VisionEye.entries.flatMap { eye ->
             List(4) { idx ->

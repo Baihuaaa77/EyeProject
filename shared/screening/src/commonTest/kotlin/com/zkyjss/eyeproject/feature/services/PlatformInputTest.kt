@@ -50,12 +50,16 @@ class PlatformInputTest {
         val first = CoverMark("遮住右眼", 0L, null, VisionEye.RIGHT)
         assertEquals("遮住右眼", coverSpokenPrompt(ScreeningState(kind = ScreeningKind.STRABISMUS)))
         val holding = ScreeningState(kind = ScreeningKind.STRABISMUS, coverMarks = listOf(first), coverHolding = true)
+        val active = holding.copy(step = ScreeningStep.COVER, coverHolding = false)
+        assertEquals("遮右眼", screeningVoiceCue(active.copy(coverMarks = emptyList())))
+        assertEquals("移开", screeningVoiceCue(active))
+        assertEquals("遮左眼", screeningVoiceCue(active.copy(coverMarks = listOf(first, CoverMark("移开", 1500L)))))
         assertEquals("遮住右眼", coverSpokenPrompt(holding))
         assertEquals("移开遮盖，双眼注视", coverSpokenPrompt(holding.copy(coverHolding = false)))
     }
 
     @Test fun optotypeLetterIsSpokenAsOptotype() {
-        assertEquals("看视标选方向，同时像平时一样自然眨眼。", screeningSpeechText("看 E 选方向，同时像平时一样自然眨眼"))
+        assertEquals("看清视标，再选方向，同时像平时一样自然眨眼。", screeningSpeechText("看 E 选方向，同时像平时一样自然眨眼"))
         assertEquals("需要更大的视标才能看清。", screeningSpeechText("需要更大的 E 才能看清"))
         // 英文单词里的 E 不受影响
         assertEquals("EYE。", screeningSpeechText("EYE"))

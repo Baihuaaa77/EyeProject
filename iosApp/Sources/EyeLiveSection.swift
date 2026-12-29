@@ -179,25 +179,43 @@ private struct Viewfinder<Live: View>: View {
 /// 不析构预览层、不碰会话——主线程析构预览层要等相机队列上的 stopRunning，是退出检测偶发卡死的原因。
 struct LivePreview: UIViewRepresentable {
     let view: LivePreviewView
-    func makeUIView(context: Context) -> UIView {
-        let container = UIView()
+    // 转场期间旧页和新页可能同时更新，只有在窗口内、已有尺寸的容器才接管预览。
+    final class Host: UIView {
+        weak var preview: LivePreviewView?
+        private var awaitingFirstLayout = true
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { awaitingFirstLayout = true; attach() }
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if let preview, preview.superview === self { preview.frame = bounds }
+            else if awaitingFirstLayout || preview?.window == nil { attach() }
+        }
+        func attach() {
+            guard window != nil, !bounds.isEmpty, let preview else { return }
+            awaitingFirstLayout = false
+            if preview.superview !== self { addSubview(preview) }
+            preview.frame = bounds
+            preview.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        }
+    }
+    func makeUIView(context: Context) -> Host {
+        let container = Host()
         container.backgroundColor = UIColor(EyeStyle.ink)
         container.clipsToBounds = true
-        attach(to: container)
+        container.preview = view
         return container
     }
-    func updateUIView(_ uiView: UIView, context: Context) {
-        if view.superview !== uiView { attach(to: uiView) }
+    func updateUIView(_ uiView: Host, context: Context) {
+        if uiView.preview !== view {
+            uiView.preview = view
+            uiView.attach()
+        } else if view.window == nil { uiView.attach() }
     }
-    static func dismantleUIView(_ uiView: UIView, coordinator: ()) {
-        // 预览视图可能已被新的容器接走，这里只摘下仍挂在本容器上的
-        for sub in uiView.subviews { sub.removeFromSuperview() }
-    }
-    private func attach(to container: UIView) {
-        view.removeFromSuperview()
-        view.frame = container.bounds
-        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        container.addSubview(view)
+    static func dismantleUIView(_ uiView: Host, coordinator: ()) {
+        if let preview = uiView.preview, preview.superview === uiView { preview.removeFromSuperview() }
+        uiView.preview = nil
     }
 }
 

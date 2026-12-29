@@ -147,6 +147,7 @@ internal class ScreeningVoice(context: Context) {
     private val feedbackHandler = Handler(Looper.getMainLooper())
     private var pending: String? = null
     private var utteranceNumber = 0L
+    private var lastSpeechMs = -10_000L
     private var currentUtterance: String? = null
     /** 最近一句播报的文本（送给 TTS 的读法），用于回声过滤。 */
     private var lastSpoken = ""
@@ -186,10 +187,14 @@ internal class ScreeningVoice(context: Context) {
         when (SharedSpeech.available) {
             null -> pending = phrase
             true -> {
+                val phraseText = screeningSpeechText(phrase)
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (lastSpoken == phraseText && now - lastSpeechMs < 4_000L) return
+                lastSpeechMs = now
                 val id = "screening_instruction_${System.identityHashCode(this)}_${++utteranceNumber}"
                 currentUtterance = id
                 speaking = true
-                lastSpoken = screeningSpeechText(phrase)
+                lastSpoken = phraseText
                 if (!SharedSpeech.speak(this, lastSpoken, id, volume)) {
                     currentUtterance = null
                     speaking = false
@@ -247,7 +252,7 @@ internal class SpokenMemory {
 }
 
 /**
- * 播报当前提示。距离偏离时优先提醒，持续偏离每 6 秒换一种说法再提醒；回到合适距离先说一句肯定，
+ * 播报当前提示。距离偏离时优先提醒，持续偏离最多再提醒两次；回到合适距离先说一句肯定，
  * 期间若主提示有变化再接着播报。状态稳定 650 ms 后才开口，避免测距波动不断打断；切到后台不播报。
  * 「请移动到 xx 厘米处」到位后不说肯定（由提示音代替），主提示没变也不重读——远近切换每题都换距离，
  * 否则会反复听到「好，就保持这个距离」。
@@ -260,9 +265,13 @@ internal fun SpeakTestPrompts(
     val owner = LocalLifecycleOwner.current
     val offDistance = distance?.takeIf { allowDistanceReminder && it.clearlyOff() }
     val prompt = offDistance?.spoken ?: base
-    val memory = remember(enabled, prompt.isBlank()) { SpokenMemory() }
+    val memory = remember(enabled) { SpokenMemory() }
     LaunchedEffect(prompt, enabled, distance?.zone, offDistance != null) {
-        if (!enabled || prompt.isBlank()) { voice.stop(); return@LaunchedEffect }
+        if (!enabled) { voice.stop(); return@LaunchedEffect }
+        if (prompt.isBlank()) {
+            memory.next("", distance, null)
+            return@LaunchedEffect
+        }
         if (distance?.zone == DistanceZone.SETTLING) return@LaunchedEffect
         delay(if (offDistance != null && offDistance.zone != DistanceZone.MOVE_TO) DistanceGuide.GRACE_MS else 650L)
         // 让正在说的一句说完再开口：提醒频繁变化时逐句打断，听起来断断续续、很不自然。
@@ -272,8 +281,8 @@ internal fun SpeakTestPrompts(
         val text = memory.next(base, distance, offDistance?.spoken)
         if (foreground() && text.isNotEmpty()) voice.speak(text)
         var repeat = 1
-        while (offDistance != null) {
-            delay(6_000)
+        while (offDistance != null && offDistance.zone != DistanceZone.MOVE_TO && repeat <= 2) {
+            delay(10_000)
             if (foreground()) voice.speak(offDistance.spoken(repeat++) ?: prompt)
         }
     }

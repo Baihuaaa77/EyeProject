@@ -168,7 +168,7 @@ fun DryEyeScreen(
     val basePrompt = when (state.phase) {
         // 选人页不播报：页面标题已写明
         DryEyePhase.Profile -> ""
-        DryEyePhase.Setup -> "戴眼镜，正对手机。"
+        DryEyePhase.Setup -> "请正对手机，保持三十五厘米。"
         DryEyePhase.PracticeGuide -> guideCueDryEyePractice
         DryEyePhase.FormalGuide -> ScreeningInstructions.formalCue(state.naturalSeconds)
         DryEyePhase.OpenCue -> ScreeningInstructions.openTransitionSpeech

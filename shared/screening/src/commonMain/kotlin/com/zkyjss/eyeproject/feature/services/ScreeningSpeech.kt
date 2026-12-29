@@ -28,6 +28,10 @@ fun screeningSpeechText(text: String): String {
         .replace("→", "，然后").replace('／', '或').replace('/', '或')
         .replace(Regex("""\s+"""), "")
         .replace("厘米约", "厘米，约")
+        .replace("视标视标", "视标")
+        .replace("看视标选方向", "看清视标，再选方向")
+        .replace("「", "").replace("」", "")
+        .replace(Regex("""([。！？])，+"""), "$1")
         .replace(Regex("""，+"""), "，")
         .replace(Regex("""，([。！？])"""), "$1")
         .trim('，')
@@ -106,5 +110,49 @@ object SpokenPrompts {
             else -> return null
         }
         return variants[repeat.coerceAtLeast(0) % variants.size]
+    }
+}
+
+/** 以当前任务为播报单位。等待就位、正在作答和每帧更新不重读同一段教学。 */
+fun screeningVoiceCue(s: ScreeningState): String {
+    if (s.pausedForBackground || s.step == ScreeningStep.PROFILE) return ""
+    if (s.stabilityInterrupted) return s.stabilityReason ?: s.instruction
+    if (s.glassesCheckPending) return screeningGuideText(s)
+    if (s.resolutionAdvancePending) return "已测到手机能显示的最小视标，请继续。"
+    if (s.step == ScreeningStep.FAR_FIXATION) return ScreeningInstructions.farTarget
+    if (s.step == ScreeningStep.COVER && !s.guidePending) {
+        // 动作间隔仅约一秒半，只读动作口令，避免跨到下一步。
+        return when (val cue = coverSpokenPrompt(s)) {
+            "遮住右眼" -> "遮右眼"
+            "遮住左眼" -> "遮左眼"
+            "移开遮盖，双眼注视" -> "移开"
+            else -> cue
+        }
+    }
+    if (s.guidePending) return when (s.step) {
+        ScreeningStep.NEAR_VISION -> "请遮住左眼，选择视标的开口方向。"
+        ScreeningStep.DISTANCE_CURVE -> "请用双眼看视标。够不到六十七厘米，可以跳过这一段。"
+        ScreeningStep.FLIPPER -> "请在五十厘米和二十五厘米之间切换，停稳后选择方向。"
+        ScreeningStep.PUSH_UP -> "请遮住左眼，从四十厘米开始。模糊时停一下，仍看不清再点按。"
+        else -> screeningGuideText(s)
+    }
+    if (s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.APPROACH) {
+        return when {
+            s.pushAlignmentHint != null -> s.pushAlignmentHint
+            !s.pushDistanceReady -> ScreeningInstructions.pushDistanceLost
+            (s.pushSpeedCmPerSec ?: 0f) > PresbyopiaProtocol.PUSH_SLOW_DOWN_CM_S -> "请慢一点。"
+            else -> "请慢慢移近。"
+        }
+    }
+    if (s.step == ScreeningStep.NEAR_VISION && s.nearRetryRequired) return s.coverPreparationCue()
+    if (s.step == ScreeningStep.PUSH_UP && s.pushDistanceRetry) return "本次移近没有记录，请重新对准。"
+    (s.gazeWarning ?: s.warning ?: s.presbyopiaCoverHint)?.let { return it }
+    return when (s.step) {
+        ScreeningStep.ENVIRONMENT -> if (s.kind == ScreeningKind.PRESBYOPIA) "请正对手机，保持四十厘米。" else "请正对手机，保持三十三厘米。"
+        ScreeningStep.NEAR_VISION -> if (!s.presbyopiaCoverReady || s.nearAwaitingEyeReady) s.coverPreparationCue() else ""
+        ScreeningStep.PUSH_UP -> s.coverPreparationCue()
+        ScreeningStep.PURSUIT -> "头部保持不动，眼睛跟着萤火虫移动。"
+        ScreeningStep.RESULT -> "测试完成。"
+        else -> ""
     }
 }

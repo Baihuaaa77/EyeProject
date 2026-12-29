@@ -61,18 +61,37 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 cachedFocalPx = cachedGeometry?.focalLengthPx ?: 0f
             }
             val eyePosition = state.kind == ScreeningKind.STRABISMUS
-            val distanceBlink = eyePosition && alignmentDistance.blinkGate.blinking(time, face, coverActive)
-            val iris = if (distanceBlink) emptyList() else if (presbyopia.needsCoverCheck(state) && state.visionEye != VisionEye.BOTH && !state.guidePending) {
-                val eye = if (state.visionEye == VisionEye.LEFT) face?.leftEye else face?.rightEye
-                val optical = if (state.visionEye == VisionEye.LEFT) face?.leftOptical else face?.rightOptical
-                // 贴近时即使测试眼已经移出画面，模型仍可能输出虹膜坐标和直径。
-                // 仅校验未遮眼的像素可见性，不依赖角膜映光点。
-                val targetVisible = state.step != ScreeningStep.PUSH_UP || (eye != null &&
-                    eye.irisPoints.firstOrNull()?.let {
-                        it.x >= 0f && it.x < frame.sourceWidth && it.y >= 0f && it.y < frame.sourceHeight
-                    } == true && (BlinkDetector.ear(eye.earPoints) ?: 0f) >= 0.16f &&
-                    optical?.irisVisibilityContrast?.let { it.isFinite() && it >= 4f } == true)
-                listOfNotNull(eye?.distanceIrisDiameterPx?.takeIf { targetVisible && it.isFinite() && it > 0f })
+            val testEye = if (presbyopia.needsCoverCheck(state) && !state.guidePending) state.visionEye else VisionEye.BOTH
+            val distanceBlink = alignmentDistance.blinkGate.blinking(time, face, coverActive, testEye)
+            var pushHint: String? = null
+            val iris = if (distanceBlink) emptyList() else if (testEye != VisionEye.BOTH) {
+                val eye = if (testEye == VisionEye.LEFT) face?.leftEye else face?.rightEye
+                val optical = if (testEye == VisionEye.LEFT) face?.leftOptical else face?.rightOptical
+                val center = eye?.irisPoints?.firstOrNull()
+                val diameter = eye?.distanceIrisDiameterPx ?: 0f
+                val inside = center != null && center.x >= 0f && center.x < frame.sourceWidth &&
+                    center.y >= 0f && center.y < frame.sourceHeight
+                val contrast = optical?.irisVisibilityContrast
+                // 很近时眼角可能被裁掉，眼白对比度失效。只允许本帧真实双侧虹膜边缘与关键点吻合时补测。
+                val edgeVerified = eye != null && center != null && eye.refinedIrisDiameterPx > 0f &&
+                    diameter / eye.irisDiameterPx in 0.90f..1.10f &&
+                    center.x in diameter * 0.55f..frame.sourceWidth - diameter * 0.55f &&
+                    center.y in diameter * 0.25f..frame.sourceHeight - diameter * 0.25f &&
+                    cachedGeometry?.distanceCm(diameter)?.let { it in 10f..25f } == true
+                val visible = state.step != ScreeningStep.PUSH_UP || (eye != null && inside &&
+                    (BlinkDetector.ear(eye.earPoints) ?: 0f) >= 0.16f &&
+                    (contrast != null && contrast.isFinite() && contrast >= 4f || edgeVerified))
+                if (state.step == ScreeningStep.PUSH_UP && state.pushStage == PushStage.APPROACH) {
+                    val aim = "请把前摄对准${testEye.label}"
+                    pushHint = when {
+                        !inside -> aim
+                        center.x < diameter || center.x > frame.sourceWidth - diameter ||
+                            center.y < diameter || center.y > frame.sourceHeight - diameter -> aim
+                        !visible -> "请稍微拿远，让前摄看清${testEye.label}"
+                        else -> null
+                    }
+                }
+                listOfNotNull(diameter.takeIf { visible && it.isFinite() && it > 0f })
             } else if (coverActive) {
                 coverIris.diameters(time, face, state.coverMarks.lastOrNull()?.covered)
             } else DepthFromIris.diametersPx(face?.leftEye, face?.rightEye)
@@ -88,6 +107,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                     presbyopia.checkPushDistance(time, fromFrame = true)
                     distanceTracker.pushDistance(time) ?: 0f
                 }
+                distanceBlink -> distanceTracker.heldDistance(time) ?: 0f
                 face != null -> {
                     if (!presbyopia.needsCoverCheck(state) || state.guidePending || _state.value.presbyopiaCoverReady) {
                         distanceTracker.add(time, distance)
@@ -388,6 +408,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 _state.update { it.copy(faceDetected = left != null && right != null, distanceCm = smoothedDistance,
                     alignmentDistanceReady = alignmentReady,
                     guideReferenceWidth = DistanceGuide.referenceWidth(cachedGeometry),
+                    pushAlignmentHint = pushHint,
                     faceCenterX = normCenterX, faceCenterY = normCenterY,
                     leftEyeVisible = leftVis, rightEyeVisible = rightVis,
                     frameCount = totalFrames, acceptedFrames = validFrames, cameraFrames = cameraFrameCount,

@@ -400,6 +400,8 @@ class MobileScreeningController(
                 put("gestureNeedsRelease",s.gestureFeedback.needsRelease)
                 put("instruction",s.instruction); put("stepTitle",stepTitle(s.step)); put("guidePending",s.guidePending)
                 put("subjectName",s.subject?.name); put("subjectId",s.subject?.id); put("mode",s.mode)
+                put("voiceCue", screeningVoiceCue(s))
+                put("pushAlignmentHint", s.pushAlignmentHint)
                 put("guideText",screeningGuideText(s)); put("glassesCheck",s.glassesCheckPending)
                 PresbyopiaIntake.glassesCheck(s.fields).let { put("glassesTitle",it.title); put("glassesButton",it.button) }
                 put("flipperCheck",s.flipperCheck); put("pushEye",s.visionEye.label); put("pushDone",s.nearPoints.count { it.eye == s.visionEye })

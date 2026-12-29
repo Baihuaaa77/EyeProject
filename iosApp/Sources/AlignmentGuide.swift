@@ -24,7 +24,7 @@ struct AlignmentGuide: View {
                             accent: EyeStyle.primary, leaf: EyeStyle.success.opacity(0.58))
                             .padding(.bottom, 28)
                             .overlay(alignment: .bottom) {
-                                Text("越过手机上沿，看 6 米外").font(EyeStyle.body)
+                                Text("看 6 米外").font(EyeStyle.body)
                                     .foregroundStyle(EyeStyle.reflectionTarget).padding(.bottom, 8)
                             }
                     } else {

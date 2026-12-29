@@ -77,10 +77,15 @@ final class EyeVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             : "本机未下载离线中文识别，将使用苹果系统在线识别；也可以直接用方向按钮。"
     }
 
-    /// [interrupt] 为 true 时（距离提醒）立即打断当前播报；否则等当前这句说完。
+    private var lastSpeechAt = Date.distantPast
+    func discardQueuedPrompt() { queued = nil }
+
+    /// 距离提醒可打断正在播报的句子，其余提示等上一句说完。
     func speak(_ text: String, interrupt: Bool = true) {
         guard enabled, !text.isEmpty else { return }
+        if text == lastSpoken && Date().timeIntervalSince(lastSpeechAt) < 4 { return }
         if !interrupt && synthesizer.isSpeaking { queued = text; return }
+        lastSpeechAt = Date()
         queued = nil
         synthesizer.stopSpeaking(at: .immediate)
         lastSpoken = text
@@ -123,7 +128,13 @@ final class EyeVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         echoUntil = Date().addingTimeInterval(0.6)
-        if let next = queued { queued = nil; DispatchQueue.main.async { self.speak(next) } }
+        if let next = queued {
+            DispatchQueue.main.async {
+                guard self.queued == next else { return }
+                self.queued = nil
+                self.speak(next)
+            }
+        }
     }
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { echoUntil = Date().addingTimeInterval(0.6) }
 

@@ -14,7 +14,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
@@ -34,9 +38,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.zkyjss.eyeproject.core.camera.CameraController
@@ -45,7 +51,10 @@ import com.zkyjss.eyeproject.core.designsystem.theme.EyeShapes
 import com.zkyjss.eyeproject.core.designsystem.theme.LocalEyeColors
 import com.zkyjss.eyeproject.core.designsystem.theme.LocalEyeTypography
 import com.zkyjss.eyeproject.core.designsystem.theme.testReady
+import com.zkyjss.eyeproject.core.ui.component.EyeButton
+import com.zkyjss.eyeproject.core.ui.component.EyeButtonRole
 import com.zkyjss.eyeproject.core.ui.component.EyeText
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
@@ -77,6 +86,7 @@ internal fun HeadAlignmentGuide(
     distance: DistanceStatus?,
     modifier: Modifier = Modifier,
     cameraController: CameraController? = null,
+    onRetryPreview: ((LifecycleOwner) -> Unit)? = null,
     monocularEye: VisionEye? = null,
     coverReady: Boolean = true,
     yawLimit: Float = 20f,
@@ -93,6 +103,28 @@ internal fun HeadAlignmentGuide(
         abs(faceCenterX - 0.5f) <= 0.24f && abs(faceCenterY - 0.5f) <= 0.24f
     val poseOk = abs(yawDeg ?: 0f) <= yawLimit && abs(pitchDeg ?: 0f) <= pitchLimit && abs(rollDeg ?: 0f) <= 18f
     val frame by alignmentPreview(cameraController)
+    val owner = LocalLifecycleOwner.current
+    val context = LocalContext.current
+    var reconnecting by remember(cameraController) { mutableStateOf(false) }
+    var needsRetry by remember(cameraController) { mutableStateOf(false) }
+    if (onRetryPreview != null) {
+        LaunchedEffect(owner, cameraController, frame == null) {
+            reconnecting = false
+            needsRetry = false
+            if (frame != null) return@LaunchedEffect
+            owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                delay(2_500)
+                if (context.checkSelfPermission(android.Manifest.permission.CAMERA) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    reconnecting = true
+                    onRetryPreview(owner)
+                    delay(3_000)
+                    reconnecting = false
+                    needsRetry = true
+                }
+            }
+        }
+    }
     val targetCm = distance?.targetCm ?: PresbyopiaProtocol.NEAR_DISTANCE_CM
     val eyePosition = eyePositionReady != null
     val scale = DistanceGuide.outlineScale(if (eyePosition) StrabismusProtocol.DISTANCE_CM else targetCm, referenceWidth)
@@ -146,11 +178,19 @@ internal fun HeadAlignmentGuide(
             }
             // 提示独占一行，不参与取景裁切，放大字号也不会盖住肩线。
             EyeText(
-                text = if (aligned) "已对准" else "请正对手机",
+                text = when {
+                    aligned -> "已对准"
+                    reconnecting -> "正在恢复前摄画面"
+                    needsRetry -> "前摄画面中断"
+                    else -> "请正对手机"
+                },
                 style = typography.body,
                 color = colors.white,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             )
+        }
+        if (needsRetry && onRetryPreview != null) {
+            EyeButton("重新连接前摄", EyeButtonRole.SECONDARY, { onRetryPreview(owner) })
         }
     }
 }
@@ -192,7 +232,7 @@ private fun alignmentPreview(cameraController: CameraController?): State<ImageBi
     val owner = LocalLifecycleOwner.current
     return produceState<ImageBitmap?>(null, cameraController, owner) {
         val camera = cameraController ?: return@produceState
-        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val frames = Channel<ImageBitmap?>(Channel.CONFLATED)
             var nextFrameMs = 0L
             val observer: (Bitmap, Long) -> Unit = { source, timeMs ->

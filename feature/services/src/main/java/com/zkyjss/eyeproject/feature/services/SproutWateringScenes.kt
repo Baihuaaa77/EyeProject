@@ -895,6 +895,7 @@ internal fun SproutPushUpStage(
     roundLabel: String,
     onBlur: () -> Float?,
     onStillClear: () -> Unit,
+    alignmentHint: String? = null,
     previewWiltPhase: Float? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -1206,7 +1207,7 @@ internal fun SproutPushUpStage(
                     contentAlignment = Alignment.Center,
                 ) {
                     EyeText(
-                        if (distanceReady) "持续模糊，点这里" else ScreeningInstructions.pushDistanceLost,
+                        if (distanceReady) "持续模糊，点这里" else alignmentHint ?: ScreeningInstructions.pushDistanceLost,
                         style = typography.subtitle, color = EyeGamePalette.Sprout.cardSoilBase, textAlign = TextAlign.Center,
                     )
                 }

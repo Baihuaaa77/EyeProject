@@ -46,7 +46,7 @@ class AlignmentGuideTest {
         capture("near-next")
         compose.runOnIdle { stage.value = ScreeningStep.FAR_FIXATION }
         compose.mainClock.advanceTimeBy(64)
-        compose.onNodeWithText("越过手机上沿，看 6 米外").assertIsDisplayed()
+        compose.onNodeWithText("看 6 米外").assertIsDisplayed()
         compose.onNodeWithText("全程盯住这里看").assertDoesNotExist()
         compose.mainClock.advanceTimeBy(2576)
         capture("far")

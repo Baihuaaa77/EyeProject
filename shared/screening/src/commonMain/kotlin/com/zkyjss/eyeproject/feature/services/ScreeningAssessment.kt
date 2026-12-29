@@ -121,12 +121,26 @@ object ScreeningAssessmentModel {
             "invalid_trials" to state.invalidTrialCount.toDouble(),
         )
         val qualityReasons = buildList {
-            if (VisionEye.entries.any { eye -> near.count { it.eye == eye } < 4 }) add("单眼或双眼近视力题数不足")
-            if (curve.count { it.thresholdDecimal != null } < 2) add("多距离视力有效距离不足 2 个")
+            for (eye in VisionEye.entries) {
+                val count = near.count { it.eye == eye }
+                if (count < 4) add("${eye.label}近视力：有效作答 $count 题，至少需要 4 题")
+            }
+            if (curve.count { it.thresholdDecimal != null } < 2) {
+                val missing = PresbyopiaProtocol.CURVE_DISTANCES.mapNotNull { cm ->
+                    val reason = when {
+                        cm in state.curveSkippedDistances -> "已跳过"
+                        curve.none { it.distanceCm == cm } -> "未完成"
+                        curveAt(cm) == null -> "未测得视力阈值"
+                        else -> return@mapNotNull null
+                    }
+                    "${cm.toInt()} cm $reason"
+                }
+                add("多距离视力有效距离不足 2 个：${missing.joinToString("，")}")
+            }
             if (standard) {
-                if (state.pushSkipped) add("测距中断，已跳过移近")
+                if (state.pushSkipped) add("单眼移近：测距中断，已跳过移近")
                 else eyes.filter { it.count < PresbyopiaProtocol.PUSH_REPEATS }
-                    .forEach { add("${it.eye.label}有效移近测量不足 ${PresbyopiaProtocol.PUSH_REPEATS} 次") }
+                    .forEach { add("${it.eye.label}有效移近测量不足 ${PresbyopiaProtocol.PUSH_REPEATS} 次，已记录 ${it.count} 次") }
                 if (age == null) add("缺少年龄，无法与同龄参考对照")
             }
         }

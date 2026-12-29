@@ -29,16 +29,15 @@ object ScreeningInstructions {
     val pushRetry = "测距中断，本次未记录"
     val pushTitle = "单眼移近 · 每眼 ${PresbyopiaProtocol.PUSH_REPEATS} 次"
     val pushReady = "手机离眼至少 ${PresbyopiaProtocol.PUSH_START_MIN_CM.toInt()} cm"
-    val pushMove = "看 E 慢慢移近。模糊时停，仍看不清再点按"
+    val pushMove = "让前摄对准没遮住的眼睛，慢慢移近。看不清时停一下，仍模糊再点按"
     val pushCue = "遮一只眼，$pushReady。$pushMove。"
     private val curve = PresbyopiaProtocol.CURVE_DISTANCES.map { it.toInt() }
     val curveCue = "双眼看 E 选方向，依次停在 ${curve.joinToString("、")} cm。够不到可跳过 ${curve.first()} cm。"
 
-    val farTarget = "越过手机看 ${StrabismusProtocol.FAR_TARGET_M} 米外"
-    val farHold = "点开始后保持不动 ${StrabismusProtocol.FAR_FIXATION_SECONDS} 秒"
+    val farTarget = "手机保持 ${StrabismusProtocol.DISTANCE_CM.toInt()} cm，目光越过手机，看 ${StrabismusProtocol.FAR_TARGET_M} 米外的远处。"
     val coverActions = StrabismusProtocol.COVER_SEQUENCE
     val coverTitle = "动态遮盖 · ${coverActions.size} 步"
-    val coverCue = "保持${StrabismusProtocol.DISTANCE_CM.toInt()}cm，盯住萤火虫。按提示依次完成 ${coverActions.size} 步，别压眼球。"
+    val coverCue = "保持${StrabismusProtocol.DISTANCE_CM.toInt()}cm，盯住萤火虫。按提示完成 ${coverActions.size} 步遮盖动作。"
 }
 
 /** 等待相机建立基线时要先露出双眼，其余准备时间只提示遮哪只眼和距离。 */
@@ -62,7 +61,7 @@ fun stepTitle(step: ScreeningStep) = when (step) {
 }
 
 /** 看远：等受试者看向 6 米外的目标（界面与语音共用）。 */
-const val FAR_WAIT_PROMPT = "请看着 ${StrabismusProtocol.FAR_TARGET_M} 米外的目标。看好以后，点「已在看远处，开始」。"
+val FAR_WAIT_PROMPT = ScreeningInstructions.farTarget
 
 /** 当前引导页要说的话：戴镜确认优先于步骤示范。 */
 fun screeningGuideText(s: ScreeningState): String =
@@ -75,7 +74,7 @@ fun guideCue(step: ScreeningStep) = when (step) {
     ScreeningStep.DISTANCE_CURVE -> ScreeningInstructions.curveCue
     ScreeningStep.FLIPPER -> "在 ${PresbyopiaProtocol.FLIPPER_FAR_CM.toInt()} 和 ${PresbyopiaProtocol.FLIPPER_NEAR_CM.toInt()} cm 间切换，停稳后看 E 选方向。限时 ${PresbyopiaProtocol.FLIPPER_SECONDS} 秒，可跳过。"
     ScreeningStep.FIXATION -> "手机离眼约 ${StrabismusProtocol.DISTANCE_CM.toInt()} cm。全程盯住中间的萤火虫，不要跟着上下两盏灯看。"
-    ScreeningStep.FAR_FIXATION -> "手机放在眼前约 ${StrabismusProtocol.DISTANCE_CM.toInt()} cm，顶边略低于视线。${ScreeningInstructions.farTarget}的固定目标，${ScreeningInstructions.farHold}。"
+    ScreeningStep.FAR_FIXATION -> ScreeningInstructions.farTarget
     ScreeningStep.COVER -> ScreeningInstructions.coverCue
     ScreeningStep.PURSUIT -> "手机保持${StrabismusProtocol.DISTANCE_CM.toInt()}cm，只用眼睛跟随圆点"
     else -> "正对屏幕，避免背光或强光直射"

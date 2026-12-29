@@ -139,7 +139,7 @@ internal fun StrabismusDarkSession(
                 if (s.stabilityInterrupted) s.instruction else when (s.step) {
                     ScreeningStep.COVER -> if (s.coverHolding) "保持：${s.coverMarks.lastOrNull()?.label.orEmpty()}，看中央萤火虫"
                     else "动态遮盖 (${s.coverMarks.size}/${StrabismusProtocol.COVER_SEQUENCE.size}) · 下一步：${StrabismusProtocol.COVER_SEQUENCE.getOrNull(s.coverMarks.size)?.label.orEmpty()}"
-                    ScreeningStep.FAR_FIXATION -> if (s.farWaiting) "越过手机看 6 米外目标，准备好后开始" else "越过手机看 6 米外 · ${s.secondsLeft} 秒"
+                    ScreeningStep.FAR_FIXATION -> if (s.farWaiting) ScreeningInstructions.farTarget else "越过手机看 6 米外 · ${s.secondsLeft} 秒"
                     else -> "盯住中央星光小萤火虫 · ${s.secondsLeft} 秒"
                 },
                 style = typography.subtitle,

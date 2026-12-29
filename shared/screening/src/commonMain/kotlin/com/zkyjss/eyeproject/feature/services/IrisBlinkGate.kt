@@ -15,7 +15,7 @@ internal class IrisBlinkGate {
         lastFrame = null
     }
 
-    fun blinking(time: Long, face: FaceMetrics?, cover: Boolean): Boolean {
+    fun blinking(time: Long, face: FaceMetrics?, cover: Boolean, testEye: VisionEye = VisionEye.BOTH): Boolean {
         if (face == null || lastFrame?.let { time - it !in 1L..500L } == true) clear()
         face ?: return false
         lastFrame = time
@@ -23,7 +23,10 @@ internal class IrisBlinkGate {
         val r = face.rightEye?.let { BlinkDetector.ear(it.earPoints) }
         val blinkL = left.isBlinking(time, l)
         val blinkR = right.isBlinking(time, r)
-        if (!cover) return l != null && r != null && (blinkL || blinkR)
+        // 单眼检查只用测试眼。被手遮住的一侧不能让测距一直冻结。
+        if (testEye == VisionEye.LEFT) return blinkL
+        if (testEye == VisionEye.RIGHT) return blinkR
+        if (!cover) return blinkL || blinkR
 
         // 手遮一眼时以另一眼为准。只有可见眼也闭合，才暂停本帧测距。
         val visibleL = (face.leftOptical?.irisVisibilityContrast ?: 10f) >= 8f && l != null

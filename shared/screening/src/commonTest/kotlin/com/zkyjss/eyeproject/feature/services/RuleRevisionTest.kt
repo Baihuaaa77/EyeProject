@@ -220,7 +220,11 @@ class RuleRevisionTest {
             nearPoints = listOf(NearPoint(23.5f, eye = VisionEye.RIGHT), NearPoint(17.9f, eye = VisionEye.RIGHT)))
         val result = ScreeningAssessmentModel.presbyopia(state)
         assertEquals(ScreeningRiskLevel.UNKNOWN, result.riskLevel)
-        assertEquals(listOf("测距中断，已跳过移近"), result.findings)
+        assertEquals(listOf("单眼移近：测距中断，已跳过移近"), result.findings)
+        val report = checkNotNull(ResultReports.screening(state.copy(step = ScreeningStep.RESULT,
+            riskLevel = result.riskLevel, features = result.features, findings = result.findings)))
+        assertTrue(report.readings.any { it.label == "右眼移近记录" && it.value.contains("23.5") })
+        assertTrue(report.readings.none { "调节能力" in it.label })
         for (key in listOf("amplitude_right_d", "amplitude_left_d", "amplitude_d", "near_point_cm", "add_d")) {
             assertNull(result.features[key])
         }

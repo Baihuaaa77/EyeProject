@@ -173,7 +173,7 @@ struct EyeTestView: View {
             return runtime.bool("coverHolding") ? "保持：\(runtime.string("coverCurrent"))，看中央萤火虫" : runtime.string("coverPrompt")
         }
         if phase == "FAR_FIXATION" {
-            return runtime.bool("farWaiting") ? "越过手机看 6 米外目标，准备好后开始" : "越过手机看 6 米外 · \(Int(runtime.number("secondsLeft"))) 秒"
+            return runtime.bool("farWaiting") ? ScreeningInstructions.shared.farTarget : "越过手机看 6 米外 · \(Int(runtime.number("secondsLeft"))) 秒"
         }
         return "盯住中央星光小萤火虫 · \(Int(runtime.number("secondsLeft"))) 秒"
     }
@@ -358,6 +358,9 @@ struct EyeTestView: View {
         case .near, .retry, .push:
             Text(runtime.string("presbyopiaCoverHint")).font(EyeStyle.title)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            if runtime.bool("nearRetryRequired") {
+                Text("已保留进度，对准后只重做本题").font(EyeStyle.bodySecondary)
+            }
             let limit: Double = step == .push ? 25 : 20
             HeadAlignmentGuideView(runtime: runtime, yawLimit: limit, pitchLimit: limit)
         case .resolution:
@@ -2555,6 +2558,7 @@ struct HeadAndShoulders: Shape {
 }
 
 struct HeadAlignmentGuideView: View {
+    @State private var previewStalled = false
     @ObservedObject var runtime: EyeRuntime
     var setup = false
     var compact = false
@@ -2606,6 +2610,26 @@ struct HeadAlignmentGuideView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("请正对手机")
             .accessibilityValue(aligned ? "已对准" : "")
+            if previewStalled {
+                Button("重新连接前摄") { runtime.reconnectPreview() }
+                    .buttonStyle(EyeButtonStyle(role: .secondary))
+            }
+        }
+        .task {
+            guard runtime.kind == "PRESBYOPIA" else { return }
+            var attempted = false
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+                if !runtime.previewStalled() {
+                    attempted = false
+                    previewStalled = false
+                } else if !attempted {
+                    attempted = true
+                    runtime.reconnectPreview()
+                } else {
+                    previewStalled = true
+                }
+            }
         }
     }
 }

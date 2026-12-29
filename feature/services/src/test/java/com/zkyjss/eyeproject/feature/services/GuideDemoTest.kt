@@ -22,14 +22,14 @@ class GuideDemoTest {
             ScreeningStep.entries.filter { it.hasAlignmentPreview }.toSet())
         assertTrue(guideCue(ScreeningStep.FIXATION).contains("中间"))
         assertTrue(guideCue(ScreeningStep.FAR_FIXATION).contains(ScreeningInstructions.farTarget))
-        assertTrue(guideCue(ScreeningStep.COVER).contains("遮") || guideCue(ScreeningStep.COVER).contains("别压眼球"))
+        assertTrue("遮" in guideCue(ScreeningStep.COVER) && "压眼球" !in guideCue(ScreeningStep.COVER))
     }
 
     @Test fun captionsAndCuesUseTheSameInstructionsAsTheTest() {
         assertTrue(guideCue(ScreeningStep.PUSH_UP).contains(ScreeningInstructions.pushReady))
         assertTrue(ScreeningInstructions.practiceCue.contains(ScreeningInstructions.trialWindow))
         assertTrue(ScreeningInstructions.formalCue(DryEyeProtocol.NATURAL_SECONDS).contains("我明白了"))
-        assertTrue(guideCue(ScreeningStep.FAR_FIXATION).contains(ScreeningInstructions.farHold))
+        assertEquals("手机保持 33 cm，目光越过手机，看 6 米外的远处。", guideCue(ScreeningStep.FAR_FIXATION))
     }
 
     @Test fun eyePreparationNamesOnlyTheCoveredEyeAndDistance() {

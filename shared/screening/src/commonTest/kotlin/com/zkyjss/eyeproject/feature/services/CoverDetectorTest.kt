@@ -215,19 +215,31 @@ class CoverDetectorTest {
         feedFor(session, leftHidden, 2_000)
         assertTrue(engine.state.value.presbyopiaCoverReady)
         assertTrue(engine.state.value.trialVisible)
-        val shown = engine.state.value.trialId
+        val first = engine.state.value
+        engine.markTrialPresented(first.trialId, 1_000L + testScheduler.currentTime)
+        feedFor(session, leftHidden, 500)
+        engine.answer(first.direction)
+        feedFor(session, leftHidden, 300)
+        val previous = engine.state.value.answers
+        assertEquals(1, previous.size)
+        val interrupted = engine.state.value
+        val shown = interrupted.trialId
+        engine.markTrialPresented(shown, 1_000L + testScheduler.currentTime)
         // 短暂单帧抖动不误中断；持续明确松手露出双眼 ≥ 900 ms 才判遮盖中断。
         feedFor(session, both, 100)
         assertTrue(engine.state.value.trialVisible)
         feedFor(session, both, 1_500)
         assertFalse(engine.state.value.trialVisible)
         engine.answer(0)
-        assertTrue(engine.state.value.answers.isEmpty())
+        assertEquals(previous, engine.state.value.answers)
+        assertTrue(engine.state.value.nearRetryRequired)
         feedFor(session, leftHidden, 2_000)
-        assertFalse(engine.state.value.trialVisible)
-        assertEquals(0, engine.state.value.trialIndex)
-        engine.retryNearQuestion()
-        feedFor(session, leftHidden, 200)
+        assertFalse(engine.state.value.nearRetryRequired)
+        assertEquals(1, engine.state.value.trialIndex)
+        assertEquals(interrupted.visionLevel, engine.state.value.visionLevel)
+        assertEquals(interrupted.visionEye, engine.state.value.visionEye)
+        assertEquals(previous, engine.state.value.answers)
+        assertNotEquals(interrupted.direction, engine.state.value.direction)
         assertTrue(engine.state.value.trialVisible)
         assertNotEquals(shown, engine.state.value.trialId)
         engine.close()
@@ -279,6 +291,24 @@ class CoverDetectorTest {
         feedFor(session, rightEyeAt(cm), 1_200)
         assertTrue(engine.state.value.pushDistanceReady)
         return session
+    }
+
+    @Test fun nearIrisEdgesCanRecoverMissingScleraButNotClosedOrClippedEyes() = runTest {
+        val session = pushTrialAt(18f)
+        val measured = rightEyeAt(18f)
+        val visible = measured.rightEye!!.copy(irisPoints = listOf(Point2f(40f, 38f)),
+            refinedIrisDiameterPx = 400f * 1.17f / 18f)
+        val edge = measured.copy(rightEye = visible, rightOptical = measured.rightOptical!!.copy(irisVisibilityContrast = null))
+        feedFor(session, edge, 600)
+        assertTrue(session.engine.state.value.pushDistanceReady)
+        assertEquals(18f, session.engine.state.value.distanceCm, 0.01f)
+        feedFor(session, edge.copy(rightEye = visible.copy(irisPoints = listOf(Point2f(-1f, 38f)))), 200)
+        assertFalse(session.engine.state.value.pushDistanceReady)
+        feedFor(session, edge.copy(rightEye = visible.copy(earPoints = visible.earPoints.map { Point2f(it.x, 0f) })), 300)
+        assertFalse(session.engine.state.value.pushDistanceReady)
+        feedFor(session, edge, 800)
+        assertTrue(session.engine.state.value.pushDistanceReady)
+        session.engine.close()
     }
 
     @Test fun pushUsesOnlyRefinementOfTheVisibleTestEye() = runTest {
@@ -360,9 +390,9 @@ class CoverDetectorTest {
         assertEquals(ScreeningStep.PUSH_UP, engine.state.value.step)
 
         pushTrialAt(23.5f, session)
-        feedFor(session, null, 1_000)
+        feedFor(session, null, PresbyopiaProtocol.PUSH_DISTANCE_LOSS_MS - 200L)
         assertEquals(PushStage.APPROACH, engine.state.value.pushStage)
-        feedFor(session, null, 300)
+        feedFor(session, null, 400)
         assertTrue(engine.state.value.pushDistanceRetry)
         assertEquals(PushStage.READY, engine.state.value.pushStage)
         engine.markPushBlur()
@@ -804,7 +834,8 @@ class CoverDetectorTest {
         for (helper in listOf("家长", "医生或护士", "其他")) {
             val fields = mapOf("协助测试者" to helper)
             assertTrue(usesSelfCover(fields))
-            assertTrue(coverGuideCue(fields).contains("按提示依次完成"))
+            assertTrue(coverGuideCue(fields).contains("按提示完成 4 步"))
+            assertFalse(coverGuideCue(fields).contains("不压眼球"))
             assertFalse(coverGuideCue(fields).contains("协助者按提示真实遮盖"))
             assertFalse(coverGuideCue(fields).contains("同时点按"))
         }

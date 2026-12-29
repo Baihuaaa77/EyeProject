@@ -76,7 +76,9 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
         if (effectiveReady != s.presbyopiaCoverReady || hint != s.presbyopiaCoverHint) {
             _state.update { it.copy(presbyopiaCoverReady = effectiveReady, presbyopiaCoverHint = if (effectiveReady) null else hint) }
         }
-        if (ready && s.nearAwaitingEyeReady) readyForNearEye()
+        // 只重出中断的这一题。原眼别、档位、题号与此前答案都保留，重新对准后无需再点一次。
+        if (ready && s.nearRetryRequired) retryNearQuestion()
+        else if (ready && s.nearAwaitingEyeReady) readyForNearEye()
         else if (!effectiveReady) invalidateUnsupervisedTrial()
     }
 
@@ -102,8 +104,8 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             it.copy(trialVisible = false, pushStage = PushStage.READY, pushDistanceReady = false, pushSpeedCmPerSec = null,
                 invalidTrialCount = it.invalidTrialCount + 1,
                 nearRetryRequired = it.step == ScreeningStep.NEAR_VISION,
-                direction = if (it.step == ScreeningStep.NEAR_VISION) Random.nextInt(4) else it.direction,
-                warning = "遮盖中断，本次不计，请重新遮好再测")
+                direction = if (it.step == ScreeningStep.NEAR_VISION) (it.direction + Random.nextInt(1, 4)) % 4 else it.direction,
+                warning = if (it.step == ScreeningStep.NEAR_VISION) "已保留进度，对准后只重做本题" else "遮盖中断，请重新遮好再测")
         }
     }
 
@@ -224,6 +226,8 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             val target = trialTargetCm(s) ?: return
             val now = platform.nowMs()
             if (needsCoverCheck(s) && !s.presbyopiaCoverReady && !coverIsCurrent(s, now)) { invalidateUnsupervisedTrial(); return }
+            // 明确遮错眼的宽限期仅保留题面，不能用双眼看到的方向作答。
+            if (s.step == ScreeningStep.NEAR_VISION && nearExplicitWrongSinceMs != null) return
             if (byVoice && !voiceGuard.accept(now)) return
             val answerDistance = distanceTracker.estimate(now)?.distanceCm
             if (!distanceTracker.acceptableAnswer(target, s.trialDistanceCm, PresbyopiaProtocol.ANSWER_TOLERANCE_CM, now)) {
@@ -353,7 +357,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             questionStartMs = 0L
             approachUncoveredSinceMs = null
             lastPushReadingMs = now
-            _state.update { it.copy(pushStage = PushStage.APPROACH, pushDistanceReady = true, pushDistanceRetry = false,
+            _state.update { it.copy(pushStage = PushStage.APPROACH, pushAlignmentHint = null, pushDistanceReady = true, pushDistanceRetry = false,
                 trialVisible = true, trialId = nextTrialId, distanceCm = distance, instruction = ScreeningInstructions.pushMove,
                 trialOptotypePx = spec.sizePx, trialDistanceCm = distance, pushStartCm = distance, direction = 0, warning = null) }
             pushTrace.clear(); pushTraceStartMs = now
@@ -383,7 +387,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
         coverDetector.resetCandidate()
         pushTrace.clear()
         questionStartMs = 0L
-        _state.update { it.copy(pushStage = PushStage.READY, trialVisible = false, pushDistanceReady = false,
+        _state.update { it.copy(pushStage = PushStage.READY, trialVisible = false, pushAlignmentHint = null, pushDistanceReady = false,
             pushDistanceRetry = true, pushSpeedCmPerSec = null, pushStartCm = null, distanceCm = 0f,
             presbyopiaCoverReady = false, presbyopiaCoverHint = null, invalidTrialCount = it.invalidTrialCount + 1,
             instruction = pushInstruction(it.visionEye), warning = null) }

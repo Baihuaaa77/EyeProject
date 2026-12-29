@@ -33,6 +33,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
     /** 按时间判定眨眼（与帧率无关）+ 个人自适应阈值，见 [BlinkDetector]。 */
     private val blinkDetector = BlinkDetector.dryEyeEar()
     private val distanceTracker = ScreeningDistanceTracker()
+    private val distanceBlinkGate = IrisBlinkGate()
     private val blinkEvents = TimeEventQueue()
 
     private var lastDistanceCm = 0f
@@ -158,6 +159,7 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
 
     internal fun resetDistance() {
         distanceTracker.clear()
+        distanceBlinkGate.clear()
         lastDistanceCm = 0f
         eyesVisible = false
         _uiState.update { it.copy(gateReady = false, faceDetected = false, distanceCm = 0f) }
@@ -691,9 +693,10 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
             !_uiState.value.paused && _uiState.value.phase != DryEyePhase.OpenCue
         if (collecting && formalFrameTimes.size < MAX_TRACE_FRAMES) formalFrameTimes += frameMs
         val geometry = platform.cameraGeometry(frame.sourceWidth, frame.sourceHeight)
+        val blinking = distanceBlinkGate.blinking(frameMs, face, cover = false)
         if (eyesDetected) {
             blinkDetector.update(BlinkDetector.averageEar(face.leftEye, face.rightEye), frameMs)
-            val diameters = DepthFromIris.diametersPx(face.leftEye, face.rightEye)
+            val diameters = if (blinking) emptyList() else DepthFromIris.diametersPx(face.leftEye, face.rightEye)
             if (diameters.size == 2) {
                 distanceCm = geometry.distanceCm(diameters.average().toFloat())
             }
@@ -706,7 +709,11 @@ class DryEyeEngine(platform: ScreeningPlatform, private val scope: CoroutineScop
         // 与老视、眼位相同的三帧中位数，抑制虹膜关键点逐帧跳动造成的距离抖动
         val now0 = platform.nowMs()
         if (distanceCm > 0f) distanceTracker.add(now0, distanceCm)
-        distanceCm = if (eyesDetected) distanceTracker.estimate(now0)?.distanceCm ?: distanceCm else 0f
+        distanceCm = when {
+            !eyesDetected -> 0f
+            blinking -> distanceTracker.heldDistance(now0) ?: 0f
+            else -> distanceTracker.estimate(now0)?.distanceCm ?: distanceCm
+        }
         lastDistanceCm = distanceCm
         if (collecting && earTrace.size < MAX_TRACE_FRAMES) {
             earTrace += floatArrayOf((frameMs - formalStartMs) / 1000f,

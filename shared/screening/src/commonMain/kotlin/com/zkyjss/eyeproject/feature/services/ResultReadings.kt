@@ -35,7 +35,6 @@ private fun Double?.number(unit: String) = this?.takeIf { it.isFinite() }?.let {
 }
 
 internal fun DryEyeReport.readings(fields: Map<String, String>): List<ResultReading> {
-    if (!valid) return emptyList()
     val blink = evidence.firstOrNull { it.key == "blink" }?.components.orEmpty()
     val visual = evidence.firstOrNull { it.key == "visual" }
     val symptom = evidence.firstOrNull { it.key == "symptom" }
@@ -55,7 +54,13 @@ internal fun DryEyeReport.readings(fields: Map<String, String>): List<ResultRead
                 ?: if (symptom.status == EvidenceStatus.NORMAL) "无" else "有不适"
             add(reading("眼部不适", answer, symptom.status, "需关注"))
         }
-    }.attentionFirst()
+    }.attentionFirst().let { rows ->
+        if (valid) rows else rows.filter {
+            // 未完成、跟踪或距离质量不合格时不展示受影响的客观量。
+            it.status != EvidenceStatus.UNAVAILABLE && (it.label == "眼部不适" ||
+                validityReasons.all { reason -> "题数不足" in reason } && it.label in setOf("眨眼频率", "最长睁眼时间"))
+        }.map { it.copy(status = EvidenceStatus.UNCERTAIN, verdict = "已记录") }
+    }
 }
 
 /** 眼位报告统一用棱镜度显示偏斜大小，原始记录保留方向符号，判定沿用未取整的读数。 */
@@ -142,4 +147,34 @@ internal fun ResultReport.visibleSections(): List<ResultSection> = buildList {
         }
     }
     highlight?.let { add(ResultSection(it.label, listOf(ResultRow("", it.value), ResultRow("", it.note)))) }
+}
+
+/** 整体无法分级时仍可报告已通过的视标、完成的轮次。单项只陈述读数，不推断总体风险。 */
+internal fun ScreeningState.partialNearReadings(path: PresbyopiaPath): List<ResultReading> = buildList {
+    fun record(label: String, value: String) {
+        add(ResultReading(label, value, EvidenceStatus.UNCERTAIN, "已测得"))
+    }
+    for (eye in VisionEye.entries) {
+        val value = features["near_${eye.name.lowercase()}_decimal"]?.takeIf { it.isFinite() && it > 0 }
+        if (value != null) record(eye.label + "近视力",
+            (if (eye in nearResolutionLimitedEyes) "≥ " else "") + decimalString(value, 1))
+        else if (answers.count { it.step == ScreeningStep.NEAR_VISION && it.eye == eye } >= 4) {
+            record(eye.label + "近视力", "未通过最大档")
+        }
+    }
+    for (point in curvePoints) {
+        val value = point.thresholdDecimal?.takeIf { it.isFinite() && it > 0 } ?: continue
+        record("${point.distanceCm.toInt()} cm 视力", (if (point.resolutionLimited) "≥ " else "") + decimalString(value.toDouble(), 1))
+    }
+    if (path.standardAmplitude) {
+        for (eye in PresbyopiaProtocol.PUSH_EYES) {
+            val points = nearPoints.filter { it.eye == eye && it.distanceCm.isFinite() && it.distanceCm > 0f }
+            if (points.isNotEmpty()) record(eye.label + "移近记录", points.joinToString("、") {
+                (if (it.censored) "≤ " else "") + decimalString(it.distanceCm.toDouble(), 1)
+            } + " cm")
+        }
+        if (features["flipper_completed"] == 1.0) features["flipper_cycles_per_min"]?.let {
+            record("远近切换", "${it.toInt()} 个完整循环")
+        }
+    }
 }

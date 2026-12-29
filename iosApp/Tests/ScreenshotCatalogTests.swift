@@ -142,9 +142,9 @@ final class ScreenshotCatalogTests: XCTestCase {
             try await testShot("75c-老视-多距离引导", "PRESBYOPIA", "DISTANCE_CURVE", dark,
                 values: ["distanceCm": 52, "targetDistanceCm": 67, "guidePending": true, "stepTitle": "多距离视力",
                          "guideText": "双眼看 E 选方向，够不到可跳过 67 cm。"])
-            try await testShot("76-眼位-看远准备", "STRABISMUS", "FAR_FIXATION", dark, values: ["guidePending": true, "stepTitle": "看远 · 8 秒", "guideText": "手机放在眼前约 33 cm，顶边略低于视线。越过手机看 6 米外的固定目标，点开始后保持不动 8 秒。"])
+            try await testShot("76-眼位-看远准备", "STRABISMUS", "FAR_FIXATION", dark, values: ["guidePending": true, "stepTitle": "看远 · 8 秒", "guideText": ScreeningInstructions.shared.farTarget])
             try await testShot("76a-眼位-看远距离偏远", "STRABISMUS", "FAR_FIXATION", dark,
-                values: ["guidePending": true, "stepTitle": "看远 · 8 秒", "guideText": "手机放在眼前约 33 cm，顶边略低于视线。越过手机看 6 米外的固定目标，点开始后保持不动 8 秒。", "distanceCm": 38.52])
+                values: ["guidePending": true, "stepTitle": "看远 · 8 秒", "guideText": ScreeningInstructions.shared.farTarget, "distanceCm": 38.52])
             try await testShot("77-眼位-看远计时", "STRABISMUS", "FAR_FIXATION", dark, values: ["farWaiting": false, "secondsLeft": 7])
             for selfCover in [false, true] {
                 try await testShot("78-眼位-交替遮盖演示-\(selfCover ? "自行遮眼" : "协助者")", "STRABISMUS", "COVER", dark,
@@ -397,6 +397,12 @@ final class ScreenshotCatalogTests: XCTestCase {
         let invalid = try XCTUnwrap(ReportModel(value))
         XCTAssertTrue(invalid.readings.isEmpty)
         XCTAssertTrue(invalid.userSections.isEmpty)
+        value["hasPartialReadings"] = true
+        value["problems"] = ["左眼移近测距中断"]
+        let partial = try XCTUnwrap(ReportModel(value))
+        XCTAssertFalse(partial.valid)
+        XCTAssertEqual(partial.readings.first?.label, "右眼近视力")
+        XCTAssertEqual(partial.problems, ["左眼移近测距中断"])
         value.removeValue(forKey: "userSections")
         XCTAssertEqual(ReportModel(value)?.userSections.first?.title, "旧版数据")
     }

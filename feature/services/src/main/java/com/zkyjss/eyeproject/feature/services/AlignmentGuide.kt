@@ -74,7 +74,7 @@ internal fun AlignmentGuide(s: ScreeningState) {
                     }
                 }
                 if (far) {
-                    EyeText("越过手机上沿，看 6 米外", Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                    EyeText("看 6 米外", Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
                         style = type.body, color = colors.white)
                 } else {
                     EyeText("全程盯住这里看", Modifier.align(Alignment.CenterEnd).fillMaxWidth(0.5f)

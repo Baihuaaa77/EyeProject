@@ -25,6 +25,13 @@ class ScreeningDistanceTracker {
         while (samples.isNotEmpty() && timeMs - samples.first().timeMs > HISTORY_MS) samples.removeFirst()
     }
 
+    /** 固定距离眨眼只冻结显示，不能写回窗口或刷新样本时间。 */
+    internal fun heldDistance(nowMs: Long): Float? {
+        val last = samples.lastOrNull() ?: return null
+        if (nowMs - last.timeMs !in 0L..IrisBlinkGate.MAX_HOLD_MS) return null
+        return estimate(last.timeMs)?.distanceCm
+    }
+
     /** 移近途中不能跟固定距离的视力题一样容忍缺帧，重新入镜后单独积累新样本。 */
     internal fun addPushFrame(timeMs: Long, distanceCm: Float) {
         val last = samples.lastOrNull()

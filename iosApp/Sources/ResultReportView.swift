@@ -18,6 +18,13 @@ struct ResultReportView: View {
                 if !report.readings.isEmpty {
                     ReadingPanel(readings: report.readings)
                 }
+                if !report.valid && !report.problems.isEmpty {
+                    Text("数据不足的环节与原因").font(EyeStyle.subtitle)
+                    ForEach(report.problems.indices, id: \.self) { index in
+                        Text("· \(report.problems[index])").font(EyeStyle.body)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 if report.valid && (runtime.kind == "DRY_EYE" || runtime.kind == "PRESBYOPIA") {
                     SproutBloomResultCardView(
                         testTitle: runtime.kind == "DRY_EYE" ? "干眼自测完成" : "老视自测完成",
@@ -82,6 +89,7 @@ struct ReportModel {
 
     let level: String, dataStatus: String, title: String, advice: String, footnote: String
     let valid: Bool
+    let problems: [String]
     let readings: [Reading]
     let userSections: [Section]
     var attentionCount: Int { readings.filter { $0.status == "ABNORMAL" }.count }
@@ -96,8 +104,10 @@ struct ReportModel {
         advice = !valid && tip.isEmpty ? "请按提示重新测试。" : tip
         footnote = d["footnote"] as? String ?? ""
 
-        // 无效报告不展示读数，也不从旧版指标和依据中猜测对应关系。
-        let items = valid ? (d["readings"] as? [[String: Any]] ?? []) : []
+        problems = d["problems"] as? [String] ?? []
+        // 仅展示共享引擎明确保留的单项，不推断旧记录中哪些结果可用。
+        let showReadings = valid || (d["hasPartialReadings"] as? Bool == true)
+        let items = showReadings ? (d["readings"] as? [[String: Any]] ?? []) : []
         readings = items.enumerated().compactMap { index, item in
             guard let label = item["label"] as? String, !label.isEmpty,
                   let value = item["value"] as? String, !value.isEmpty,

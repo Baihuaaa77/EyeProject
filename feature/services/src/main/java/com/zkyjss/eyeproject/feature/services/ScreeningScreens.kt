@@ -130,24 +130,6 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
             viewModel.markTrialPresented(s.trialId, android.os.SystemClock.elapsedRealtime())
         }
     }
-    val voicePrompt = when (s.step) {
-        // 选人页不播报：页面标题已写明，开口就问「这次测谁」显得突兀
-        ScreeningStep.PROFILE -> ""
-        ScreeningStep.ENVIRONMENT -> if (kind == ScreeningKind.PRESBYOPIA) "请正对屏幕，保持约四十厘米。" else "请正对屏幕，保持约三十三厘米。"
-        ScreeningStep.NEAR_VISION -> if (s.nearAwaitingEyeReady || !s.presbyopiaCoverReady) s.coverPreparationCue() else "看 E 选方向。"
-        ScreeningStep.PUSH_UP -> if (s.pushStage == PushStage.READY) s.coverPreparationCue()
-            else "看着E，慢慢移近。模糊后停一下，仍看不清就点按。"
-        // 67 cm 语音明确提示可跳过；50 / 33 cm 提示双眼同时观看。
-        ScreeningStep.DISTANCE_CURVE -> if ((PresbyopiaProtocol.CURVE_DISTANCES.getOrNull(s.curveIndex) ?: 0f) >= 60f)
-            "当前测六十七厘米，双眼同时观看。如果手臂够不到，可以点击“跳过六十七厘米检查”，直接测五十和三十三厘米。"
-            else "双眼同时观看，不需要遮眼。停稳后视标会自动出现，请选择开口方向。"
-        ScreeningStep.FLIPPER -> if (s.flipperCheck) "先确认两个距离都能看清。停稳后视标会自动出现，请选择开口方向。" else "停稳后视标会自动出现，请选择开口方向。"
-        ScreeningStep.FIXATION -> "请盯住中央的星光小萤火虫，保持三十三厘米不动。"
-        ScreeningStep.FAR_FIXATION -> if (s.farWaiting) FAR_WAIT_PROMPT else "请越过手机看六米外的目标，头和手机不动。"
-        ScreeningStep.COVER -> coverSpokenPrompt(s)
-        ScreeningStep.PURSUIT -> "请只用眼睛跟随飞舞的萤火虫，头不要动。"
-        ScreeningStep.RESULT -> "测试完成，请查看结果。"
-    }
     val guidance = screeningGuidance(s)
     val distance = s.screeningDistanceStatus()
     val guidanceDistance = distance?.takeUnless { it.minimumOnly || (s.guidePending && !s.alignmentDistanceRequired) }
@@ -160,11 +142,6 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         onDispose { if (gestureActive) viewModel.stopGestureAnswers() }
     }
     val lostPushDistance = s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.APPROACH && !s.pushDistanceReady
-    val retryPush = s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.READY && s.pushDistanceRetry
-    // 失距与恢复时立即打断上一条指令，避免一边提示拿远一边还在播“慢慢移近”。
-    LaunchedEffect(lostPushDistance, retryPush) {
-        if (s.step == ScreeningStep.PUSH_UP && !s.guidePending) voice.stop()
-    }
     val voiceActive = voiceAnswersForThisTest && !s.guidePending && !lostPushDistance && s.step in setOf(
         ScreeningStep.NEAR_VISION, ScreeningStep.FLIPPER, ScreeningStep.DISTANCE_CURVE, ScreeningStep.PUSH_UP)
     val voiceAnswer = rememberVoiceAnswer(voiceActive && !settingsOpen && !helpOpen, voice, settings.answersEnabled) { command ->
@@ -181,21 +158,10 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
             command == VoiceCommand.Unsure -> viewModel.answer(-1, byVoice = true)
         }
     }
-    // 引导与告警优先于距离提醒，距离提醒优先于其余提示。
-    val urgent = when {
-        s.stabilityInterrupted -> s.stabilityReason
-        s.guidePending -> screeningGuideText(s)
-        s.resolutionAdvancePending -> s.nearStopReason
-        lostPushDistance -> ScreeningInstructions.pushDistanceLost
-        retryPush -> ScreeningInstructions.pushRetry
-        else -> s.gazeWarning ?: s.warning ?: s.presbyopiaCoverHint
-    }
-    val basePrompt = urgent ?: guidance?.takeUnless { it == "保持稳定" || it.startsWith("太近") || it.startsWith("太远") || it.startsWith("请移动到") || it == "请正对屏幕" }
-        ?: voicePrompt
-    SpeakTestPrompts(
-        voice, voiceEnabled && !settingsOpen && !helpOpen, basePrompt,
-        guidanceDistance, allowDistanceReminder = !s.stabilityInterrupted && (kind == ScreeningKind.STRABISMUS || urgent == null),
-    )
+    val canRemind = !s.stabilityInterrupted && (kind == ScreeningKind.STRABISMUS ||
+        (!s.guidePending && s.warning == null && s.presbyopiaCoverHint == null && !s.nearRetryRequired))
+    SpeakTestPrompts(voice, voiceEnabled && !settingsOpen && !helpOpen, screeningVoiceCue(s),
+        guidanceDistance, allowDistanceReminder = canRemind)
     DisposableEffect(viewModel, voice) { onDispose { viewModel.stopCamera(); voice.close() } }
     DisposableEffect(kind, context) {
         val window = (context as? Activity)?.window
@@ -411,7 +377,10 @@ private fun CoverPreparation(s: ScreeningState, vm: ScreeningTestViewModel) {
                 minStartCm = PresbyopiaProtocol.PUSH_START_MIN_CM,
                 coverReady = s.presbyopiaCoverReady,
             )
-        } else SproutCoverWaitCard(hint = cue)
+        } else {
+            SproutCoverWaitCard(hint = cue)
+            if (s.nearRetryRequired) EyeText("已保留进度，对准后只重做本题", style = LocalEyeTypography.current.bodySecondary, color = LocalEyeColors.current.textPrimary)
+        }
         HeadAlignmentGuide(
             faceDetected = s.faceDetected || s.distanceCm > 0f,
             faceCenterX = s.faceCenterX,
@@ -420,6 +389,7 @@ private fun CoverPreparation(s: ScreeningState, vm: ScreeningTestViewModel) {
             pitchDeg = s.headPose?.pitchDeg,
             rollDeg = s.headPose?.rollDeg,
             cameraController = vm.cameraController,
+            onRetryPreview = vm::retryCamera,
             monocularEye = s.visionEye.takeUnless { it == VisionEye.BOTH },
             coverReady = s.presbyopiaCoverReady,
             referenceWidth = s.guideReferenceWidth,
@@ -469,6 +439,7 @@ internal fun ScreeningPreview(s: ScreeningState, vm: ScreeningTestViewModel, com
         pitchDeg = s.headPose?.pitchDeg,
         rollDeg = s.headPose?.rollDeg,
         cameraController = vm.cameraController,
+        onRetryPreview = if (s.kind == ScreeningKind.PRESBYOPIA && !s.pausedForBackground) vm::retryCamera else null,
         eyePositionReady = s.alignmentDistanceReady.takeIf { s.kind == ScreeningKind.STRABISMUS },
     )
 }
@@ -524,6 +495,7 @@ internal fun PushUpContent(s: ScreeningState, vm: ScreeningTestViewModel) {
                 visible = s.trialVisible,
                 startCm = s.pushStartCm ?: 67f,
                 currentCm = s.distanceCm.takeIf { s.pushDistanceReady },
+                alignmentHint = s.pushAlignmentHint,
                 speedCmPerSec = s.pushSpeedCmPerSec.takeIf { s.pushDistanceReady },
                 roundLabel = "${s.visionEye.label} 第 ${s.pushRound()}/${PresbyopiaProtocol.PUSH_REPEATS} 次",
                 onBlur = {

@@ -72,6 +72,12 @@ internal fun ResultReportView(
         ResultHero(report)
         if (saveError != null) EyeText(saveError, style = typography.body, color = colors.danger)
         if (report.readings.isNotEmpty()) ReadingPanel(report.readings)
+        if (!report.valid && report.problems.isNotEmpty()) {
+            EyeText("数据不足的环节与原因", style = typography.subtitle, color = colors.textPrimary)
+            report.problems.distinct().forEach { reason ->
+                EyeText("· $reason", style = typography.body, color = colors.textPrimary)
+            }
+        }
         topBanner?.invoke()
         if (aiCard != null) AiExplanationCard(aiCard, onGenerate = { onExplain(false) }, onAgree = { onExplain(true) })
         if (onExport != null && LocalDensity.current.fontScale > 1.15f) {

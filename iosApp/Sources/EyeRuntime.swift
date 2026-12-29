@@ -16,6 +16,8 @@ final class EyeRuntime: ObservableObject {
     let voice = EyeVoice()
     let feedback = EyeFeedback()
     private var timer: Timer?
+    private var lastCameraFrame = Date.distantPast
+    private var lastReconnect = Date.distantPast
     private var lastSnapshot = ""
     private var lastPrompt = ""
     private var lastBase = ""
@@ -62,7 +64,11 @@ final class EyeRuntime: ObservableObject {
         kind == "PRESBYOPIA" && string("phase") == "PUSH_UP" && !bool("guidePending") && string("pushStage") == "APPROACH"
     }
     var pushDistanceReady: Bool { pushApproaching && bool("pushDistanceReady") }
-    var pushBlurTitle: String { pushDistanceReady ? "持续模糊，点这里" : ScreeningInstructions.shared.pushDistanceLost }
+    var pushBlurTitle: String {
+        if pushDistanceReady { return "持续模糊，点这里" }
+        let hint = string("pushAlignmentHint")
+        return hint.isEmpty ? ScreeningInstructions.shared.pushDistanceLost : hint
+    }
     var pushRetryNotice: String? {
         guard kind == "PRESBYOPIA", string("phase") == "PUSH_UP", !bool("guidePending"),
               string("pushStage") == "READY", bool("pushDistanceRetry") else { return nil }
@@ -95,7 +101,10 @@ final class EyeRuntime: ObservableObject {
     private(set) lazy var controller = MobileScreeningController(systemEvent: { [weak self] event in
         DispatchQueue.main.async {
             guard let self = self, !self.closed else { return }
-            if event == "camera:start" { self.camera.start() }
+            if event == "camera:start" {
+                self.lastCameraFrame = Date()
+                self.camera.start()
+            }
             else if event == "camera:stop" { self.camera.stop() }
             else if event == "camera:lockExposure" { self.camera.setExposureLocked(true) }
             else if event == "camera:unlockExposure" { self.camera.setExposureLocked(false) }
@@ -161,6 +170,7 @@ final class EyeRuntime: ObservableObject {
         }
         frames = FrameMailbox<CameraSample>(limit: 8) { [weak self] batch in
             guard let self = self, !self.closed else { return }
+            if !batch.isEmpty { self.lastCameraFrame = Date() }
             for f in batch {
                 self.controller.cameraFace(face: f.face, imageWidth: f.width, imageHeight: f.height,
                     focalLengthPx: f.focal, timeMs: f.time, brightness: f.brightness,
@@ -235,68 +245,65 @@ final class EyeRuntime: ObservableObject {
         exitConfirmationPresented = value
         updateGestureAnswers()
     }
-    /// 与安卓同一套播报：距离偏离优先，持续偏离每 6 秒换一种说法；回到合适距离先肯定一句，主提示有变化再接着说。
+    /// 与安卓同一套播报：距离偏离优先，持续偏离最多再提醒两次；回到合适距离先肯定一句，主提示有变化再接着说。
     private func speakPrompts() {
-        guard !calibratingDistance else { return }
+        guard isForeground, !settingsPresented, !calibratingDistance else { return }
         let phase = string("phase")
         let coverCue = string("presbyopiaCoverHint")
         let aligning = !bool("guidePending") && !coverCue.isEmpty &&
             (phase == "NEAR_VISION" || (phase == "PUSH_UP" && string("pushStage") == "READY"))
         let base: String
-        // 选人页不播报：页面标题已写明（与安卓一致）
-        if phase == "Profile" || phase == "PROFILE" { base = "" }
-        else if phase == "Setup" || phase == "ENVIRONMENT" {
-            base = kind == "STRABISMUS" ? alignmentCue : "请正对屏幕，保持四十厘米。"
-        } else if kind == "STRABISMUS" && bool("guidePending") {
-            base = string("guideText")
-        } else if bool("stabilityInterrupted") {
-            base = string("instruction")
-        } else if bool("calibrationPaused") {
-            // 与安卓一致：校准暂停时播报暂停原因
-            base = string("warning")
+        if kind == "PRESBYOPIA" || kind == "STRABISMUS" {
+            base = string("voiceCue")
+        } else if phase == "Profile" || phase == "PROFILE" {
+            base = ""
+        } else if phase == "Setup" && kind == "DRY_EYE" {
+            base = "请正对手机，保持三十五厘米。"
         } else if phase == "Rest" {
             let tip = string("restTip")
             base = Int(number("secondsLeft")) <= 1 ? "请睁开眼睛" : (tip.isEmpty ? "请闭上眼睛休息" : tip)
         } else if phase == "OpenCue" {
             base = ScreeningInstructions.shared.openTransitionSpeech
-        } else if let pushVoicePrompt {
-            base = pushVoicePrompt
-        } else if aligning {
-            base = coverCue
-        } else if phase == "DISTANCE_CURVE" && !bool("guidePending") && bool("canSkipCurve67") {
-            base = "当前测六十七厘米，双眼同时观看。如果手臂够不到，可以点击“跳过六十七厘米检查”，直接测五十和三十三厘米。"
-        } else if phase == "COVER" && !bool("guidePending") {
-            // 与安卓同一读法：保持期间不重复播报，保持结束只读下一动作。
-            base = string("coverPrompt")
         } else { base = string("instruction") }
         // 建立双眼基线时，单眼未识别的语音不能盖过“请露出双眼”。
         let detectedZone = (state["distanceZone"] as? NSNumber)?.int32Value ?? 0
         let zone: Int32 = aligning && detectedZone >= 2 ? 0 : detectedZone
-        // 换目标距离途中：67 cm 同步播报可选跳过提示；其余距离播报「请移动到 xx 厘米处」
-        let moveTo = (state["distanceMoveToCm"] as? NSNumber)?.intValue
-        let movePrompt = moveTo.map { cm in
-            (phase == "DISTANCE_CURVE" && cm >= 60)
-                ? "请移动到 \(cm) 厘米处。如果手臂够不到，可以点击“跳过六十七厘米检查”，直接测五十和三十三厘米。"
-                : "请移动到 \(cm) 厘米处。"
-        }
+        let moveTo = bool("guidePending") ? nil : (state["distanceMoveToCm"] as? NSNumber)?.intValue
+        let movePrompt = moveTo.map { "请移动到 \($0) 厘米处。" }
         let distanceText = alignmentBlocked ? alignmentCue :
             (movePrompt ?? (zone != 0 ? controller.distancePrompt(zone: zone, count: 0) : nil))
         let prompt = bool("stabilityInterrupted") ? base : (distanceText ?? base)
-        if !prompt.isEmpty && prompt != lastPrompt {
+        if prompt.isEmpty {
+            if !lastPrompt.isEmpty {
+                promptWork?.cancel()
+                voice.discardQueuedPrompt()
+                lastPrompt = ""
+                lastBase = ""
+                lastWasDistance = false
+                lastWasMove = false
+            }
+            return
+        }
+        if prompt != lastPrompt {
             lastPrompt = prompt; promptWork?.cancel()
+            voice.discardQueuedPrompt()
             let isDistance = distanceText != nil
             let isMove = moveTo != nil
             // 「请移动到 xx 厘米处」到位后不说肯定（提示音代替），主提示没变也不重读：远近切换每题都换距离
-            if !isDistance && lastWasMove && base == lastBase { lastWasMove = false; return }
+            if !isDistance && base == lastBase {
+                lastWasMove = false
+                lastWasDistance = false
+                return
+            }
             // 语音缓冲区只用来防止反复提醒。没有测距或尚未真正达标时不能肯定距离。
             let confirm = lastWasDistance && kind != "STRABISMUS" && !bool("guidePending") && bool("distanceInRange")
-            schedule(prompt, delay: isDistance && !isMove ? 1.5 : 0.65, interrupt: isDistance || phase == "PUSH_UP", confirmDistance: !isDistance && confirm) { [weak self] in
+            schedule(prompt, delay: isDistance && !isMove ? 1.5 : 0.65, interrupt: isDistance || (phase == "PUSH_UP" && !pushDistanceReady), confirmDistance: !isDistance && confirm) { [weak self] in
                 guard let self = self else { return }
                 self.lastWasDistance = isDistance && !isMove
                 self.lastWasMove = isMove
                 if isDistance { self.distanceRepeat = 1; self.lastDistanceAt = Date() } else { self.lastBase = base }
             }
-        } else if let current = distanceText, lastWasDistance || lastWasMove, Date().timeIntervalSince(lastDistanceAt) >= 6 {
+        } else if let current = distanceText, lastWasDistance, !lastWasMove, moveTo == nil, distanceRepeat <= 2, Date().timeIntervalSince(lastDistanceAt) >= 10 {
             lastDistanceAt = Date()
             if let again = (alignmentBlocked || moveTo != nil) ? Optional(current) : controller.distancePrompt(zone: zone, count: Int32(distanceRepeat)) {
                 distanceRepeat += 1; schedule(again, delay: 0) {}
@@ -319,6 +326,18 @@ final class EyeRuntime: ObservableObject {
     func string(_ key: String) -> String { state[key] as? String ?? "" }
     func bool(_ key: String) -> Bool { state[key] as? Bool ?? false }
     func number(_ key: String) -> Double { (state[key] as? NSNumber)?.doubleValue ?? 0 }
+    // 引导页短暂切换时不打断正常采集；停帧后只自动重连一次。
+    @MainActor func previewStalled() -> Bool {
+        prepared && kind == "PRESBYOPIA" && isForeground && !closed && !settingsPresented &&
+            !bool("pausedForBackground") && !["PROFILE", "RESULT"].contains(string("phase")) &&
+            Date().timeIntervalSince(lastCameraFrame) > 2.5
+    }
+    @MainActor func reconnectPreview() {
+        guard previewStalled(), Date().timeIntervalSince(lastReconnect) > 2 else { return }
+        lastReconnect = Date()
+        act("retryCamera")
+    }
+
     func act(_ name: String) { controller.action(name: name); refresh() }
     func answer(_ direction: Int) { controller.answer(direction: Int32(direction), byVoice: false); refresh() }
     func schedulePresented(_ id: Int32) { if id > 0 { presentation.schedule(id) } }
