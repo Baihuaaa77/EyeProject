@@ -81,7 +81,7 @@ private fun LightMeans.pursuit(radius: Double, predicted: Double): Double {
     return predicted-drift.coerceIn(0.0,0.35*predicted)
 }
 
-private fun LightMeans.anchors(iris: IrisCircle, predicted: Double, net: EyeNetworks): Anchors? {
+private fun LightMeans.anchors(iris: IrisCircle, predicted: Double, net: EyeNetworks, time: DualCodeTiming): Anchors? {
     val delta = pursuit(iris.radius,predicted)
     fun error(a: XY,b: XY): Double {
         val d = b-a
@@ -95,9 +95,11 @@ private fun LightMeans.anchors(iris: IrisCircle, predicted: Double, net: EyeNetw
     val q = XY(v[0].toDouble(),v[1].toDouble())
     val conf = min(u[2],v[2]).toDouble()
     val e = error(p,q)
-    if (conf >= 0.5 && max((p-iris.p).length(),(q-iris.p).length()) <= 0.8*iris.radius && e <= 1.5) {
-        return Anchors(p,q,conf,e,true)
-    }
+    val neural = if (conf >= 0.5 && max((p-iris.p).length(),(q-iris.p).length()) <= 0.8*iris.radius && e <= 1.5)
+        Anchors(p,q,conf,e,true) else null
+    // 窗户或顶灯的亮斑也可能有高置信度。先检查是否真的随屏幕亮灭，再与差分光斑比较。
+    val neuralFit = neural?.let { time.fitAnchors(track,off,p,q)?.second } ?: -1.0
+    if (neural != null && neuralFit >= .65) return neural
 
     // 实验方向性回退。原地不动的强亮斑在正向与交换配对中得分相同。
     val a = dog(FloatArray(N) { upper[it]-off[it] })
@@ -119,13 +121,18 @@ private fun LightMeans.anchors(iris: IrisCircle, predicted: Double, net: EyeNetw
     val second = refine(b,best+XY(0.0,delta))
     if (a[first.y.roundToInt()*W+first.x.roundToInt()] < 1.5 ||
         b[second.y.roundToInt()*W+second.x.roundToInt()] < 1.5) score = 0.0
-    return Anchors(first,second,score,error(first,second),false)
+    val differential = Anchors(first,second,score,error(first,second),false)
+    if (neural == null) return differential
+    if (score < 1.8 || differential.residual > 1.5 ||
+        max((first-iris.p).length(),(second-iris.p).length()) > .8*iris.radius) return neural
+    val fit = time.fitAnchors(track,off,first,second)?.second ?: return neural
+    return if (fit >= .35 && fit > neuralFit + .05) differential else neural
 }
 
 internal fun LightMeans.solve(
     time: DualCodeTiming, circle: IrisCircle, predicted: Double, net: EyeNetworks,
 ): SymmetricEyeSolution? {
-    val points = anchors(circle,predicted,net) ?: return null
+    val points = anchors(circle,predicted,net,time) ?: return null
     val verify = time.verify(track,off,points.upper,points.lower) ?: return null
     val train = track.frames.takeWhile { it.frame.timeMs < time.split }
     val offset = train.map { it.pos }.middle() - train.map { it.original }.middle()

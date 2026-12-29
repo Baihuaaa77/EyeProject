@@ -830,7 +830,7 @@ class ServiceVisualTest {
             EyeProjectTheme(darkTheme = true) {
                 StrabismusDarkSession(
                     ScreeningState(kind = ScreeningKind.STRABISMUS, step = ScreeningStep.FIXATION, secondsLeft = StrabismusProtocol.FIXATION_SECONDS, distanceCm = 33f, faceDetected = true),
-                    vm, onBack = {}, onSettings = {}, onHelp = {},
+                    vm, onBack = {}, onSettings = {}, onHelp = {}, retryCamera = {},
                 ) { DistanceBanner(distanceStatus(33f, true, StrabismusProtocol.DISTANCE_CM, StrabismusProtocol.DISTANCE_TOLERANCE_CM), compact = true, singleLine = true) }
             }
         }

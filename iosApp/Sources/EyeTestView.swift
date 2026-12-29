@@ -15,7 +15,6 @@ struct EyeTestView: View {
     @State private var suspended = false
     @State private var confirmingExit = false
     @State private var calibratingDistance = false
-    @State private var darkControlsHeight: CGFloat = 230
     init(kind: String) { _runtime = StateObject(wrappedValue: EyeRuntime(kind: kind)) }
 #if SCREENSHOT_CAPTURE
     private var captureOnly = false
@@ -172,52 +171,86 @@ struct EyeTestView: View {
     }
     private var darkStageCaption: String {
         if runtime.bool("stabilityInterrupted") { return runtime.string("instruction") }
+        if phase == "ENVIRONMENT" || (phase == "FIXATION" && runtime.bool("guidePending")) {
+            return "看着两灯之间的萤火虫，保持 33 cm"
+        }
+        if phase == "COVER" && runtime.bool("guidePending") { return "看着萤火虫，按口令遮眼和移开" }
         if phase == "COVER" {
             return runtime.bool("coverHolding") ? "保持：\(runtime.string("coverCurrent"))，看中央萤火虫" : runtime.string("coverPrompt")
         }
         if phase == "FAR_FIXATION" {
-            return runtime.bool("farWaiting") ? ScreeningInstructions.shared.farTarget : "越过手机看 6 米外 · \(Int(runtime.number("secondsLeft"))) 秒"
+            return preparingLights ? ScreeningInstructions.shared.farTarget : "越过手机看 6 米外 · \(Int(runtime.number("secondsLeft"))) 秒"
         }
         return "盯住中央星光小萤火虫 · \(Int(runtime.number("secondsLeft"))) 秒"
     }
+    private var countdown: Int { Int(runtime.number("alignmentCountdown")) }
+    private var preparingLights: Bool {
+        phase == "ENVIRONMENT" || runtime.bool("guidePending") || runtime.bool("farWaiting") || runtime.bool("stabilityInterrupted")
+    }
     private var darkGazeSession: some View {
-        ZStack(alignment: .bottom) {
-            EyeStyle.reflectionBackground.ignoresSafeArea()
-            if !runtime.bool("stabilityInterrupted") {
-                GazeTargetView(runtime: runtime, pixelsPerMm: pixelsPerMm)
-                    .padding(.bottom, darkControlsHeight)
+        GeometryReader { viewport in
+            // 预留操作区，准备和录像复用同一几何，避免灯位跟随文案高度跳动。
+            let diameter = CGFloat(runtime.number("targetDiameterMm"))
+            let span = diameter + 40
+            let scale = min(CGFloat(pixelsPerMm > 0 ? pixelsPerMm : Self.nominalPixelsPerMm) / UIScreen.main.scale,
+                            (viewport.size.width - 16) / max(1, diameter),
+                            max(110, viewport.size.height - 246) / span)
+            VStack(spacing: 0) {
+                GazeTargetView(runtime: runtime, pixelsPerMm: Float(scale * UIScreen.main.scale))
+                    .frame(height: span * scale + 12)
+                Spacer(minLength: 0)
+                ViewThatFits(in: .vertical) {
+                    darkControls.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { darkControls }
+                }
+                Spacer(minLength: 0)
+            }.frame(maxHeight: .infinity, alignment: .top)
+        }.background(EyeStyle.reflectionBackground.ignoresSafeArea())
+    }
+
+    private var darkControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if preparingLights { TestDistanceBanner(runtime: runtime) }
+            Text(darkStageCaption).font(EyeStyle.subtitle)
+                .foregroundStyle(EyeStyle.reflectionTarget)
+            if phase == "COVER", runtime.bool("coverHolding"), runtime.number("coverHoldMs") > 0 {
+                HoldProgress(key: Int(runtime.number("coverDone")), holdMs: runtime.number("coverHoldMs"),
+                             remainingMs: runtime.number("coverRemainingMs"), label: "保持当前动作", dark: true)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                if runtime.bool("stabilityInterrupted") || runtime.bool("farWaiting") {
-                    HeadAlignmentGuideView(runtime: runtime, setup: true, compact: true)
-                        .frame(maxWidth: .infinity)
+            if countdown > 0 {
+                Text("\(countdown)").font(EyeStyle.display).monospacedDigit()
+                    .foregroundStyle(EyeStyle.reflectionTarget).frame(maxWidth: .infinity, minHeight: 52)
+            } else if preparingLights && !runtime.bool("stabilityInterrupted") {
+                if phase == "ENVIRONMENT", let issue = runtime.error ?? runtime.cameraNote {
+                    Text(issue).font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.reflectionTarget)
                 }
-                Text(darkStageCaption)
-                    .font(EyeStyle.subtitle).foregroundStyle(EyeStyle.reflectionTarget)
-                if phase == "COVER", runtime.bool("coverHolding"), runtime.number("coverHoldMs") > 0 {
-                    HoldProgress(key: Int(runtime.number("coverDone")), holdMs: runtime.number("coverHoldMs"),
-                                 remainingMs: runtime.number("coverRemainingMs"), label: "保持当前动作", dark: true)
+                Button(phase == "COVER" ? "开始遮盖" : phase == "FAR_FIXATION" ? "已在看远处，开始（8 秒）" : "现在开始") {
+                    runtime.act(phase == "ENVIRONMENT" ? "begin" : runtime.bool("farWaiting") ? "farStart" : "guide")
+                }.buttonStyle(EyeButtonStyle()).disabled(!runtime.bool("alignmentDistanceReady"))
+            } else if runtime.bool("coverRetryAvailable") {
+                Button("重新识别本段") { runtime.act("retryCover") }.buttonStyle(EyeButtonStyle(role: .secondary))
+            }
+            if phase == "COVER", !runtime.bool("coverHolding"), !runtime.string("warning").isEmpty {
+                Text(runtime.string("warning")).font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.reflectionTarget)
+            }
+            if !preparingLights { TestDistanceBanner(runtime: runtime) }
+            HStack {
+                Button("退出") {
+                    if phase == "ENVIRONMENT" { runtime.close(); dismiss() } else { confirmingExit = true }
                 }
-                if runtime.bool("farWaiting") {
-                    distanceButton("已在看远处，开始（8 秒）") { runtime.act("farStart") }
-                } else if runtime.bool("coverRetryAvailable") {
-                    Button("重新识别本段") { runtime.act("retryCover") }.buttonStyle(EyeButtonStyle(role: .secondary))
-                }
-                if phase == "COVER", !runtime.bool("coverHolding"), !runtime.string("warning").isEmpty {
-                    Text(runtime.string("warning")).font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.reflectionTarget)
-                }
-                if !runtime.bool("stabilityInterrupted") && !runtime.bool("farWaiting") {
-                    TestDistanceBanner(runtime: runtime)
-                }
-                HStack {
-                    Button("退出") { confirmingExit = true }
+                Spacer()
+                if phase == "ENVIRONMENT" && countdown == 0 {
+                    Button("重试相机") { runtime.act("retryCamera") }
                     Spacer()
+                    Button("测距校准") { calibratingDistance = true }
+                    Spacer()
+                } else if countdown == 0 {
                     Button("说明") { runtime.setHelpPresented(true); helpOpen = true }
                     Spacer()
-                    Button("设置") { settingsOpen = true }
-                }.font(EyeStyle.body).padding(.vertical, 8)
-            }.padding(16).background(GeometryReader { geometry in Color.clear.preference(key: DarkControlsHeight.self,value: geometry.size.height) })
-        }.onPreferenceChange(DarkControlsHeight.self) { darkControlsHeight = $0 }
+                }
+                if countdown == 0 { Button("设置") { settingsOpen = true } }
+            }.font(EyeStyle.body).frame(minHeight: 44)
+        }.padding(.horizontal, 16).padding(.vertical, 8)
     }
     @State private var practice: OfflineSession?
     private var pageContent: some View {
@@ -263,7 +296,7 @@ struct EyeTestView: View {
     }
     /// 映光采集使用黑底白色光源；眼动跟随使用黑底主题橙色圆点。
     private var isReflectionTask: Bool {
-        pixelsPerMm > 0 && !runtime.bool("guidePending") && ["FIXATION","FAR_FIXATION","COVER"].contains(phase)
+        runtime.kind == "STRABISMUS" && !calibratingDistance && ["ENVIRONMENT","FIXATION","FAR_FIXATION","COVER"].contains(phase)
     }
     private var showsDistance: Bool {
         pixelsPerMm > 0 && runtime.number("targetDistanceCm") > 0 &&
@@ -335,7 +368,8 @@ struct EyeTestView: View {
                 .fixedSize(horizontal: false, vertical: true)
         case .calibration:
             Text("用尺确认眼睛距手机\(Int(runtime.calibrationDistanceCm))cm").font(EyeStyle.title).multilineTextAlignment(.center)
-            HeadAlignmentGuideView(runtime: runtime, setup: true)
+            if runtime.kind == "STRABISMUS" { TestDistanceBanner(runtime: runtime) }
+            else { HeadAlignmentGuideView(runtime: runtime, setup: true) }
         case .practice:
             TestGuideView(motion: .acuity, title: "热身浇水练习 · 约 \(ScreeningInstructions.shared.practiceDuration)",
                           cue: ScreeningInstructions.shared.practiceCue)
@@ -471,7 +505,7 @@ struct EyeTestView: View {
             if waiting {
                 distanceButton("已在看 \(meters) 米外的目标，开始") { EyeHaptics.tap(); runtime.act("farStart") }
             }
-        } else if phase == "FIXATION" || phase == "COVER" || phase == "PURSUIT" {
+        } else if phase == "ENVIRONMENT" || phase == "FIXATION" || phase == "COVER" || phase == "PURSUIT" {
             GazeTargetView(runtime: runtime, pixelsPerMm: pixelsPerMm)
             StageCaption(text: phase == "COVER" ? "交替遮盖 · \(Int(runtime.number("coverDone")))/4" : "剩余 \(Int(runtime.number("secondsLeft"))) 秒")
             if phase == "COVER" { CoverPanel(runtime: runtime) }
@@ -761,7 +795,7 @@ private struct TestExitConfirm: View {
 private struct GazeTargetView: View {
     @ObservedObject var runtime: EyeRuntime
     let pixelsPerMm: Float
-    private var reflection: Bool { ["FIXATION","FAR_FIXATION","COVER"].contains(runtime.string("phase")) }
+    private var reflection: Bool { ["ENVIRONMENT","FIXATION","FAR_FIXATION","COVER"].contains(runtime.string("phase")) }
     var body: some View {
         if reflection { canvas } else {
             canvas.stageHeight(EyeStyle.gazeCanvasBaseHeight(UIScreen.main.bounds.height))
@@ -772,22 +806,23 @@ private struct GazeTargetView: View {
         GeometryReader { geometry in
             let size = geometry.size
             let phase = runtime.string("phase")
-            let isDualStage = phase == "FIXATION" || phase == "FAR_FIXATION" || phase == "COVER"
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !["PURSUIT","FIXATION","FAR_FIXATION","COVER"].contains(phase) || runtime.bool("stabilityInterrupted"))) { timeline in
+            let preparing = phase == "ENVIRONMENT" || runtime.bool("guidePending") || runtime.bool("farWaiting") || runtime.bool("stabilityInterrupted")
+            let isDualStage = reflection && !preparing
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: runtime.bool("stabilityInterrupted"))) { timeline in
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 let wingPhase = CGFloat((t.truncatingRemainder(dividingBy: 0.52)) / 0.52)
                 let symChip = runtime.controller.symmetricChip()
                 let symSlot = Int(runtime.controller.symmetricSlot(chip: symChip))
                 let symProgress = Double(runtime.controller.symmetricProgress())
                 let pointsPerMm = CGFloat(pixelsPerMm > 0 ? pixelsPerMm : 18) / UIScreen.main.scale
-                let diameter = min(CGFloat(runtime.number("targetDiameterMm")) * pointsPerMm, min(size.width, size.height) / 2.1)
+                let diameter = CGFloat(runtime.number("targetDiameterMm")) * pointsPerMm
                 let radius = diameter / 2
-                let l1Center = CGPoint(x: size.width / 2, y: radius + 4)
-                let vShiftPt = min(CGFloat(40.0) * pointsPerMm, max(radius * 2.1, size.height - l1Center.y - radius - 8))
+                let l1Center = CGPoint(x: size.width / 2, y: radius + 5)
+                let vShiftPt = CGFloat(40.0) * pointsPerMm
                 let l2Center = CGPoint(x: size.width / 2, y: l1Center.y + vShiftPt)
-                let fixationPoint = (phase == "FIXATION" || phase == "COVER") ? CGPoint(x: size.width / 2, y: (l1Center.y + l2Center.y) * 0.5) : l1Center
-                let l1On = symSlot == 1
-                let l2On = isDualStage && symSlot == 2
+                let fixationPoint = (phase == "ENVIRONMENT" || phase == "FIXATION" || phase == "COVER") ? CGPoint(x: size.width / 2, y: (l1Center.y + l2Center.y) * 0.5) : l1Center
+                let l1On = preparing || symSlot == 1
+                let l2On = preparing || symSlot == 2
                 let haloTint = EyeStyle.Game.Firefly.glowOuter
 
                 ZStack(alignment: .topLeading) {
@@ -805,7 +840,7 @@ private struct GazeTargetView: View {
                             .position(l1Center)
                     }
                     // 下灯 L2（下移 40 mm，高频互斥对称编码）
-                    if isDualStage {
+                    if reflection {
                         Circle()
                             .fill(EyeStyle.reflectionTarget)
                             .frame(width: diameter, height: diameter)
@@ -819,7 +854,7 @@ private struct GazeTargetView: View {
                         }
                     }
                     // 看近与动态遮盖环节：中央趣味「星光魔法小萤火虫」向心缩圈固视靶（位于 L1/L2 几何正中）
-                    if phase == "FIXATION" || phase == "COVER" {
+                    if phase == "ENVIRONMENT" || phase == "FIXATION" || phase == "COVER" {
                         StarlightFireflyReticleView(progress: symProgress, wingPhase: wingPhase)
                             .position(fixationPoint)
                     }
@@ -864,7 +899,7 @@ private struct GazeTargetView: View {
                 protocolRules.pursuitDisplayLimit(halfSpanMm: Float((size.height / 2 - 16) / pointsPerMm), distanceCm: pursuitDistanceCm))
     }
     private func report(_ geometry: GeometryProxy,_ point: CGPoint) {
-        guard geometry.size.width > 1, geometry.size.height > 1 else { return }
+        guard runtime.string("phase") != "ENVIRONMENT", !runtime.bool("guidePending"), !runtime.bool("stabilityInterrupted"), geometry.size.width > 1, geometry.size.height > 1 else { return }
         let frame = geometry.frame(in: .global), scale = UIScreen.main.scale
         runtime.controller.reportTarget(xPx: Float((frame.minX + point.x) * scale), yPx: Float((frame.minY + point.y) * scale))
         if runtime.string("phase") == "PURSUIT" {
@@ -1018,11 +1053,6 @@ struct ColorPlateCanvas: View {
         .eyeGlass()
         .accessibilityLabel("色觉检测图")
     }
-}
-
-private struct DarkControlsHeight: PreferenceKey {
-    static let defaultValue: CGFloat = 230
-    static func reduce(value: inout CGFloat,nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 // MARK: - 三项自测趣味小游戏场景（干眼与老视：高保真小芽浇水挑战 + 浇水/蒸发动画；斜视：月夜森林萤火虫）

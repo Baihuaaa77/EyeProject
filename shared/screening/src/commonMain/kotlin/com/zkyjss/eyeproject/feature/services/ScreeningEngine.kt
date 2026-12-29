@@ -318,17 +318,21 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
 
     fun begin() {
         val state = _state.value
+        if (state.step != ScreeningStep.ENVIRONMENT || state.alignmentCountdown > 0 || helpSession.paused) return
         if (!state.faceDetected || state.distanceCm <= 0f) {
             _state.update { it.copy(warning = "请先让前置摄像头检测到双眼和距离") }; return
         }
         if (state.kind == ScreeningKind.PRESBYOPIA && !distanceStable(40f, nearDistanceToleranceCm)) {
             _state.update { it.copy(warning = "请保持 40±${nearDistanceToleranceCm.toInt()} cm 约 1 秒") }; return
         }
-        if (state.kind == ScreeningKind.STRABISMUS && !alignmentReady()) return
+        if (state.kind == ScreeningKind.STRABISMUS) {
+            if (alignmentReady()) strabismus.countDown()
+            return
+        }
         platform.feedback(ScreeningFeedbackCue.START)
         samples.clear(); totalFrames = 0; validFrames = 0
         qualityEligibleFrames = 0; qualityEligibleValidFrames = 0; opticalValidFrames = 0
-        if (state.kind == ScreeningKind.PRESBYOPIA) startNearVision() else startFixation()
+        startNearVision()
     }
 
     internal fun startNearVision() = presbyopia.startNearVision()

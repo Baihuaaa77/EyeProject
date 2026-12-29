@@ -184,7 +184,7 @@ class SharedParityTest {
         engine.begin()
         assertTrue(platform.feedbackEvents.isEmpty(), "没有满足门控时不确认开始")
         runCurrent()
-        repeat(8) { index ->
+        suspend fun feedEyes() {
             val now = platform.nowMs()
             val eye = EyeLandmarks("LEFT",listOf(Point2f(0f,0f),Point2f(20f,-10f),Point2f(60f,-10f),Point2f(80f,0f),Point2f(60f,10f),Point2f(20f,10f)),
                 listOf(Point2f(40f,0f)),11.7f * 400 / 330)
@@ -192,7 +192,29 @@ class SharedParityTest {
                 headPose = HeadPoseEstimate(0f,0f,0f))),400,400,now,0,15f,150f,now))
             advanceTimeBy(100); runCurrent()
         }
-        engine.begin(); engine.confirmGuide(); runCurrent()
+        repeat(8) { feedEyes() }
+        engine.begin(); runCurrent()
+        advanceTimeBy(3100); runCurrent()
+        assertEquals(0, engine.state.value.alignmentCountdown)
+        assertEquals(ScreeningStep.ENVIRONMENT, engine.state.value.step)
+        assertNull(engine.diagnostics.sessionId)
+        repeat(8) { feedEyes() }
+        val feedback = ScreeningFeedbackSession()
+        feedback.poll(screeningFeedbackFrame(engine.state.value), platform.nowMs(), true)
+        engine.begin(); runCurrent()
+        for (remaining in 3 downTo 1) {
+            val frame = screeningFeedbackFrame(engine.state.value)
+            assertEquals(remaining, frame.countdown)
+            assertEquals(listOf(ScreeningFeedbackCue.TICK), feedback.poll(frame, platform.nowMs(), true))
+            assertTrue(feedback.poll(frame, platform.nowMs() + 50, true).isEmpty())
+            assertEquals(ScreeningStep.ENVIRONMENT, engine.state.value.step)
+            assertTrue(platform.feedbackEvents.isEmpty())
+            assertNull(engine.diagnostics.sessionId)
+            assertEquals(-1, engine.symmetricChip())
+            engine.begin()
+            repeat(10) { feedEyes() }
+        }
+        assertEquals(0, engine.state.value.alignmentCountdown)
         assertEquals(listOf(ScreeningFeedbackCue.START), platform.feedbackEvents)
         engine.answer(0); engine.markCover()
         assertEquals(listOf(ScreeningFeedbackCue.START), platform.feedbackEvents, "非作答与遮盖阶段不确认输入")

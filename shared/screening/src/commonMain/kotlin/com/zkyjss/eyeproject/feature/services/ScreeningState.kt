@@ -110,6 +110,8 @@ data class ScreeningState(
     val glassesConfirmed: Boolean = false,
     val faceDetected: Boolean = false,
     val alignmentDistanceReady: Boolean = false,
+    /** 准备页的倒数，不进入正式采样、灯码记录和录像。 */
+    val alignmentCountdown: Int = 0,
     val distanceCm: Float = 0f,
     val guideReferenceWidth: Float = 0.5f,
     val lux: Float? = null,

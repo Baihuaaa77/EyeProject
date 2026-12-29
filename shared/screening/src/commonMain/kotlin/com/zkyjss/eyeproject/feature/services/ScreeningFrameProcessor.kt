@@ -364,11 +364,13 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                     if (step == ScreeningStep.COVER && opticalTime != null && face != null && distanceInRange) {
                         val intr = LabCameraIntrinsics(focalPx.toDouble(),focalPx.toDouble(),
                             frame.sourceWidth * .5,frame.sourceHeight * .5)
-                        // 用未按锚点筛选的原始独立观测验码和标定，防止选点反过来提高验码相关。
-                        if (reflectionOffset(face.leftEye, rawLeft, step, leftBlinking) != null)
-                            codedCover.observe(time,opticalTime,true,face.leftEye,rawLeft,intr,nasalSign.toDouble(),pose?.rollDeg)
-                        if (reflectionOffset(face.rightEye, rawRight, step, rightBlinking) != null)
-                            codedCover.observe(time,opticalTime,false,face.rightEye,rawRight,intr,nasalSign.toDouble(),pose?.rollDeg)
+                        // 只用实测候选。验码不接收当前灯位、移位后的轨迹或尚未通过验证的看近参考。
+                        val blindLeft = codedCover.independentSpot(time,true,face.leftEye,rawLeft,near?.left)
+                        val blindRight = codedCover.independentSpot(time,false,face.rightEye,rawRight,near?.right)
+                        if (reflectionOffset(face.leftEye, blindLeft, step, leftBlinking) != null)
+                            codedCover.observe(time,opticalTime,true,face.leftEye,blindLeft,intr,nasalSign.toDouble(),pose?.rollDeg)
+                        if (reflectionOffset(face.rightEye, blindRight, step, rightBlinking) != null)
+                            codedCover.observe(time,opticalTime,false,face.rightEye,blindRight,intr,nasalSign.toDouble(),pose?.rollDeg)
                     }
                     val leftNasal = leftOffset?.x?.times(nasalSign)
                     val rightNasal = rightOffset?.x?.times(-nasalSign)

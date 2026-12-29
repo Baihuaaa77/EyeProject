@@ -58,7 +58,23 @@ internal class CodedCover {
     private val left = mutableListOf<Sample>()
     private val right = mutableListOf<Sample>()
 
-    fun clear() { ticks.clear(); left.clear(); right.clear() }
+    // 独立于按灯位追踪的眼动轨迹。验码前只知道看近双灯的中点，不知道当前亮哪盏灯。
+    private val leftBlind = CoverGlintTrack()
+    private val rightBlind = CoverGlintTrack()
+    fun clear() { ticks.clear(); left.clear(); right.clear(); leftBlind.clear(); rightBlind.clear() }
+
+    fun independentSpot(time: Long, isLeft: Boolean, eye: EyeLandmarks?, raw: OpticalEyeMeasurement?,
+                        reference: SymmetricEyeSolution?): OpticalEyeMeasurement? {
+        if (raw == null || reference == null) return raw
+        if (raw.reflexCandidates.isEmpty()) return null
+        val center = eye?.irisPoints?.firstOrNull() ?: return null
+        val tracker = if (isLeft) leftBlind else rightBlind
+        val spot = tracker.select(time,center,raw.irisDiameterPx,
+            (reference.glint1RelX + reference.glint2RelX) / 2,
+            (reference.glint1RelY + reference.glint2RelY) / 2, raw.reflexCandidates) ?: return null
+        return raw.copy(cornealReflex = spot.point, reflexConfidence = spot.quality, reflexContrast = spot.contrast,
+            reflexCodeMatched = false, rejectionReason = null)
+    }
 
     fun display(time: Long, chip: Int) {
         val last = ticks.lastOrNull()
@@ -107,12 +123,16 @@ internal class CodedCover {
     private fun verify(rows: List<Sample>): EyeCode? {
         if (rows.size < 40 || ticks.size < 16) return null
         val split = rows.size / 2
-        // 眼睑和注视变化会缓慢移动基线。去掉局部中位数，抑制离群反射，前后半段严格隔离。
+        // 连续四个同灯码可达 500 ms。短窗中位数会把真信号抹去，改用约一周期的限幅均值。
+        // 窗口不跨验码分界，也不使用亮灯序列来修正观测。
         val signal = DoubleArray(rows.size) { i ->
             val range = if (i < split) 0 until split else split until rows.size
-            val nearby = (max(range.first,i-10)..min(range.last,i+10))
-                .filter { abs(rows[it].capture-rows[i].capture) <= 400L }.map { rows[it].signal }.sorted()
-            (rows[i].signal - nearby[nearby.size/2]).coerceIn(-.065,.065)
+            val nearby = (max(range.first,i-30)..min(range.last,i+30))
+                .filter { abs(rows[it].capture-rows[i].capture) <= CHIP_MS * BITS.length / 2 }
+                .map { rows[it].signal }.sorted()
+            val center = nearby[nearby.size/2]
+            val drift = nearby.sumOf { it.coerceIn(center-.065,center+.065) } / nearby.size
+            (rows[i].signal - drift).coerceIn(-.065,.065)
         }
         fun correlation(range: IntRange, lag: Int, shift: Int): Double? {
             var n = 0

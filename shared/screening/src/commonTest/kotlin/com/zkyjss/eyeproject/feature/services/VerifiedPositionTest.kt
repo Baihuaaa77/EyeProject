@@ -44,6 +44,20 @@ class VerifiedPositionTest {
         kind = ScreeningKind.STRABISMUS, step = ScreeningStep.RESULT, riskLevel = riskLevel, features = features,
         findings = findings, evidence = evidence, result = displayLines()))!!
 
+    @Test fun failedCoverDoesNotHideSeparateFarFailureOrConfirmedNearSignals() {
+        val near = verifiedStage(frames = 35).copy(originalAsymmetry = 1.0)
+        val far = near.copy(left = near.left.copy(codeVerified = false))
+        val result = ScreeningAssessmentModel.strabismus(ScreeningState(kind = ScreeningKind.STRABISMUS),
+            emptyList(), 224, 224, near, far, "遮盖和移开动作已识别，右眼反光未通过双灯验证，无法校准")
+        assertEquals(ScreeningRiskLevel.UNKNOWN, result.riskLevel)
+        assertNull(result.features["fixation_hde_prism"])
+        val report = result.report()
+        assertTrue(report.problems.any { "右眼" in it })
+        assertTrue(report.problems.any { "看远时左眼" in it })
+        assertTrue(report.problems.any { "看近" in it && "35 帧" in it })
+        assertTrue(report.qualityNotes.containsAll(report.problems))
+    }
+
     @Test fun normalReadingsRemainHealthyAfterRetryWithModerateConfidence() {
         val near = verifiedStage(h=2.5899, v=4.0711, sigma=2.357, frames=34).copy(sigmaGeomVdePrism=3.00568)
         val far = verifiedStage(h=2.4446, v=-4.6490, sigma=2.449, frames=20).copy(sigmaGeomVdePrism=3.01337)

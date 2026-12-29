@@ -30,6 +30,9 @@ class DualCodeTimingTest {
                 val chip = ticks.lastOrNull { it.timeMs <= t-40 }?.chip
                 val slot = if (chip == null) 0 else ticks[(chip+if(t<5000) 0 else shift)%64].slot
                 val image = ByteArray(N) { 28 }
+                // 固定亮斑比真实双灯更亮，模拟网络给出了高置信度的错误坐标。
+                image[40*W+90] = 249.toByte()
+                image[43*W+90] = 247.toByte()
                 if (slot > 0) image[(if(slot==1) 48 else 51)*W+80] = 180.toByte()
                 AlignedEye(frame(t),pos,pos,image,800.0,0.0)
             }
@@ -45,6 +48,19 @@ class DualCodeTimingTest {
         assertTrue(pass.passed)
         assertFalse(fail.passed)
         assertEquals(clock.fit(a),clock.fit(b))
+        val net = object : EyeNetworks {
+            override fun iris(gray: ByteArray): EyeMask = error("已有虹膜位置")
+            var calls = 0
+            override fun glint(on: ByteArray, off: ByteArray) =
+                floatArrayOf(90f, if (calls++ % 2 == 0) 40f else 43f, .99f)
+        }
+        fun solve(trace: EyeTrack) = assertNotNull(trace.means(clock,40.0)?.solve(clock,IrisCircle(pos,20.0,10.0),3.0,net))
+        val recovered = solve(a)
+        assertFalse(recovered.neuralGlint)
+        assertTrue(kotlin.math.abs(recovered.glint1RelX) < .02)
+        assertTrue(recovered.codeVerified && recovered.spatialVerified)
+        assertFalse(solve(b).codeVerified)
+
     }
 
     @Test fun allFarObservationsOutsideWorkingDistanceAreExcludedBeforeInference() {

@@ -431,6 +431,7 @@ class MobileScreeningController(
                 put("distancePosition", target?.let { DistanceGuide.position(s.distanceCm, it.first, it.second, minimumOnly) })
                 put("targetDistanceCm", target?.first)
                 if (s.kind == ScreeningKind.STRABISMUS) {
+                    put("alignmentCountdown", s.alignmentCountdown)
                     put("alignmentDistanceRequired", s.alignmentDistanceRequired)
                     put("alignmentDistanceReady", s.alignmentDistanceReady)
                     put("alignmentDistanceCue", s.alignmentDistanceCue())

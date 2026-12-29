@@ -491,8 +491,12 @@ struct PreTestCheckView: View {
                 }
             }
             .padding(.top, 12)
-            .onAppear { runtime.readQuestion(title) }
-            .onChange(of: key) { _ in runtime.readQuestion(title) }
+            // 追问会改变页码和顺序。任务绑定当前题目，页面切换自动取消旧任务。
+            .task(id: key) { @MainActor in
+                await Task.yield()
+                guard !Task.isCancelled, runtime.intakePage == index else { return }
+                runtime.readQuestion(title)
+            }
         }
     }
 

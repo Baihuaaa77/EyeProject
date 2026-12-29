@@ -19,7 +19,13 @@ final class EyeRuntime: ObservableObject {
     private var lastCameraFrame = Date.distantPast
     private var lastReconnect = Date.distantPast
     private var lastSnapshot = ""
-    @Published var intakePage = -1
+    @Published var intakePage = -1 {
+        didSet {
+            guard oldValue != intakePage else { return }
+            promptWork?.cancel()
+            voice.stop()
+        }
+    }
     private var spokenPhase = ""
     private var moveSpoken = false
     private var entrySpeechUntil = Date.distantPast
@@ -275,6 +281,12 @@ final class EyeRuntime: ObservableObject {
             entrySpeechUntil = Date().addingTimeInterval(2.6)
         }
         if phase == "Profile" || phase == "PROFILE" || Date() < entrySpeechUntil { return }
+        if number("alignmentCountdown") > 0 {
+            promptWork?.cancel()
+            voice.discardQueuedPrompt()
+            lastPrompt = ""
+            return
+        }
         let coverCue = string("presbyopiaCoverHint")
         let aligning = !bool("guidePending") && !coverCue.isEmpty &&
             (phase == "NEAR_VISION" || (phase == "PUSH_UP" && string("pushStage") == "READY"))

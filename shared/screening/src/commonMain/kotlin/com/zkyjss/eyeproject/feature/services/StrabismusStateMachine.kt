@@ -15,6 +15,28 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
     private var actionWaitStartMs = 0L
     private data class CoverCounts(val total: Int, val valid: Int, val eligible: Int, val eligibleValid: Int, val optical: Int)
     private var countsBeforeCover: CoverCounts? = null
+    /** 确认一次即可。倒计时期间沿用准备页取景和测距，短暂抖动不会重新计时。 */
+    fun countDown() = with(host) {
+        timer?.cancel()
+        _state.update { it.copy(alignmentCountdown = 3, warning = null) }
+        timer = scope.launch {
+            for (remaining in 3 downTo 1) {
+                if (remaining < 3) _state.update { it.copy(alignmentCountdown = remaining) }
+                helpSession.delay(1_000)
+            }
+            if (!isActive || _state.value.step != ScreeningStep.ENVIRONMENT) return@launch
+            if (!alignmentReady()) {
+                _state.update { it.copy(alignmentCountdown = 0, warning = null) }
+                return@launch
+            }
+            samples.clear(); totalFrames = 0; validFrames = 0
+            qualityEligibleFrames = 0; qualityEligibleValidFrames = 0; opticalValidFrames = 0
+            platform.feedback(ScreeningFeedbackCue.START)
+            startFixation()
+            host.confirmGuide()
+        }
+    }
+
     fun startFixation() {
         with(host) {
             cancelAnalysis()
@@ -22,7 +44,7 @@ internal class StrabismusStateMachine(private val host: ScreeningEngine) {
             nearSymFrames.clear(); nearSymTicks.clear(); nearSymStartMs = 0L
             farSymFrames.clear(); farSymTicks.clear(); farSymStartMs = 0L
             stepStartMs = platform.nowMs()
-            _state.update { it.copy(step = ScreeningStep.FIXATION, guidePending = true,
+            _state.update { it.copy(step = ScreeningStep.FIXATION, guidePending = true, alignmentCountdown = 0,
                 gazeWarning = null, secondsLeft = StrabismusProtocol.FIXATION_SECONDS, instruction = "盯住屏幕中央萤火虫，上下双灯会交替闪烁 ${StrabismusProtocol.FIXATION_SECONDS} 秒。", warning = null) }
 
         }

@@ -25,10 +25,26 @@ internal class ScreeningResultWriter(private val host: ScreeningEngine) {
                 }
                 codedCover.finish(holds)
             } else null
+            val coverIssue = cover?.takeIf { it.zero == null }?.let {
+                val actions = s.coverMarks.filter { mark -> mark.source == "CAMERA" }
+                val missing = listOf(VisionEye.RIGHT, VisionEye.LEFT).firstOrNull { eye ->
+                    actions.zipWithNext().none { (on,off) -> on.covered == eye && off.uncovered == eye }
+                }
+                val eye = when {
+                    it.left?.verified != true && it.right?.verified != true -> "双眼"
+                    it.left?.verified != true -> "左眼"
+                    else -> "右眼"
+                }
+                when {
+                    missing != null -> "未完整识别${if (missing == VisionEye.RIGHT) "右眼" else "左眼"}的遮盖和移开动作"
+                    !it.verified -> "遮盖和移开动作已识别，${eye}反光未通过双灯验证，无法校准"
+                    else -> "遮盖动作已识别，但单眼参考位置不稳定，无法校准"
+                }
+            }
             val nearSym = rawNear?.calibrate(cover?.zero)
             val farSym = rawFar?.calibrate(cover?.zero)
             val assessment = if (s.kind == ScreeningKind.PRESBYOPIA) ScreeningAssessmentModel.presbyopia(s)
-            else ScreeningAssessmentModel.strabismus(s, samples, qualityEligibleFrames, qualityEligibleValidFrames, nearSym, farSym)
+            else ScreeningAssessmentModel.strabismus(s, samples, qualityEligibleFrames, qualityEligibleValidFrames, nearSym, farSym, coverIssue)
             // 缺测由评估模型标为证据不足，直接展示结果，保留真实采集记录。
             val metrics = if (s.kind == ScreeningKind.PRESBYOPIA) PresbyopiaMetrics.summarize(s.answers, s.nearPoints, s.curvePoints, s.nearResolutionLimitedEyes, s.flipperIncomplete)
             else emptyList()
@@ -56,11 +72,11 @@ internal class ScreeningResultWriter(private val host: ScreeningEngine) {
             recordScope.launch(recordDispatcher) {
                 runCatching {
                     val data = RecordObject().apply {
-                        put("protocolVersion", if (s.kind == ScreeningKind.STRABISMUS) 12 else 4)
+                        put("protocolVersion", if (s.kind == ScreeningKind.STRABISMUS) 13 else 4)
                         if (s.kind == ScreeningKind.STRABISMUS) {
                             put("stimulusSource", "symmetric-vertical-dual-pos-v40")
                             put("acquisitionVersion", "strabismuslab-v40-source-time-2")
-                            put("opticsAlgorithm", "v43-dual-cover")
+                            put("opticsAlgorithm", "v44-dual-cover")
                             put("coverCode", RecordObject().apply {
                                 put("scheme",CodedCover.SCHEME)
                                 put("verified",cover?.verified == true)

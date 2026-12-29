@@ -27,7 +27,13 @@ internal class IntakeFlow(
     private val output: AndroidTestFeedback? = null,
     val scroll: ScrollState? = null,
 ) {
-    var page by mutableIntStateOf(-1)
+    private var pageIndex by mutableIntStateOf(-1)
+    var page: Int
+        get() = pageIndex
+        set(value) {
+            if (value != pageIndex) voice?.stop()
+            pageIndex = value
+        }
     var greeted = false
     fun cue(text: String) {
         if (settings?.speechEnabled == true && text.isNotBlank()) voice?.speak(text)
@@ -184,9 +190,9 @@ internal fun PreTestQuestions(kind: String, subjectId: String, initial: Map<Stri
     val q = questions[index]
     val answer = answers[q.key].orEmpty()
     val last = index == questions.lastIndex
-    LaunchedEffect(subjectId, q.key) {
+    LaunchedEffect(subjectId, index, q.key) {
+        if (flow.page == index) flow.cue(q.title)
         flow.scroll?.scrollTo(0)
-        flow.cue(q.title)
     }
     Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         if ((LocalTestViewport.current?.height ?: 700.dp) >= 640.dp && LocalDensity.current.fontScale <= 1.2f) IntakeArt(kind)

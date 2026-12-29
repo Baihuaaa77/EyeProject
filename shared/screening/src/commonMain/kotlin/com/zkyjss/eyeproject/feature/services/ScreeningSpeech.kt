@@ -115,7 +115,7 @@ object SpokenPrompts {
 
 /** 以当前任务为播报单位。等待就位、正在作答和每帧更新不重读同一段教学。 */
 fun screeningVoiceCue(s: ScreeningState): String {
-    if (s.pausedForBackground || s.step == ScreeningStep.PROFILE) return ""
+    if (s.pausedForBackground || s.step == ScreeningStep.PROFILE || s.alignmentCountdown > 0) return ""
     if (s.stabilityInterrupted) return s.stabilityReason ?: s.instruction
     if (s.glassesCheckPending) return screeningGuideText(s)
     if (s.resolutionAdvancePending) return "已测到手机能显示的最小视标，请继续。"
@@ -148,7 +148,7 @@ fun screeningVoiceCue(s: ScreeningState): String {
     if (s.step == ScreeningStep.PUSH_UP && s.pushDistanceRetry) return "本次移近没有记录，请重新对准。"
     (s.gazeWarning ?: s.warning ?: s.presbyopiaCoverHint)?.let { return it }
     return when (s.step) {
-        ScreeningStep.ENVIRONMENT -> if (s.kind == ScreeningKind.PRESBYOPIA) "请正对手机，保持四十厘米。" else "请正对手机，保持三十三厘米。"
+        ScreeningStep.ENVIRONMENT -> if (s.kind == ScreeningKind.PRESBYOPIA) "请正对手机，保持四十厘米。" else "请正对手机，保持三十三厘米，看着中央的萤火虫。"
         ScreeningStep.NEAR_VISION -> if (!s.presbyopiaCoverReady || s.nearAwaitingEyeReady) s.coverPreparationCue() else ""
         ScreeningStep.PUSH_UP -> s.coverPreparationCue()
         ScreeningStep.PURSUIT -> "头部保持不动，眼睛跟着萤火虫移动。"

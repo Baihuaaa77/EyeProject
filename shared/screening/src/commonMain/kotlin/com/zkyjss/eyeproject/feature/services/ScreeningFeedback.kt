@@ -40,7 +40,7 @@ fun screeningFeedbackFrame(s: ScreeningState, coverRemainingMs: Long = -1): Scre
     val target = if (s.guidePending || s.distanceMoveToCm != null) null else screeningDistanceTarget(s)
     return ScreeningFeedbackFrame(s.step.name + suffix, active, s.step == ScreeningStep.RESULT,
         // 看远的最后 3 秒响节拍音：受试者不看屏幕，听到结束音再看回手机
-        countdown = if (active && s.step == ScreeningStep.FAR_FIXATION && s.secondsLeft in 1..3) s.secondsLeft else 0,
+        countdown = if (active && s.step == ScreeningStep.FAR_FIXATION && s.secondsLeft in 1..3) s.secondsLeft else s.alignmentCountdown,
         coverReady = active && s.step == ScreeningStep.COVER && !s.guidePending && s.coverMarks.isNotEmpty() &&
             s.coverMarks.size < StrabismusProtocol.COVER_SEQUENCE.size && coverRemainingMs == 0L,
         distanceZone = feedbackDistanceZone(s.distanceCm,
@@ -110,7 +110,8 @@ class ScreeningFeedbackSession {
         if (stable && candidate in listOf(-1, 1) && alertedZone != candidate && nowMs - lastWarning >= 5_000)
             cues += ScreeningFeedbackCue.WARNING
         if (stable && candidate == 0 && alertedZone != null) cues += ScreeningFeedbackCue.RECOVER
-        val cue = cues.maxByOrNull { it.priority } ?: return emptyList()
+        val cue = if (frame.countdown > 0 && ScreeningFeedbackCue.TICK in cues) ScreeningFeedbackCue.TICK
+            else cues.maxByOrNull { it.priority } ?: return emptyList()
         if (nowMs - lastCue < 150) {
             pending += cues.filter { it != ScreeningFeedbackCue.WARNING && it != ScreeningFeedbackCue.RECOVER }.distinct().take(8)
             return emptyList()

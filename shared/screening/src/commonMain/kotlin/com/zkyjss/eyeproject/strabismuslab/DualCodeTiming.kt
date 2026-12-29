@@ -67,42 +67,49 @@ internal class DualCodeTiming(val ticks: List<SymmetricDisplayTick>, val split: 
         return best
     }
 
-    /** 对照 EXP-027，锚点、暗帧模板和时延均在前段冻结。 */
-    fun verify(track: EyeTrack, dark: FloatArray, a: XY, b: XY): Verification? {
-        val train = track.frames.takeWhile { it.frame.timeMs < split }
-        val held = track.frames.drop(train.size)
-        if (min(train.size,held.size) < 12) return null
+    private fun response(rows: List<AlignedEye>, dark: FloatArray, a: XY, b: XY): DoubleArray {
         val x = Probe(a)
         val y = Probe(b)
-        fun response(rows: List<AlignedEye>): DoubleArray {
-            val raw = DoubleArray(rows.size) { i ->
-                val img = rows[i].image
-                max(x.value(img,dark),y.value(img,dark))
-            }
-            val median = raw.toList().mid()
-            val range = 3.5*1.4826*(raw.map { abs(it-median) }.mid()+1e-6)
-            return DoubleArray(rows.size) { raw[it].coerceIn(median-range,median+range) }
+        val raw = DoubleArray(rows.size) { i ->
+            val img = rows[i].image
+            max(x.value(img,dark),y.value(img,dark))
         }
-        val first = response(train)
-        val second = response(held)
-        fun corr(rows: List<AlignedEye>, values: DoubleArray, lag: Double, shift: Int): Double {
-            var n = 0
-            var sx = 0.0
-            var sy = 0.0
-            var xx = 0.0
-            var yy = 0.0
-            var xy = 0.0
-            for (i in rows.indices) {
-                val u = level(rows[i].frame,lag,shift)
-                if (!u.isFinite()) continue
-                val v = values[i]
-                n++; sx += u; sy += v; xx += u*u; yy += v*v; xy += u*v
-            }
-            val denom = sqrt(max(0.0,n*xx-sx*sx)*max(0.0,n*yy-sy*sy))
-            return if (n >= 12 && denom > 1e-8) (n*xy-sx*sy)/denom else Double.NaN
+        val median = raw.toList().mid()
+        val range = 3.5*1.4826*(raw.map { abs(it-median) }.mid()+1e-6)
+        return DoubleArray(rows.size) { raw[it].coerceIn(median-range,median+range) }
+    }
+
+    private fun corr(rows: List<AlignedEye>, values: DoubleArray, lag: Double, shift: Int): Double {
+        var n = 0
+        var sx = 0.0
+        var sy = 0.0
+        var xx = 0.0
+        var yy = 0.0
+        var xy = 0.0
+        for (i in rows.indices) {
+            val u = level(rows[i].frame,lag,shift)
+            if (!u.isFinite()) continue
+            val v = values[i]
+            n++; sx += u; sy += v; xx += u*u; yy += v*v; xy += u*v
         }
-        val (lag,fit) = (0..60 step 4).map { it.toDouble() to corr(train,first,it.toDouble(),0) }
-            .filter { it.second.isFinite() }.maxByOrNull { it.second } ?: return null
+        val denom = sqrt(max(0.0,n*xx-sx*sx)*max(0.0,n*yy-sy*sy))
+        return if (n >= 12 && denom > 1e-8) (n*xy-sx*sy)/denom else Double.NaN
+    }
+
+    /** 选点和定时只读前半程，后半程禁止用于改选候选点。 */
+    fun fitAnchors(track: EyeTrack, dark: FloatArray, a: XY, b: XY): Pair<Double, Double>? {
+        val train = track.frames.takeWhile { it.frame.timeMs < split }
+        if (train.size < 12) return null
+        val first = response(train,dark,a,b)
+        return (0..60 step 4).map { it.toDouble() to corr(train,first,it.toDouble(),0) }
+            .filter { it.second.isFinite() }.maxByOrNull { it.second }
+    }
+
+    fun verify(track: EyeTrack, dark: FloatArray, a: XY, b: XY): Verification? {
+        val (lag,fit) = fitAnchors(track,dark,a,b) ?: return null
+        val held = track.frames.dropWhile { it.frame.timeMs < split }
+        if (held.size < 12) return null
+        val second = response(held,dark,a,b)
         val actual = corr(held,second,lag,0)
         val wrong = (1..63).map { corr(held,second,lag,it) }
         if (!actual.isFinite() || wrong.any { !it.isFinite() }) return null

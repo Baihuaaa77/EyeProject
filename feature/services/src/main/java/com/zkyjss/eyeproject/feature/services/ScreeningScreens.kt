@@ -170,7 +170,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
             command == VoiceCommand.Unsure -> viewModel.answer(-1, byVoice = true)
         }
     }
-    val canRemind = !s.stabilityInterrupted && (kind == ScreeningKind.STRABISMUS ||
+    val canRemind = s.alignmentCountdown == 0 && !s.stabilityInterrupted && (kind == ScreeningKind.STRABISMUS ||
         (!s.guidePending && s.warning == null && s.presbyopiaCoverHint == null && !s.nearRetryRequired))
     SpeakTestPrompts(voice, voiceEnabled && !settingsOpen && !helpOpen, if (s.step == ScreeningStep.ENVIRONMENT) "" else screeningVoiceCue(s),
         guidanceDistance, allowDistanceReminder = canRemind)
@@ -215,7 +215,9 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
     val colors = LocalEyeColors.current
     val typography = LocalEyeTypography.current
     Box(modifier.fillMaxSize()) {
-        if (gazeTask && s.step in setOf(ScreeningStep.FIXATION, ScreeningStep.FAR_FIXATION, ScreeningStep.COVER)) StrabismusDarkSession(s, viewModel, { viewModel.stopCamera(); onBack() }, { settingsOpen = true }, openHelp) {
+        if (kind == ScreeningKind.STRABISMUS && s.step in setOf(ScreeningStep.ENVIRONMENT, ScreeningStep.FIXATION,
+                ScreeningStep.FAR_FIXATION, ScreeningStep.COVER)) StrabismusDarkSession(s, viewModel,
+                { viewModel.stopCamera(); onBack() }, { settingsOpen = true }, openHelp, retryCamera) {
             distance?.let { DistanceBanner(it, compact = true, singleLine = true) }
         } else TestSessionLayout(
             title = if (kind == ScreeningKind.PRESBYOPIA) "老视自测" else "眼位自测",
@@ -239,7 +241,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         ) {
             // 注视类任务的提示位放在舞台下方：舞台紧贴顶部，提示出现与否不挪动目标
             if (!gazeTask && !opticTask) TestNotice(notice.takeIf { !s.guidePending })
-            if (s.guidePending || s.resolutionAdvancePending) {
+            if (kind != ScreeningKind.STRABISMUS && (s.guidePending || s.resolutionAdvancePending)) {
                 ScreeningPreview(s, viewModel, compact = true)
             }
             if (s.guidePending && s.glassesCheckPending) {

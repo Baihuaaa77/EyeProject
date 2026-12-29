@@ -204,6 +204,7 @@ object ResultReports {
         val advice = when {
             strabismus && !valid -> when {
                 s.findings.any { "手机距离超出" in it } -> "请保持手机距离约 33 厘米，重新测试。"
+                s.findings.any { "双灯" in it } -> "请换个方向，让窗户或灯光位于侧面，再测一次。"
                 status("alignment") == EvidenceStatus.UNAVAILABLE -> "请避开反光，正对手机重新测试。"
                 status("far") == EvidenceStatus.UNAVAILABLE -> "请稳住手机，越过屏幕看远处再测。"
                 else -> "移开遮盖后请保持头部不动，再测一次。"
@@ -318,7 +319,7 @@ object ResultReports {
                 else -> s.nearReadings(path)
             },
             qualityNotes = if (strabismus) s.evidence.firstOrNull { it.key == "riskConfidence" }?.let { confidence ->
-                listOf(listOfNotNull(confidence.summary, s.findings.firstOrNull()).joinToString("。"))
+                (listOf(confidence.summary) + if (valid) s.findings.take(1) else s.findings).distinct()
             }.orEmpty() else emptyList(),
             highlight = if (valid && !strabismus && path.standardAmplitude) eyeAge(f) else null,
         )

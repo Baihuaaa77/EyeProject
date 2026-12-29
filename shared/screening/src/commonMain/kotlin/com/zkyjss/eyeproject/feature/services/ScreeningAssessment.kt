@@ -46,7 +46,7 @@ data class ScreeningAssessment(
 
 object ScreeningAssessmentModel {
     /** 双眼时空验真、恒亮遮盖跟踪和分段拒判。 */
-    const val VERSION = "strabismuslab-sym-v43-dual-cover"
+    const val VERSION = "strabismuslab-sym-v44-dual-cover"
 
     /**
      * 老视 rules-3（专家 2026-11-02）：按测前戴镜问卷分 A1 / A2 / B / C 检查路径；只有 A1 / A2 做单眼移近法
@@ -263,6 +263,24 @@ object ScreeningAssessmentModel {
 
     // region 斜视
 
+    private fun stageProblem(stage: String, sample: SymmetricStageAnalysis?): String {
+        if (sample == null) return "${stage}时没能连续识别双眼反光"
+        fun which(left: Boolean, right: Boolean) = when {
+            !left && !right -> "双眼"
+            !left -> "左眼"
+            else -> "右眼"
+        }
+        return with(sample) {
+            when {
+                !bothCodeVerified -> "${stage}时${which(left.codeVerified, right.codeVerified)}反光未能匹配双灯变化"
+                !bothSpatialVerified -> "${stage}时${which(left.spatialVerified, right.spatialVerified)}反光位置不稳定"
+                effectiveFrames < 12 -> "${stage}仅取得 $effectiveFrames 帧，需要至少 12 帧"
+                originalAsymmetry != null && !calibrated -> "${stage}双眼反光已确认（$effectiveFrames 帧），缺少遮盖参考，暂不能计算眼位"
+                else -> "${stage}眼位不稳定"
+            }
+        }
+    }
+
     fun strabismus(
         state: ScreeningState,
         samples: List<EyeMotionSample>,
@@ -270,6 +288,7 @@ object ScreeningAssessmentModel {
         eligibleValid: Int,
         nearSym: SymmetricStageAnalysis? = null,
         farSym: SymmetricStageAnalysis? = null,
+        coverIssue: String? = null,
     ): ScreeningAssessment {
         // 分段验真先于提取任何数值。保留原始样本用于复核，禁止将旧单点解算补进正式报告。
         val near = nearSym?.takeIf { it.reportable() }
@@ -294,9 +313,11 @@ object ScreeningAssessmentModel {
             if (EvidenceStatus.UNCERTAIN in nearEvidence.components.values) add("看近眼位需要复测")
             if (EvidenceStatus.UNCERTAIN in farEvidence.components.values) add("看远眼位需要复测")
             val missingZero = listOfNotNull(nearSym,farSym).any { it.originalAsymmetry != null && !it.calibrated }
-            if (missingZero) add("遮盖时未取得稳定的单眼参考，请重测")
-            if (near == null && (!missingZero || nearSym == null)) add(if (nearSym?.bothCodeVerified == true) "看近眼位不稳定" else "看近时没能看清双眼反光")
-            if (far == null && (!missingZero || farSym == null)) add(if (farSym?.bothCodeVerified == true) "看远眼位不稳定" else if (m.farDistanceRejectedFrames > 0) "看远时手机距离超出范围" else "看远时没能看清双眼反光")
+            if (missingZero || coverIssue != null) add(coverIssue ?: "遮盖时未取得稳定的单眼参考，请重测")
+            // 缺少单眼零位并不解释所有失败，仍须逐段检查双灯信号。
+            if (near == null) add(stageProblem("看近", nearSym))
+            if (far == null) add(if (farSym == null && m.farDistanceRejectedFrames > 0)
+                "看远时手机距离超出范围" else stageProblem("看远", farSym))
             if (near != null && refixMedian == null) add(when (refixations.singleOrNull()?.eye) {
                 VisionEye.RIGHT -> "移开遮盖时没看清左眼"
                 VisionEye.LEFT -> "移开遮盖时没看清右眼"
@@ -322,6 +343,8 @@ object ScreeningAssessmentModel {
         val features = linkedMapOf<String, Double?>(
             "age_years" to state.fields["年龄"]?.toDoubleOrNull(),
             "quality_rate" to qualityRate,
+            "near_raw_frames" to nearSym?.effectiveFrames?.toDouble(),
+            "far_raw_frames" to farSym?.effectiveFrames?.toDouble(),
             "fixation_hde_prism" to near?.hde3dPrism,
             "fixation_vde_prism" to near?.vde3dPrism,
             "fixation_hde_sd_prism" to near?.sigmaGeomHdePrism,
@@ -684,7 +707,7 @@ data class StrabismusMeasures(
 }
 
 internal fun SymmetricStageAnalysis.reportable() =
-        fullyVerified && effectiveFrames >= 12 && deltaL1L2Prism in 0.0..6.0 &&
+        (originalAsymmetry == null || calibrated) && fullyVerified && effectiveFrames >= 12 && deltaL1L2Prism in 0.0..6.0 &&
             hde3dPrism.isFinite() && vde3dPrism.isFinite() &&
             sigmaGeomHdePrism?.let { it.isFinite() && it >= 0.0 } == true &&
             sigmaGeomVdePrism?.let { it.isFinite() && it >= 0.0 } == true
