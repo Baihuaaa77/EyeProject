@@ -633,7 +633,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             if (current.kind != ScreeningKind.PRESBYOPIA || current.subject == null) { restart(); return }
             timer?.cancel(); coverHoldJob?.cancel(); stopCamera(); samples.clear(); distanceTracker.clear(); coverDetector.clear()
             _state.value = ScreeningState(kind = current.kind, subject = current.subject,
-                fields = current.fields - PresbyopiaIntake.TEST_STATE)
+                fields = current.fields - (PresbyopiaIntake.keys - PresbyopiaIntake.DISTANCE_NEED))
         }
     }
 }

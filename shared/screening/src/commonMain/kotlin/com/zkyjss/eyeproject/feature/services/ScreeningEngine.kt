@@ -312,7 +312,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
 
     /**
      * 老视结果页「换一种戴镜方式再测」（专家：允许同一用户在不同戴镜状态下重复检查，各次独立记录、分别解释）：
-     * 回到开始页，保留被测者和前几题答案，只重新选择本次戴镜状态。未选成员时等同重新测试。
+     * 回到开始页，保留被测者和看远清晰度，重新选择本次戴镜方式。未选成员时等同重新测试。
      */
     fun retestWithOtherGlasses() = presbyopia.retestWithOtherGlasses()
 

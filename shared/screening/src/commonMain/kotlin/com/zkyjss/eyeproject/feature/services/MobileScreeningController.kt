@@ -109,7 +109,7 @@ class MobileScreeningController(
 
     fun checkComplete(answersJson: String): Boolean = PreTestCheck.completeJson(kind, answersJson)
 
-    /** 测前快问的预填答案（老视「换一种戴镜方式再测」时保留的前几题），JSON 对象。 */
+    /** 测前快问的预填答案（老视换镜重测时只保留看远清晰度），JSON 对象。 */
     fun checkInitialJson(): String =
         if (kind == "PRESBYOPIA") RecordObject(PreTestCheck.clean(kind, screening.state.value.fields)).toString() else "{}"
 

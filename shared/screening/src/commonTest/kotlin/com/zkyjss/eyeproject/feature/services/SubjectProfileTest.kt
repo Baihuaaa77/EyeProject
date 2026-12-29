@@ -63,14 +63,38 @@ class SubjectProfileTest {
         with(PresbyopiaIntake) {
             val glasses = mapOf(TEST_STATE to STATE_DISTANCE, DISTANCE_NEED to NEED_CLEAR_WITH, LENS_ZONES to ZONES_NO)
             assertEquals(PresbyopiaPath.A1, route(glasses))
-            val changed = PreTestCheck.choose("PRESBYOPIA", glasses, TEST_STATE, STATE_CORRECTION)
+            val changed = PreTestCheck.choose("PRESBYOPIA", glasses, TEST_STATE, STATE_OTHER)
             assertTrue(LENS_ZONES !in changed)
             assertFalse(PreTestCheck.complete("PRESBYOPIA", changed))
-            assertEquals(PresbyopiaPath.B, route(changed + (LENS_ZONES to ZONES_YES)))
-            assertEquals(PresbyopiaPath.C, route(changed + (LENS_ZONES to ZONES_UNKNOWN)))
+            assertEquals(PresbyopiaPath.B, route(changed + (OTHER_TYPE to OTHER_MULTI)))
+            assertEquals(PresbyopiaPath.C, route(changed + (OTHER_TYPE to OTHER_UNKNOWN)))
             assertEquals(PresbyopiaPath.A2, route(mapOf(TEST_STATE to STATE_NONE, DISTANCE_NEED to NEED_NONE, REFRACTION to REFRACTION_NO)))
             assertEquals(PresbyopiaPath.A1, route(mapOf(TEST_STATE to "戴平时看远用的眼镜", DISTANCE_NEED to "需要，戴上眼镜后看远清楚", GLASSES_USE to USE_DISTANCE)))
         }
+    }
+
+    @Test fun onlyOtherGlassesAskAboutHyperopiaOrAstigmatism() = with(PresbyopiaIntake) {
+        val kind = "PRESBYOPIA"
+        val options = listOf("不戴眼镜", "近视眼镜", "老花镜（阅读时戴）", "渐进或多焦点眼镜", "其他眼镜或不确定")
+        assertEquals(options, questions.first().options)
+        for (option in options) {
+            val answers = mapOf(TEST_STATE to option)
+            assertEquals(option == STATE_OTHER, PreTestCheck.visible(kind, answers).any { it.key == OTHER_TYPE })
+        }
+        val base = mapOf(TEST_STATE to STATE_OTHER, DISTANCE_NEED to NEED_CLEAR_WITH)
+        assertEquals(listOf(TEST_STATE, OTHER_TYPE, DISTANCE_NEED), PreTestCheck.visible(kind, base).map { it.key })
+        val single = PreTestCheck.choose(kind, base, OTHER_TYPE, OTHER_SINGLE)
+        assertTrue(PreTestCheck.complete(kind, single))
+        assertEquals(STATE_CORRECTION, testState(single))
+        assertEquals(PresbyopiaPath.A1, route(single))
+        assertEquals(PresbyopiaPath.C, route(single + (DISTANCE_NEED to NEED_UNCLEAR_WITH)))
+        assertEquals(PresbyopiaPath.C, route(base + (OTHER_TYPE to OTHER_UNSURE)))
+        val changed = PreTestCheck.choose(kind, single, TEST_STATE, STATE_DISTANCE)
+        assertFalse(OTHER_TYPE in changed)
+        assertFalse(PreTestCheck.complete(kind, changed))
+        assertTrue(OTHER_TYPE !in PreTestCheck.choose(kind, changed, TEST_STATE, STATE_OTHER))
+        assertEquals(PresbyopiaPath.B, route(mapOf(TEST_STATE to "老花镜")))
+        assertEquals(PresbyopiaPath.A1, route(mapOf(TEST_STATE to "远视或散光眼镜", LENS_ZONES to ZONES_NO, DISTANCE_NEED to NEED_CLEAR_WITH)))
     }
 
     @Test fun testFieldsAddAgeAndRoundTripThroughJson() {

@@ -377,7 +377,7 @@ final class EyeRuntime: ObservableObject {
     }
     /// 当前测试有没有测前快问（共用 PreTestCheck；老视为戴镜问卷）。
     var checkNeeded: Bool { controller.checkNeeded() }
-    /// 测前快问的预填答案（老视换一种戴镜方式再测时保留前几题）。
+    /// 测前快问的预填答案（老视换镜重测时只保留看远清晰度）。
     var checkInitial: [String: String] {
         (try? JSONSerialization.jsonObject(with: Data(controller.checkInitialJson().utf8))) as? [String: String] ?? [:]
     }

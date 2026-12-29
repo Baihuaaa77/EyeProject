@@ -456,8 +456,11 @@ struct PreTestCheckView: View {
             let title = q["title"] as? String ?? key
             let multiple = q["multiple"] as? Bool == true
             let last = index + 1 == questions.count
-            VStack(alignment: .leading, spacing: 18) {
-                if UIScreen.main.bounds.height >= 750 && typeSize < .xxLarge { IntakeArtwork(kind: runtime.kind) }
+            let options = q["options"] as? [String] ?? []
+            VStack(alignment: .leading, spacing: options.count == 5 ? 12 : 18) {
+                if UIScreen.main.bounds.height >= (options.count == 5 ? 810 : 750) && typeSize < .xxLarge {
+                    IntakeArtwork(kind: runtime.kind)
+                }
                 HStack {
                     Text("测前快问").font(EyeStyle.label).foregroundStyle(EyeStyle.secondary)
                     Spacer()
@@ -472,7 +475,7 @@ struct PreTestCheckView: View {
                     Text(title).font(EyeStyle.title).fixedSize(horizontal: false, vertical: true)
                     if multiple { Text("可多选").font(EyeStyle.label).foregroundStyle(EyeStyle.secondary) }
                 }
-                choices(q["options"] as? [String] ?? [], key: key, multiple: multiple)
+                choices(options, key: key, multiple: multiple)
                 if let error = runtime.error {
                     Text(error).font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.readableText(EyeStyle.danger))
                 }
@@ -494,20 +497,20 @@ struct PreTestCheckView: View {
     }
 
     private func choices(_ options: [String], key: String, multiple: Bool) -> some View {
-        let grid = options.count >= 5 && typeSize < .xxLarge
+        let grid = options.count > 5 && typeSize < .xxLarge
         let tail = grid && !options.count.isMultiple(of: 2) ? options.last : nil
         let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: grid ? 2 : 1)
         return VStack(spacing: 10) {
             LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(options.dropLast(tail == nil ? 0 : 1), id: \.self) { option in
-                    choice(option, key: key, multiple: multiple, grid: grid)
+                    choice(option, key: key, multiple: multiple, dense: grid || options.count == 5)
                 }
             }
-            if let tail { choice(tail, key: key, multiple: multiple, grid: true) }
+            if let tail { choice(tail, key: key, multiple: multiple, dense: true) }
         }
     }
 
-    private func choice(_ option: String, key: String, multiple: Bool, grid: Bool) -> some View {
+    private func choice(_ option: String, key: String, multiple: Bool, dense: Bool) -> some View {
         let selected = ("、" + (answers[key] ?? "") + "、").contains("、" + option + "、")
         return Button {
             runtime.intakeTap()
@@ -521,8 +524,8 @@ struct PreTestCheckView: View {
                 Text(option).font(EyeStyle.body).foregroundStyle(EyeStyle.text)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-            }.frame(minHeight: grid ? 42 : 36)
-        }.buttonStyle(EyeCardButtonStyle(selected: selected, dense: grid))
+            }.frame(minHeight: dense && multiple ? 42 : 36)
+        }.buttonStyle(EyeCardButtonStyle(selected: selected, dense: dense))
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

@@ -505,8 +505,12 @@ class ServiceVisualTest {
         }
         compose.onNodeWithText(PresbyopiaIntake.STATE_OTHER).performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("下一题").performScrollTo().assertIsDisplayed().performClick()
-        compose.onNodeWithText(PresbyopiaIntake.NEED_CLEAR_WITH).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(PresbyopiaIntake.STATE_OTHER).assertDoesNotExist()
+        compose.onNodeWithText(PresbyopiaIntake.NEED_CLEAR_WITH).assertDoesNotExist()
+        compose.onNodeWithText(PresbyopiaIntake.OTHER_UNKNOWN).performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("下一题").performScrollTo().performClick()
+        compose.onNodeWithText(PresbyopiaIntake.NEED_CLEAR_WITH).performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("开始测试").performScrollTo().assertIsDisplayed()
     }
 
     /** 测前快问：选好人后只问这几天的情况（干眼两三题），答完才能开始；答案原样交给引擎。 */

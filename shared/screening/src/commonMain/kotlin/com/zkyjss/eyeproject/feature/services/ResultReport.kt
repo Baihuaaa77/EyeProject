@@ -297,7 +297,10 @@ object ResultReports {
                 }
                 add(ResultSection("测试条件", buildList {
                     add(ResultRow("检查路径", "${path.code} ${path.title}"))
-                    PresbyopiaIntake.questions.forEach { q -> s.fields[q.key]?.let { add(ResultRow(q.key, it)) } }
+                    PresbyopiaIntake.questions.forEach { q ->
+                        val value = if (q.key == PresbyopiaIntake.TEST_STATE) PresbyopiaIntake.testState(s.fields) else s.fields[q.key]
+                        value?.let { add(ResultRow(q.key, it)) }
+                    }
                     if (path.standardAmplitude) add(ResultRow("作废的移近", "${s.invalidTrialCount} 次"))
                 }))
             }

@@ -204,7 +204,7 @@ internal fun PreTestQuestions(kind: String, subjectId: String, initial: Map<Stri
             if (q.multiple) EyeText("可多选", style = type.label, color = colors.textSecondary)
         }
         val options = q.options.orEmpty()
-        val grid = options.size >= 5 && LocalDensity.current.fontScale <= 1.2f
+        val grid = options.size > 5 && LocalDensity.current.fontScale <= 1.2f
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             options.chunked(if (grid) 2 else 1).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
