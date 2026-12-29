@@ -90,7 +90,7 @@ final class ScreenshotCatalogTests: XCTestCase {
 
             let nearGuide: [String: Any] = ["guidePending": true, "stepTitle": "近视力", "guideText": ScreeningInstructions.shared.nearCue]
             try await testShot("50-老视-戴镜确认", "PRESBYOPIA", "NEAR_VISION", dark,
-                values: nearGuide.merging(["glassesCheck": true, "guideText": "请戴好看远的眼镜", "glassesButton": "已戴好"], uniquingKeysWith: { _, b in b }))
+                values: nearGuide.merging(["glassesCheck": true, "guideText": "请戴好近视眼镜", "glassesButton": "已戴好"], uniquingKeysWith: { _, b in b }))
             try await testShot("51-老视-近视力演示", "PRESBYOPIA", "NEAR_VISION", dark, values: nearGuide)
             try await testShot("52-老视-遮盖准备", "PRESBYOPIA", "NEAR_VISION", dark,
                 values: ["nearAwaitingEyeReady": true, "monocularEye": "RIGHT", "presbyopiaCoverReady": false,

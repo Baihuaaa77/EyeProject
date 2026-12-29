@@ -36,7 +36,7 @@ struct EyeTestView: View {
         if isReflectionTask { darkGazeSession } else {
         VStack(spacing: 0) {
             TestTopBar(title: runtime.string("title").isEmpty ? "眼健康自测" : runtime.string("title"),
-                onBack: { if needsExitConfirm { confirmingExit = true } else { runtime.close(); dismiss() } },
+                onBack: { if isProfile && runtime.intakePage >= 0 { runtime.previousQuestion() } else if needsExitConfirm { confirmingExit = true } else { runtime.close(); dismiss() } },
                 onSettings: { settingsOpen = true },
                 onHelp: isProfile || ["Result", "RESULT"].contains(phase) ? nil : { runtime.setHelpPresented(true); helpOpen = true })
                 .padding(.horizontal, 4)
@@ -81,8 +81,11 @@ struct EyeTestView: View {
                         }
                     }
                 } else {
-                    ScrollView {
-                        pageContent.padding().frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .top)
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            pageContent.padding().frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .top)
+                                .id("test-content")
+                        }.onChange(of: runtime.intakePage) { _ in proxy.scrollTo("test-content", anchor: .top) }
                     }
                 }
             }
@@ -222,7 +225,6 @@ struct EyeTestView: View {
             // 注视类任务的提示位放在舞台下方：舞台紧贴顶部，提示出现与否不挪动目标
             if !isGazeTask && !isOpticTask { TestNotice(text: noticeText) }
             if isProfile {
-                if runtime.kind == "STRABISMUS" { Text("视频只存本机，可在测试记录回看、导出。").font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.secondary) }
                 SubjectPickerView(runtime: runtime)
             }
             else if runtime.kind == "COLOR_VISION" { ColorVisionContent(runtime: runtime) }
@@ -1597,7 +1599,7 @@ private struct SproutPushUpStageView: View {
                         }
                         .frame(width: boxSize, height: boxSize)
 
-                        Text("看着 E，慢慢移近手机")
+                        Text(runtime.string("pushAlignmentHint").isEmpty ? "看着 E，慢慢移近手机" : runtime.string("pushAlignmentHint"))
                             .font(EyeStyle.caption).foregroundStyle(textColor.opacity(0.96))
                             .padding(.horizontal, 10).padding(.vertical, 2)
                             .opacity(distanceReady ? 1 : 0).accessibilityHidden(!distanceReady)

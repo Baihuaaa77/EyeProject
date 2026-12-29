@@ -276,7 +276,7 @@ internal fun SpeakTestPrompts(
         delay(if (offDistance != null && offDistance.zone != DistanceZone.MOVE_TO) DistanceGuide.GRACE_MS else 650L)
         // 让正在说的一句说完再开口：提醒频繁变化时逐句打断，听起来断断续续、很不自然。
         // 距离提醒除外，需要及时。
-        if (offDistance == null) withTimeoutOrNull(6_000) { while (voice.talking()) delay(100) }
+        if (offDistance == null || base.isEmpty()) withTimeoutOrNull(6_000) { while (voice.talking()) delay(100) }
         val foreground = { owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
         val text = memory.next(base, distance, offDistance?.spoken)
         if (foreground() && text.isNotEmpty()) voice.speak(text)

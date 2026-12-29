@@ -41,8 +41,8 @@ class SubjectProfileTest {
         assertTrue(PreTestCheck.complete("DRY_EYE", noSymptom))
         assertFalse("症状频率" in PreTestCheck.clean("DRY_EYE", noSymptom), "改成都没有后不保留之前选的频率")
         assertEquals(listOf("近期重影", "协助测试者"), PreTestCheck.visible("STRABISMUS", emptyMap()).map { it.key })
-        assertEquals(listOf("已知屈光不正", "眼镜使用方式", "看远是否需要眼镜", "本次戴镜状态"), PreTestCheck.visible("PRESBYOPIA", emptyMap()).map { it.key })
-        assertTrue("眼镜镜片分区" in PreTestCheck.visible("PRESBYOPIA", mapOf("眼镜使用方式" to PresbyopiaIntake.USE_SAME)).map { it.key },
+        assertEquals(listOf("本次戴镜状态", "看远是否需要眼镜"), PreTestCheck.visible("PRESBYOPIA", emptyMap()).map { it.key })
+        assertTrue("眼镜镜片分区" in PreTestCheck.visible("PRESBYOPIA", mapOf("本次戴镜状态" to PresbyopiaIntake.STATE_DISTANCE, "看远是否需要眼镜" to PresbyopiaIntake.NEED_CLEAR_WITH)).map { it.key },
             "同一副眼镜看远看近才追问镜片分区")
         assertTrue(PreTestCheck.visible("DRY_EYE", emptyMap()).size <= 3 && PreTestCheck.questions("STRABISMUS").size <= 3, "平时只问两三题")
         val editorKeys = SubjectProfiles.questions.map { it.key }.toSet()
@@ -50,6 +50,27 @@ class SubjectProfileTest {
         // 旧资料里存的症状不带入测试
         val old = member(fields = mapOf("出生年份" to "1990", "干眼症状" to "怕光", "近期用眼情况" to "多很多"))
         assertEquals(setOf("出生年份", "年龄"), SubjectProfiles.testFields(old, now).keys)
+    }
+
+    @Test fun choosingNewAnswersPrunesOnlyObsoleteQuestions() {
+        val kind = "DRY_EYE"
+        val first = PreTestCheck.choose(kind, emptyMap(), "干眼症状", "眼睛发干、发涩")
+        val both = PreTestCheck.choose(kind, first, "干眼症状", "怕光")
+        assertEquals("怕光", PreTestCheck.choose(kind, both, "干眼症状", "眼睛发干、发涩")["干眼症状"])
+        val none = PreTestCheck.choose(kind, both + ("症状频率" to "经常"), "干眼症状", "都没有")
+        assertEquals(mapOf("干眼症状" to "都没有"), none)
+        assertEquals(first, PreTestCheck.choose(kind, none, "干眼症状", "眼睛发干、发涩"))
+        with(PresbyopiaIntake) {
+            val glasses = mapOf(TEST_STATE to STATE_DISTANCE, DISTANCE_NEED to NEED_CLEAR_WITH, LENS_ZONES to ZONES_NO)
+            assertEquals(PresbyopiaPath.A1, route(glasses))
+            val changed = PreTestCheck.choose("PRESBYOPIA", glasses, TEST_STATE, STATE_CORRECTION)
+            assertTrue(LENS_ZONES !in changed)
+            assertFalse(PreTestCheck.complete("PRESBYOPIA", changed))
+            assertEquals(PresbyopiaPath.B, route(changed + (LENS_ZONES to ZONES_YES)))
+            assertEquals(PresbyopiaPath.C, route(changed + (LENS_ZONES to ZONES_UNKNOWN)))
+            assertEquals(PresbyopiaPath.A2, route(mapOf(TEST_STATE to STATE_NONE, DISTANCE_NEED to NEED_NONE, REFRACTION to REFRACTION_NO)))
+            assertEquals(PresbyopiaPath.A1, route(mapOf(TEST_STATE to "戴平时看远用的眼镜", DISTANCE_NEED to "需要，戴上眼镜后看远清楚", GLASSES_USE to USE_DISTANCE)))
+        }
     }
 
     @Test fun testFieldsAddAgeAndRoundTripThroughJson() {
@@ -89,7 +110,7 @@ class SubjectProfileTest {
             assertFalse(controller.proceedFromProfile())
             assertTrue("本次戴镜状态" in controller.checkQuestionsJson("{}"))
             assertFalse(controller.confirmCheck("""{"已知屈光不正":"有"}"""))
-            assertTrue(controller.confirmCheck("""{"已知屈光不正":"有","眼镜使用方式":"${PresbyopiaIntake.USE_DISTANCE}",""" +
+            assertTrue(controller.confirmCheck("""{"已知屈光不正":"有","眼镜镜片分区":"${PresbyopiaIntake.ZONES_NO}",""" +
                 """"看远是否需要眼镜":"${PresbyopiaIntake.NEED_CLEAR_WITH}","本次戴镜状态":"${PresbyopiaIntake.STATE_DISTANCE}"}"""))
             val presbyopia = Json.parseToJsonElement(controller.snapshotJson()).jsonObject
             assertEquals("标准模式（A1）", presbyopia["mode"]!!.jsonPrimitive.content)

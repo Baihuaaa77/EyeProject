@@ -19,6 +19,10 @@ final class EyeRuntime: ObservableObject {
     private var lastCameraFrame = Date.distantPast
     private var lastReconnect = Date.distantPast
     private var lastSnapshot = ""
+    @Published var intakePage = -1
+    private var spokenPhase = ""
+    private var moveSpoken = false
+    private var entrySpeechUntil = Date.distantPast
     private var lastPrompt = ""
     private var lastBase = ""
     private var lastWasDistance = false
@@ -161,6 +165,7 @@ final class EyeRuntime: ObservableObject {
         // 干眼只用关键点与眨眼，不做瞳孔 / 角膜反光测量
         camera.measureOptics = kind == "STRABISMUS" || kind == "PRESBYOPIA"
         camera.opticalPrecision = kind == "STRABISMUS"
+        camera.widePortrait = kind == "PRESBYOPIA"
         previewView.previewLayer.session = camera.captureSession
         previewView.previewLayer.videoGravity = .resizeAspectFill
         if kind == "STRABISMUS" {
@@ -249,16 +254,35 @@ final class EyeRuntime: ObservableObject {
     private func speakPrompts() {
         guard isForeground, !settingsPresented, !calibratingDistance else { return }
         let phase = string("phase")
+        let preview = phase == "ENVIRONMENT" || (phase == "Setup" && kind == "DRY_EYE")
+        if phase != spokenPhase {
+            spokenPhase = phase
+            entrySpeechUntil = .distantPast
+            moveSpoken = false
+            if phase == "Profile" || phase == "PROFILE" {
+                intakePage = -1
+                readQuestion(controller.checkWelcome())
+            } else if preview {
+                // 首次入镜口令先于距离纠偏，不等摄像头稳定或上一个问题播完。
+                let first = kind == "DRY_EYE" ? "请正对手机，保持三十五厘米。" : string("voiceCue")
+                readQuestion(first)
+                entrySpeechUntil = Date().addingTimeInterval(2.4)
+            }
+        }
+        if pushApproaching && !moveSpoken {
+            moveSpoken = true
+            readQuestion(ScreeningInstructions.shared.pushSpeech)
+            entrySpeechUntil = Date().addingTimeInterval(2.6)
+        }
+        if phase == "Profile" || phase == "PROFILE" || Date() < entrySpeechUntil { return }
         let coverCue = string("presbyopiaCoverHint")
         let aligning = !bool("guidePending") && !coverCue.isEmpty &&
             (phase == "NEAR_VISION" || (phase == "PUSH_UP" && string("pushStage") == "READY"))
         let base: String
-        if kind == "PRESBYOPIA" || kind == "STRABISMUS" {
-            base = string("voiceCue")
-        } else if phase == "Profile" || phase == "PROFILE" {
+        if preview {
             base = ""
-        } else if phase == "Setup" && kind == "DRY_EYE" {
-            base = "请正对手机，保持三十五厘米。"
+        } else if kind == "PRESBYOPIA" || kind == "STRABISMUS" {
+            base = string("voiceCue")
         } else if phase == "Rest" {
             let tip = string("restTip")
             base = Int(number("secondsLeft")) <= 1 ? "请睁开眼睛" : (tip.isEmpty ? "请闭上眼睛休息" : tip)
@@ -362,10 +386,33 @@ final class EyeRuntime: ObservableObject {
         (try? JSONSerialization.jsonObject(with: Data(controller.checkQuestionsJson(answersJson: Self.json(answers)).utf8))) as? [[String: Any]] ?? []
     }
     func checkComplete(_ answers: [String: String]) -> Bool { controller.checkComplete(answersJson: Self.json(answers)) }
+    func choose(_ answers: [String: String], key: String, option: String) -> [String: String] {
+        let updated = controller.chooseCheck(answersJson: Self.json(answers), key: key, option: option)
+        return (try? JSONSerialization.jsonObject(with: Data(updated.utf8))) as? [String: String] ?? answers
+    }
+    func previousQuestion() {
+        guard intakePage >= 0 else { return }
+        intakeTap()
+        intakePage -= 1
+    }
+    func readQuestion(_ text: String) {
+        guard prepared, isForeground, !closed, !settingsPresented, !text.isEmpty else { return }
+        promptWork?.cancel()
+        voice.discardQueuedPrompt()
+        lastPrompt = ""; lastBase = ""; lastWasDistance = false; lastWasMove = false
+        voice.speak(controller.speechText(text: text), interrupt: true)
+    }
+    func intakeTap(next: Bool = false) {
+        guard isForeground, !closed, !settingsPresented else { return }
+        feedback.play(name: next ? "PHASE" : "ANSWER", sound: next ? "eye_phase" : "eye_answer",
+                      microphonePauseMs: next ? 230 : 110, voice: voice)
+    }
     /// 测前快问答完：答案只写入本次记录，进入准备页。
-    func confirmCheck(_ answers: [String: String]) {
+    func confirmCheck(_ answers: [String: String], guest: Bool = false) {
         error = nil
-        if !controller.confirmCheck(answersJson: Self.json(answers)) { error = "请先回答完这几个问题，并确认资料里已填出生年份。" }
+        let json = Self.json(answers)
+        let confirmed = guest ? controller.confirmGuestCheck(answersJson: json) : controller.confirmCheck(answersJson: json)
+        if !confirmed { error = "请先回答完这几个问题，并确认资料里已填出生年份。" }
         refresh()
     }
     private static func json(_ answers: [String: String]) -> String {

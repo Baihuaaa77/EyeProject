@@ -107,6 +107,7 @@ final class EyeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     /// 是否测量瞳孔 / 角膜反光（斜视用；干眼与眨眼对比用不到，关掉省下每帧的眼区像素计算）。在 start 前设置。
     var measureOptics = true
     var opticalPrecision = false
+    var widePortrait = false
     /// 自定义分析频率，仅在启动前设置；空值沿用原采样策略。
     var analysisFramesPerSecond: Double?
     private let resizeContext = CIContext(options: [.cacheIntermediates: false])
@@ -280,6 +281,7 @@ final class EyeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                 let requested: AVCaptureSession.Preset = opticalPrecision ? .hd4K3840x2160 : .hd1280x720
                 session.sessionPreset = session.canSetSessionPreset(requested) ? requested
                     : session.canSetSessionPreset(.hd1920x1080) ? .hd1920x1080 : .hd1280x720
+                if widePortrait && !opticalPrecision { widenPortraitIfAvailable(front) }
                 if let connection = output.connection(with: .video) {
                     if connection.isVideoOrientationSupported { connection.videoOrientation = videoOrientation }
                     if connection.isVideoMirroringSupported { connection.automaticallyAdjustsVideoMirroring = false; connection.isVideoMirrored = false }
@@ -291,6 +293,28 @@ final class EyeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             session.startRunning()
         } catch { onError?("相机启动失败：\(error.localizedDescription)") }
     }
+    /// 移近时纵握手机的横向取景最容易裁掉测试眼。只采用短边视场确实增加的 4:3 格式，
+    /// 保留原有帧内参换算与 30 fps。设备不支持时沿用 720p。
+    private func widenPortraitIfAvailable(_ front: AVCaptureDevice) {
+        func span(_ format: AVCaptureDevice.Format) -> Double {
+            let d = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+            return tan(Double(format.videoFieldOfView) * .pi / 360) * Double(d.height) / Double(d.width)
+        }
+        let candidates = front.formats.filter { format in
+            let d = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+            return d.width >= 960 && d.width <= 1920 && d.width * 3 == d.height * 4 &&
+                format.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 30 && $0.maxFrameRate >= 30 }
+        }
+        guard let best = candidates.max(by: { span($0) < span($1) }),
+              span(best) > span(front.activeFormat) * 1.03, session.canSetSessionPreset(.inputPriority),
+              (try? front.lockForConfiguration()) != nil else { return }
+        defer { front.unlockForConfiguration() }
+        session.sessionPreset = .inputPriority
+        front.activeFormat = best
+        front.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
+        front.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
+    }
+
     static func makeDetector(gpu: Bool) throws -> FaceLandmarker {
         guard let model = Bundle.main.path(forResource: "face_landmarker", ofType: "task") else {
             throw NSError(domain: "EyeCamera", code: 1, userInfo: [NSLocalizedDescriptionKey: "缺少眼部检测模型"])

@@ -333,10 +333,13 @@ class ServiceVisualTest {
         compose.onNodeWithText("添加家庭成员").performScrollTo().performClick()
         assertEquals(null, edited)
         compose.onNodeWithText("妈妈").performScrollTo().performClick()
-        compose.onNodeWithText("这次测试准备怎么戴镜？").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("开始测试").assertIsNotEnabled()
-        listOf(PresbyopiaIntake.REFRACTION_NO, PresbyopiaIntake.USE_READING, PresbyopiaIntake.NEED_NONE, PresbyopiaIntake.STATE_READING)
-            .forEach { compose.onNodeWithText(it).performScrollTo().performClick() }
+        capture("intake-members")
+        compose.onNodeWithText("开始答题").performScrollTo().performClick()
+        compose.onNodeWithText("下一题").assertIsNotEnabled()
+        capture("intake-glasses")
+        compose.onNodeWithText(PresbyopiaIntake.STATE_READING).performClick()
+        compose.onNodeWithText("下一题").performClick()
+        compose.onNodeWithText(PresbyopiaIntake.NEED_CLEAR_WITH).performClick()
         capture("profile")
         compose.onNodeWithText("开始测试").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(ScreeningStep.ENVIRONMENT, vm.state.value.step) }
@@ -487,6 +490,25 @@ class ServiceVisualTest {
         assertEquals(false, TestSettings(preferences).gestureAnswersEnabled)
     }
 
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h568dp-mdpi")
+    fun compactIntakeWithLargeTextKeepsEveryChoiceReachable() {
+        val flow = IntakeFlow().apply { page = 0 }
+        compose.setContent {
+            EyeProjectTheme {
+                CompositionLocalProvider(LocalDensity provides Density(1f, 1.5f)) {
+                    Column(Modifier.fillMaxSize().background(LocalEyeColors.current.appBackground)
+                        .verticalScroll(rememberScrollState()).padding(16.dp)) {
+                        PreTestQuestions("PRESBYOPIA", "me", emptyMap(), flow) {}
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText(PresbyopiaIntake.STATE_OTHER).performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("下一题").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText(PresbyopiaIntake.NEED_CLEAR_WITH).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(PresbyopiaIntake.STATE_OTHER).assertDoesNotExist()
+    }
+
     /** 测前快问：选好人后只问这几天的情况（干眼两三题），答完才能开始；答案原样交给引擎。 */
     @Test @Config(qualifiers = "zh-rCN-w360dp-h1400dp-mdpi")
     fun preTestQuestionsAskOnlyWhatChanges() {
@@ -497,27 +519,29 @@ class ServiceVisualTest {
                 Column(Modifier.fillMaxSize().background(LocalEyeColors.current.appBackground).verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SubjectPicker("DRY_EYE", listOf(me), "me", {}, {}, {}, nowMs = 1_792_000_000_000L,
-                        questions = { PreTestQuestions("DRY_EYE", "me") { confirmed = it } })
+                        onConfirm = { confirmed = it })
                 }
             }
         }
-        compose.onNodeWithText("这几天眼睛有这些感觉吗？（可多选）").assertExists()
+        compose.onNodeWithText("开始答题").performClick()
+        compose.onNodeWithText("这几天眼睛有这些感觉吗？").assertExists()
         compose.onNodeWithText("这些感觉多久出现一次？").assertDoesNotExist()
-        compose.onNodeWithText("开始测试").assertIsNotEnabled()
+        compose.onNodeWithText("下一题").assertIsNotEnabled()
         val first = compose.onNodeWithText("眼睛发干、发涩")
         val second = compose.onNodeWithText("像进了沙子")
         assertEquals(first.fetchSemanticsNode().boundsInRoot.top, second.fetchSemanticsNode().boundsInRoot.top)
-        first.performScrollTo().performClick()
+        first.performClick()
+        compose.onNodeWithText("下一题").performClick()
         compose.onNodeWithText("这些感觉多久出现一次？").assertExists()
-        compose.onNodeWithText("都没有").performScrollTo().performClick()
-        compose.onNodeWithText("这些感觉多久出现一次？").assertDoesNotExist()
-        compose.onNodeWithText("怕光").performScrollTo().performClick()
-        compose.onNodeWithText("这些感觉多久出现一次？").assertExists()
-        compose.onNodeWithText("有时").performScrollTo().performClick()
-        compose.onNodeWithText("比平时多").performScrollTo().performClick()
-        compose.onNodeWithText("人工泪液").performScrollTo().performClick()
+        compose.onNodeWithText("上一题").performClick()
+        compose.onNodeWithText("都没有").performClick()
+        compose.onNodeWithText("怕光").performClick()
         capture("23-干眼-测前快问")
-        compose.onNodeWithText("开始测试").performScrollTo().performClick()
+        for (answer in listOf("有时", "比平时多", "人工泪液")) {
+            compose.onNodeWithText("下一题").performClick()
+            compose.onNodeWithText(answer).performClick()
+        }
+        compose.onNodeWithText("开始测试").performClick()
         assertEquals(mapOf("干眼症状" to "怕光", "症状频率" to "有时", "近期用眼情况" to "比平时多", "近期眼部用药" to "人工泪液"), confirmed)
     }
 

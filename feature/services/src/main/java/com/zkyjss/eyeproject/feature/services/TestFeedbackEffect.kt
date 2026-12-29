@@ -47,7 +47,7 @@ internal fun WateringMusicEffect(active: Boolean, volume: Float) {
 /** 前台轮询共享事件；菜单、权限弹窗与后台期间静默并丢弃过期事件。 */
 @Composable
 internal fun TestFeedbackEffect(settings: TestSettings, voice: ScreeningVoice, menuOpen: Boolean,
-    poll: (Boolean) -> List<ScreeningFeedbackCue>) {
+    poll: (Boolean) -> List<ScreeningFeedbackCue>): AndroidTestFeedback {
     val owner = LocalLifecycleOwner.current
     val output = rememberTestFeedbackOutput()
     val currentPoll by rememberUpdatedState(poll)
@@ -78,6 +78,7 @@ internal fun TestFeedbackEffect(settings: TestSettings, voice: ScreeningVoice, m
             }
         }
     }
+    return output
 }
 
 @Composable

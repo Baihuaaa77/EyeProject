@@ -64,6 +64,7 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             val testEye = if (presbyopia.needsCoverCheck(state) && !state.guidePending) state.visionEye else VisionEye.BOTH
             val distanceBlink = alignmentDistance.blinkGate.blinking(time, face, coverActive, testEye)
             var pushHint: String? = null
+            var rejection = if (distanceBlink) "BLINK" else null
             val iris = if (distanceBlink) emptyList() else if (testEye != VisionEye.BOTH) {
                 val eye = if (testEye == VisionEye.LEFT) face?.leftEye else face?.rightEye
                 val optical = if (testEye == VisionEye.LEFT) face?.leftOptical else face?.rightOptical
@@ -78,10 +79,20 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                     center.x in diameter * 0.55f..frame.sourceWidth - diameter * 0.55f &&
                     center.y in diameter * 0.25f..frame.sourceHeight - diameter * 0.25f &&
                     cachedGeometry?.distanceCm(diameter)?.let { it in 10f..25f } == true
-                val visible = state.step != ScreeningStep.PUSH_UP || (eye != null && inside &&
-                    (BlinkDetector.ear(eye.earPoints) ?: 0f) >= 0.16f &&
+                // 近处视线下移，睑裂会变窄。自适应眨眼检测已通过且双侧边界有像素支持时，
+                // 不再用固定 0.16 二次拒绝窄睑；闭眼、出框和无证据的帧仍不可用于终点。
+                val open = eye != null && (BlinkDetector.ear(eye.earPoints) ?: 0f) >= (if (edgeVerified) 0.14f else 0.16f)
+                val visible = state.step != ScreeningStep.PUSH_UP || (inside && open &&
                     (contrast != null && contrast.isFinite() && contrast >= 4f || edgeVerified))
                 if (state.step == ScreeningStep.PUSH_UP && state.pushStage == PushStage.APPROACH) {
+                    rejection = when {
+                        face == null -> "NO_SINGLE_FACE"
+                        eye == null -> "TEST_EYE_MISSING"
+                        !inside -> "OUT_OF_FRAME"
+                        !open -> "LID_CLOSED"
+                        !visible -> "LOW_IRIS_CONTRAST"
+                        else -> null
+                    }
                     val aim = "请把前摄对准${testEye.label}"
                     pushHint = when {
                         !inside -> aim
@@ -104,6 +115,10 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                     val current = _state.value
                     val tracking = current.pushStage == PushStage.APPROACH || current.presbyopiaCoverReady
                     distanceTracker.addPushFrame(time, if (tracking || current.guidePending) distance else 0f)
+                    if (current.pushStage == PushStage.APPROACH && distanceTracker.pushDistance(time) == null) {
+                        val reason = rejection ?: if (distance !in 10f..100f) "DISTANCE_RANGE" else "REACQUIRING"
+                        pushRejects[reason] = (pushRejects[reason] ?: 0) + 1
+                    }
                     presbyopia.checkPushDistance(time, fromFrame = true)
                     distanceTracker.pushDistance(time) ?: 0f
                 }

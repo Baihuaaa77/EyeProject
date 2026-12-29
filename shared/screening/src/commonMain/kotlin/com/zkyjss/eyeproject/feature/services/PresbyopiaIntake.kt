@@ -25,22 +25,18 @@ enum class PresbyopiaPath(val code: String, val title: String, val short: String
     }
 }
 
-/**
- * 老视测前问卷（专家文档第一节）：屈光不正、日常戴镜方式、看远是否需要眼镜三题（同一副眼镜看远看近时追问镜片分区），
- * 再确认这次实际怎么戴镜。每次测试前都问，答案只写入本次记录；换一种戴镜方式重测时保留前几题、只重选戴镜状态。
- * 选项文字是判定依据，改动时同步 [route]。
- */
+/** 先问本次戴镜状态与看远清晰度，只追问分流需要的屈光或镜片信息。旧记录仍按原键判读。 */
 object PresbyopiaIntake {
     const val REFRACTION = "已知屈光不正"
     const val GLASSES_USE = "眼镜使用方式"
     const val LENS_ZONES = "眼镜镜片分区"
     const val DISTANCE_NEED = "看远是否需要眼镜"
     const val TEST_STATE = "本次戴镜状态"
-
     const val REFRACTION_YES = "有"
     const val REFRACTION_NO = "没有"
     const val REFRACTION_UNKNOWN = "不清楚"
 
+    // 仅用于兼容旧问卷。
     const val USE_NONE = "平时不戴眼镜"
     const val USE_DISTANCE = "主要戴眼镜看远，看近时摘掉"
     const val USE_READING = "主要戴老花镜看近，看远不戴"
@@ -48,41 +44,33 @@ object PresbyopiaIntake {
     const val USE_SEPARATE = "看远看近分别用不同的眼镜"
     const val USE_OTHER = "其他情况或不清楚"
 
-    const val ZONES_NO = "不需要，正常透过镜片看远看近"
-    const val ZONES_YES = "需要，看远看近用镜片的不同区域"
+    const val ZONES_NO = "单光镜片"
+    const val ZONES_YES = "渐进或多焦点镜片"
     const val ZONES_UNKNOWN = "不清楚"
-
-    const val NEED_CLEAR_WITH = "需要，戴上眼镜后看远清楚"
-    const val NEED_NONE = "不需要，不戴眼镜也能看清"
-    const val NEED_UNCLEAR_WITH = "戴上眼镜后，看远仍然不清楚"
+    const val NEED_CLEAR_WITH = "戴眼镜后能看清"
+    const val NEED_NONE = "不戴眼镜就能看清"
+    const val NEED_UNCLEAR_WITH = "戴眼镜后仍看不清"
     const val NEED_UNSURE = "不确定"
-
-    const val STATE_DISTANCE = "戴平时看远用的眼镜"
+    const val STATE_DISTANCE = "近视眼镜"
+    const val STATE_CORRECTION = "远视或散光眼镜"
     const val STATE_NONE = "不戴眼镜"
-    const val STATE_READING = "戴现在用的老花镜"
-    const val STATE_MULTIFOCAL = "戴平时用的远近多焦点眼镜"
-    const val STATE_OTHER = "其他情况"
+    const val STATE_READING = "老花镜"
+    const val STATE_MULTIFOCAL = "渐进或多焦点眼镜"
+    const val STATE_OTHER = "其他或不确定"
 
-    val questions: List<Question> = listOf(
-        Question(REFRACTION, "您是否知道自己有近视、远视或散光？", listOf(REFRACTION_YES, REFRACTION_NO, REFRACTION_UNKNOWN), exclusive = emptySet()),
-        Question(GLASSES_USE, "您平时主要怎么用眼镜？",
-            listOf(USE_NONE, USE_DISTANCE, USE_READING, USE_SAME, USE_SEPARATE, USE_OTHER), exclusive = emptySet()),
-        Question(LENS_ZONES, "看远和看近，要用镜片的不同区域吗？", listOf(ZONES_NO, ZONES_YES, ZONES_UNKNOWN),
-            exclusive = emptySet(), visibleWhen = { it[GLASSES_USE] == USE_SAME }),
-        Question(DISTANCE_NEED, "看远要戴眼镜才能看清吗？（含隐形眼镜）",
-            listOf(NEED_CLEAR_WITH, NEED_NONE, NEED_UNCLEAR_WITH, NEED_UNSURE), exclusive = emptySet()),
-        Question(TEST_STATE, "这次测试准备怎么戴镜？",
-            listOf(STATE_DISTANCE, STATE_NONE, STATE_READING, STATE_MULTIFOCAL, STATE_OTHER), exclusive = emptySet(),
-            hints = mapOf(
-                STATE_DISTANCE to "如近视镜、散光镜",
-                STATE_NONE to "测不戴眼镜时看近是否清楚",
-                STATE_READING to "只看这副眼镜是否够用，不估新度数",
-                STATE_MULTIFOCAL to "如渐进镜，看远看近用不同区域",
-            )),
+    val questions = listOf(
+        Question(TEST_STATE, "这次测试，您会戴哪种眼镜？",
+            listOf(STATE_NONE, STATE_DISTANCE, STATE_READING, STATE_MULTIFOCAL, STATE_CORRECTION, STATE_OTHER)),
+        Question(DISTANCE_NEED, "您平时看远清楚吗？",
+            listOf(NEED_NONE, NEED_CLEAR_WITH, NEED_UNCLEAR_WITH, NEED_UNSURE)),
+        Question(REFRACTION, "您有近视、远视或散光吗？", listOf(REFRACTION_YES, REFRACTION_NO, REFRACTION_UNKNOWN),
+            visibleWhen = { it[DISTANCE_NEED] == NEED_NONE && it[TEST_STATE] in setOf(STATE_NONE, STATE_READING, STATE_MULTIFOCAL) }),
+        Question(LENS_ZONES, "这副眼镜用的是哪种镜片？", listOf(ZONES_NO, ZONES_YES, ZONES_UNKNOWN),
+            visibleWhen = { it[TEST_STATE] in setOf(STATE_DISTANCE, STATE_CORRECTION) && it[DISTANCE_NEED] == NEED_CLEAR_WITH }),
     )
 
     /** 问卷键：换一种戴镜方式重测时保留的是除 [TEST_STATE] 以外的这些。 */
-    val keys: Set<String> = questions.map { it.key }.toSet()
+    val keys: Set<String> = questions.map { it.key }.toSet() + GLASSES_USE
 
     /**
      * 按文档 3.1 对应表与补充规则分流；没回答（未选成员直接测试）时按 C。
@@ -91,15 +79,29 @@ object PresbyopiaIntake {
      * - 不戴眼镜：只有无已知屈光不正且自述裸眼看远清楚才是 A2；自述有屈光不正（未经专业确认）或「不清楚」→ C。
      */
     fun route(fields: Map<String, String>): PresbyopiaPath {
-        val state = fields[TEST_STATE] ?: return PresbyopiaPath.C
+        val state = when (val raw = fields[TEST_STATE]) {
+            "戴平时看远用的眼镜" -> STATE_DISTANCE
+            "戴现在用的老花镜" -> STATE_READING
+            "戴平时用的远近多焦点眼镜" -> STATE_MULTIFOCAL
+            else -> raw ?: return PresbyopiaPath.C
+        }
         val refraction = fields[REFRACTION]
         val use = fields[GLASSES_USE]
-        val need = fields[DISTANCE_NEED]
+        val need = when (val raw = fields[DISTANCE_NEED]) {
+            "需要，戴上眼镜后看远清楚" -> NEED_CLEAR_WITH
+            "不需要，不戴眼镜也能看清" -> NEED_NONE
+            else -> raw
+        }
+        val zones = when (val raw = fields[LENS_ZONES]) {
+            "需要，看远看近用镜片的不同区域" -> ZONES_YES
+            "不需要，正常透过镜片看远看近" -> ZONES_NO
+            else -> raw
+        }
         return when (state) {
             STATE_READING, STATE_MULTIFOCAL -> PresbyopiaPath.B
-            STATE_DISTANCE -> when {
-                use == USE_SAME && fields[LENS_ZONES] == ZONES_YES -> PresbyopiaPath.B
-                use == USE_SAME && fields[LENS_ZONES] != ZONES_NO -> PresbyopiaPath.C
+            STATE_DISTANCE, STATE_CORRECTION -> when {
+                zones == ZONES_YES -> PresbyopiaPath.B
+                (use == null || use == USE_SAME) && zones != ZONES_NO -> PresbyopiaPath.C
                 use == USE_OTHER -> PresbyopiaPath.C
                 need == NEED_CLEAR_WITH -> PresbyopiaPath.A1
                 else -> PresbyopiaPath.C
@@ -123,7 +125,7 @@ object PresbyopiaIntake {
             state == STATE_NONE && fields[REFRACTION] == REFRACTION_UNKNOWN -> "不清楚自己有没有屈光不正，不能确认为标准测试条件"
             state == STATE_NONE -> "平时看远需要眼镜或不确定，不戴眼镜测试时远用矫正条件不明确"
             state == STATE_OTHER -> "本次戴镜方式不属于标准测试条件"
-            fields[GLASSES_USE] == USE_SAME -> "说不清这副眼镜是否含看近的度数"
+            fields[LENS_ZONES] == ZONES_UNKNOWN || fields[GLASSES_USE] == USE_SAME -> "说不清这副眼镜是否含看近的度数"
             else -> "远用矫正条件不明确"
         }
     }
@@ -132,7 +134,8 @@ object PresbyopiaIntake {
     data class GlassesCheck(val title: String, val prompt: String, val button: String)
 
     fun glassesCheck(fields: Map<String, String>): GlassesCheck = when (fields[TEST_STATE]) {
-        STATE_DISTANCE -> GlassesCheck("戴镜确认", "请戴好看远的眼镜", "已戴好")
+        STATE_DISTANCE -> GlassesCheck("戴镜确认", "请戴好近视眼镜", "已戴好")
+        STATE_CORRECTION -> GlassesCheck("戴镜确认", "请戴好这副眼镜", "已戴好")
         STATE_NONE -> GlassesCheck("戴镜确认", "这次不戴眼镜测试", "确认")
         STATE_READING -> GlassesCheck("戴镜确认", "请戴好老花镜", "已戴好")
         STATE_MULTIFOCAL -> GlassesCheck("戴镜确认", "请戴好多焦点眼镜", "已戴好")

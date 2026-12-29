@@ -56,6 +56,9 @@ class ScreenWalkthroughCapture {
         state.value = DryEyeTestUiState()
         compose.setContent { EyeProjectTheme { DryEyeScreen(onBack = {}, onEditSubject = {}, viewModel = vm) } }
         shot("干眼-01-选择被测者")
+        compose.onNodeWithText("访客").performScrollTo().performClick()
+        compose.onNodeWithText("开始答题").performScrollTo().performClick()
+        shot("干眼-01a-测前快问")
         state.value = ready.copy(phase = DryEyePhase.Setup)
         shot("干眼-02-准备与测距")
         state.value = ready.copy(phase = DryEyePhase.Setup, distanceCm = 28f, gateReady = false)
@@ -122,7 +125,7 @@ class ScreenWalkthroughCapture {
         val me = SubjectProfile("me", "SELF", "妈妈", mapOf("出生年份" to "1974"), 0L)
         val vm = ScreeningTestViewModel(context, CameraController(context), CameraIntrinsicsProvider(context), TestScreeningRecordRepository(context), TestSubjectRepository(listOf(me)), TestExplanationRepository())
         val state = stateOf(vm)
-        val intake = with(PresbyopiaIntake) { mapOf(REFRACTION to REFRACTION_YES, GLASSES_USE to USE_DISTANCE,
+        val intake = with(PresbyopiaIntake) { mapOf(LENS_ZONES to ZONES_NO,
             DISTANCE_NEED to NEED_CLEAR_WITH, TEST_STATE to STATE_DISTANCE) }
         val base = ScreeningState(cameraFrames = 120, kind = ScreeningKind.PRESBYOPIA, presbyopiaPath = PresbyopiaPath.A1, mode = PresbyopiaPath.A1.modeLabel,
             faceDetected = true, distanceCm = 40f, fields = mapOf("年龄" to "52") + intake, lux = 300f, lightSensorAvailable = true,
@@ -131,10 +134,16 @@ class ScreenWalkthroughCapture {
         compose.setContent { EyeProjectTheme { PresbyopiaScreen(onBack = {}, onEditSubject = {}, viewModel = vm) } }
         // 页面初始化会重置被测者，按实际流程选中成员再验证问卷。
         compose.onNodeWithText(me.nickname).performScrollTo().performClick()
-        shot("老视-01-选择被测者与戴镜问卷")
-        compose.onNodeWithText(PresbyopiaIntake.REFRACTION_YES).performScrollTo().performClick()
-        compose.onNodeWithText(PresbyopiaIntake.USE_SAME).performScrollTo().performClick()
-        shot("老视-01a-戴镜问卷-同一副眼镜追问")
+        shot("老视-01-选择被测者")
+        compose.onNodeWithText("开始答题").performScrollTo().performClick()
+        compose.onNodeWithText(PresbyopiaIntake.STATE_DISTANCE).performClick()
+        shot("老视-01a-戴镜问卷")
+        compose.onNodeWithText("下一题").performScrollTo().performClick()
+        compose.onNodeWithText(PresbyopiaIntake.NEED_CLEAR_WITH).performClick()
+        compose.onNodeWithText("下一题").performScrollTo().performClick()
+        compose.onNodeWithText(PresbyopiaIntake.ZONES_NO).performClick()
+        compose.onNodeWithText("开始测试").performScrollTo().assertIsDisplayed()
+        shot("老视-01b-镜片追问")
         state.value = base.copy(step = ScreeningStep.ENVIRONMENT, trackingStatus = "双眼跟踪与测距正常")
         shot("老视-02-准备与测距")
         state.value = base.copy(step = ScreeningStep.NEAR_VISION, guidePending = true, glassesCheckPending = true,
@@ -205,13 +214,17 @@ class ScreenWalkthroughCapture {
     // region 斜视
 
     @Test fun strabismus() {
-        val vm = ScreeningTestViewModel(context, CameraController(context), CameraIntrinsicsProvider(context), TestScreeningRecordRepository(context), TestSubjectRepository(), TestExplanationRepository())
+        val me = SubjectProfile("me", "SELF", "本人", mapOf("出生年份" to "1988"), 0L)
+        val vm = ScreeningTestViewModel(context, CameraController(context), CameraIntrinsicsProvider(context), TestScreeningRecordRepository(context), TestSubjectRepository(listOf(me)), TestExplanationRepository())
         val state = stateOf(vm)
         val base = ScreeningState(cameraFrames = 120, kind = ScreeningKind.STRABISMUS, faceDetected = true, distanceCm = 33f,
             fields = mapOf("年龄" to "8", "协助测试者" to "家长"), lux = 300f, lightSensorAvailable = true)
         state.value = base.copy(step = ScreeningStep.PROFILE)
         compose.setContent { EyeProjectTheme { StrabismusScreen(onBack = {}, onEditSubject = {}, viewModel = vm) } }
         shot("斜视-01-选择被测者")
+        compose.onNodeWithText(me.nickname).performScrollTo().performClick()
+        compose.onNodeWithText("开始答题").performScrollTo().performClick()
+        shot("斜视-01a-测前快问")
         state.value = base.copy(step = ScreeningStep.ENVIRONMENT, trackingStatus = "双眼跟踪与测距正常", opticalStatus = "双眼光学测量可用")
         shot("斜视-02-准备与测距")
         state.value = base.copy(step = ScreeningStep.ENVIRONMENT, distanceCm = 25f, trackingStatus = "双眼跟踪与测距正常")

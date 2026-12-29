@@ -1166,7 +1166,7 @@ internal fun SproutPushUpStage(
                         .padding(horizontal = 10.dp, vertical = 2.dp),
                 ) {
                     EyeText(
-                        if (distanceReady) "看着 E 慢慢移近，模糊时停一下" else " ",
+                        if (distanceReady) alignmentHint ?: "看着 E 慢慢移近，模糊时停一下" else " ",
                         style = typography.caption,
                         color = textColor.copy(alpha = 0.96f),
                         textAlign = TextAlign.Center,

@@ -35,6 +35,7 @@ internal class ScreeningResultWriter(private val host: ScreeningEngine) {
             val result = assessment.displayLines() + metrics
             val capturedSamples = samples.toList()
             val capturedReflectionCode = reflectionCode.record()
+            val interruptedPushes = pushInterruptions.toList()
             val capturedTotal = totalFrames
             val capturedValid = validFrames
             val capturedQualityEligible = qualityEligibleFrames
@@ -148,6 +149,7 @@ internal class ScreeningResultWriter(private val host: ScreeningEngine) {
                             put("answerDistanceCm", a.answerDistanceCm.toDouble()); put("byVoice", a.byVoice); put("byGesture", a.byGesture)
                         }) } })
                         if (s.pushSkipped) put("pushSkipped", true)
+                        if (s.kind == ScreeningKind.PRESBYOPIA && interruptedPushes.isNotEmpty()) put("pushInterruptions", RecordArray(interruptedPushes))
                         put("nearPoints", RecordArray().apply { s.nearPoints.forEach { p -> put(RecordObject().apply {
                             put("distanceCm", p.distanceCm.toDouble())
                             put("speedCmPerSec", p.speedCmPerSec?.toDouble() ?: RecordObject.NULL)

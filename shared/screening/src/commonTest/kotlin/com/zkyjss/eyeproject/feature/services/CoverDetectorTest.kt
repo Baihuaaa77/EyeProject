@@ -371,6 +371,20 @@ class CoverDetectorTest {
         engine.close()
     }
 
+    @Test fun closeRangeCanRecoverAfterAThreeSecondTrackingGap() = runTest {
+        val session = pushTrialAt(17.9f)
+        val engine = session.engine
+        feedFor(session, null, 3500)
+        assertEquals(PushStage.APPROACH, engine.state.value.pushStage)
+        assertFalse(engine.state.value.pushDistanceReady)
+        feedFor(session, rightEyeAt(15.8f), 800)
+        assertTrue(engine.state.value.pushDistanceReady)
+        assertTrue(engine.pushInterruptions.isEmpty())
+        engine.markPushBlur()
+        assertEquals(15.8f, engine.state.value.nearPoints.single().distanceCm, 0.01f)
+        engine.close()
+    }
+
     @Test fun pushRecoveryUsesOnlyNewReadingsAndRetainsPreviousTrialsOnRetry() = runTest {
         val session = pushTrialAt(23.5f)
         val engine = session.engine
@@ -398,6 +412,8 @@ class CoverDetectorTest {
         engine.markPushBlur()
         assertEquals(1, engine.state.value.invalidTrialCount)
         assertEquals(listOf(first), engine.state.value.nearPoints)
+        val diagnosis = engine.pushInterruptions.single().toString()
+        assertTrue("NO_SINGLE_FACE" in diagnosis && "lastValidCm" in diagnosis, diagnosis)
         assertEquals(1, engine.state.value.trialIndex)
 
         pushTrialAt(17.9f, session)
@@ -423,6 +439,8 @@ class CoverDetectorTest {
         engine.markPushStillClear()
         assertTrue(engine.state.value.pushDistanceRetry)
         assertEquals(listOf(first), engine.state.value.nearPoints)
+        val diagnosis = engine.pushInterruptions.single().toString()
+        assertTrue("NO_SINGLE_FACE" in diagnosis && "lastValidCm" in diagnosis, diagnosis)
         engine.skipPushUp()
         assertEquals(ScreeningStep.FLIPPER, engine.state.value.step)
         assertFalse(engine.state.value.pushDistanceRetry)

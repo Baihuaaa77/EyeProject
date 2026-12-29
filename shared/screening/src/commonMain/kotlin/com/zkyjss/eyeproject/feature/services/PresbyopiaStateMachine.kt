@@ -327,6 +327,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
 
     fun startPushUp() {
         with(host) {
+            pushInterruptions.clear()
             stepStartMs = platform.nowMs()
             coverDetector.resetCandidate()
             distanceTracker.clear()
@@ -360,7 +361,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             _state.update { it.copy(pushStage = PushStage.APPROACH, pushAlignmentHint = null, pushDistanceReady = true, pushDistanceRetry = false,
                 trialVisible = true, trialId = nextTrialId, distanceCm = distance, instruction = ScreeningInstructions.pushMove,
                 trialOptotypePx = spec.sizePx, trialDistanceCm = distance, pushStartCm = distance, direction = 0, warning = null) }
-            pushTrace.clear(); pushTraceStartMs = now
+            pushRejects.clear(); pushTrace.clear(); pushTraceStartMs = now
             pushTrace += 0f to distance
             platform.feedback(ScreeningFeedbackCue.START)
         }
@@ -383,6 +384,19 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
     }
 
     private fun retryMissingDistance() = with(host) {
+        val state = _state.value
+        val now = platform.nowMs()
+        val staleCamera = now - lastCameraFrameMs > CoverDetector.MAX_FRAME_GAP_MS
+        if (pushInterruptions.size < 40) pushInterruptions += RecordObject().apply {
+            put("eye", state.visionEye.name)
+            put("round", state.trialIndex + 1)
+            put("elapsedMs", now - pushTraceStartMs)
+            put("lastValidCm", pushTrace.lastOrNull()?.second?.toDouble() ?: RecordObject.NULL)
+            put("nearestCm", pushTrace.minOfOrNull { it.second }?.toDouble() ?: RecordObject.NULL)
+            put("lostMs", now - lastPushReadingMs)
+            put("cameraStalled", staleCamera)
+            put("rejectedFrames", RecordObject(pushRejects.toMap()))
+        }
         distanceTracker.clear()
         coverDetector.resetCandidate()
         pushTrace.clear()

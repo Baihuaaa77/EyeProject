@@ -122,7 +122,7 @@ fun DryEyeScreen(
         active = state.playWateringMusic && settings.soundEnabled && !settingsOpen && !helpOpen && !exitConfirmationOpen,
         volume = settings.soundVolume,
     )
-    TestFeedbackEffect(settings, voice, settingsOpen || helpOpen, viewModel::feedbackCues)
+    val feedbackOutput = TestFeedbackEffect(settings, voice, settingsOpen || helpOpen, viewModel::feedbackCues)
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (it) viewModel.startMonitoring(lifecycleOwner) else viewModel.permissionDenied()
     }
@@ -133,7 +133,11 @@ fun DryEyeScreen(
             else permission.launch(Manifest.permission.CAMERA)
         }
     }
-    LaunchedEffect(state.phase) { if (state.phase != DryEyePhase.Profile) ensureCamera() }
+    LaunchedEffect(state.phase) {
+        if (state.phase == DryEyePhase.Setup && voiceEnabled && !settingsOpen && !helpOpen)
+            voice.speak("请正对手机，保持三十五厘米。")
+        if (state.phase != DryEyePhase.Profile) ensureCamera()
+    }
     // 视标真正画出后再回报，作答计时从此刻开始（与老视/斜视同一做法：两次帧回调后取单调钟）
     LaunchedEffect(state.trialVisible, state.trialId) {
         if (state.trialVisible) {
@@ -166,9 +170,7 @@ fun DryEyeScreen(
         }
     }
     val basePrompt = when (state.phase) {
-        // 选人页不播报：页面标题已写明
-        DryEyePhase.Profile -> ""
-        DryEyePhase.Setup -> "请正对手机，保持三十五厘米。"
+        DryEyePhase.Profile, DryEyePhase.Setup -> ""
         DryEyePhase.PracticeGuide -> guideCueDryEyePractice
         DryEyePhase.FormalGuide -> ScreeningInstructions.formalCue(state.naturalSeconds)
         DryEyePhase.OpenCue -> ScreeningInstructions.openTransitionSpeech
@@ -211,10 +213,11 @@ fun DryEyeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val pageScroll = rememberScrollState()
+    val intake = remember(state.phase) { IntakeFlow(voice, settings, feedbackOutput, pageScroll) }
     LaunchedEffect(state.phase) { pageScroll.scrollTo(0) }
     val running = state.phase in setOf(DryEyePhase.Practice, DryEyePhase.Countdown, DryEyePhase.Natural, DryEyePhase.OpenCue, DryEyePhase.Open, DryEyePhase.Rest)
     Box(modifier.fillMaxSize()) {
-        TestSessionLayout("干眼自测", onBack, { settingsOpen = true }, running, onHelp = openHelp.takeUnless { state.phase == DryEyePhase.Profile || state.phase == DryEyePhase.Result }, progress = dryEyeProgress(state),
+        TestSessionLayout("干眼自测", { if (intake.page >= 0) intake.back() else onBack() }, { settingsOpen = true }, running, onHelp = openHelp.takeUnless { state.phase == DryEyePhase.Profile || state.phase == DryEyePhase.Result }, progress = dryEyeProgress(state),
             onExitPromptChanged = { exitConfirmationOpen = it },
             scroll = pageScroll,
             preparing = state.phase in setOf(DryEyePhase.PracticeGuide, DryEyePhase.FormalGuide, DryEyePhase.OpenCue),
@@ -248,12 +251,9 @@ fun DryEyeScreen(
                         onPick = viewModel::useSubject,
                         onEdit = onEditSubject,
                         onSkip = viewModel::skipProfile,
-                        questions = {
-                            state.subject?.let { subject -> PreTestQuestions("DRY_EYE", subject.id) { viewModel.confirmCheck(it) } }
-                        },
-                        guestQuestions = {
-                            PreTestQuestions("DRY_EYE", "guest") { viewModel.confirmGuestCheck(it) }
-                        },
+                        flow = intake,
+                        onConfirm = { viewModel.confirmCheck(it) },
+                        onGuestConfirm = { viewModel.confirmGuestCheck(it) },
                     )
                 }
                 DryEyePhase.Setup -> SetupGate(state, viewModel.cameraController)

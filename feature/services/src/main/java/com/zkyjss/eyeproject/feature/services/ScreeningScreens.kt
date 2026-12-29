@@ -103,7 +103,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
     DisposableEffect(viewModel) { onDispose { viewModel.setHelpPresented(false) } }
     if (helpOpen) TestHelpDialog(screeningHelp(s), closeHelp)
 
-    TestFeedbackEffect(settings, voice, settingsOpen || helpOpen, viewModel::feedbackCues)
+    val feedbackOutput = TestFeedbackEffect(settings, voice, settingsOpen || helpOpen, viewModel::feedbackCues)
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) viewModel.startCamera(owner) else viewModel.cameraPermissionDenied()
     }
@@ -119,7 +119,19 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
             viewModel.retryCamera(owner)
         } else cameraPermission.launch(Manifest.permission.CAMERA)
     }
+    val intake = remember(kind, s.step) { IntakeFlow(voice, settings, feedbackOutput, pageScroll) }
     LaunchedEffect(kind) { viewModel.configure(kind) }
+    LaunchedEffect(s.step) {
+        if (s.step == ScreeningStep.ENVIRONMENT && voiceEnabled && !settingsOpen && !helpOpen)
+            voice.speak(screeningVoiceCue(s))
+    }
+    var moveSpoken by remember(s.step) { mutableStateOf(false) }
+    LaunchedEffect(s.step, s.pushStage) {
+        if (s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.APPROACH && !moveSpoken) {
+            moveSpoken = true
+            if (voiceEnabled && !settingsOpen && !helpOpen) voice.speak(ScreeningInstructions.pushSpeech)
+        }
+    }
     LaunchedEffect(owner, s.step) {
         if (s.step == ScreeningStep.ENVIRONMENT) ensureCamera()
     }
@@ -160,7 +172,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
     }
     val canRemind = !s.stabilityInterrupted && (kind == ScreeningKind.STRABISMUS ||
         (!s.guidePending && s.warning == null && s.presbyopiaCoverHint == null && !s.nearRetryRequired))
-    SpeakTestPrompts(voice, voiceEnabled && !settingsOpen && !helpOpen, screeningVoiceCue(s),
+    SpeakTestPrompts(voice, voiceEnabled && !settingsOpen && !helpOpen, if (s.step == ScreeningStep.ENVIRONMENT) "" else screeningVoiceCue(s),
         guidanceDistance, allowDistanceReminder = canRemind)
     DisposableEffect(viewModel, voice) { onDispose { viewModel.stopCamera(); voice.close() } }
     DisposableEffect(kind, context) {
@@ -207,7 +219,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
             distance?.let { DistanceBanner(it, compact = true, singleLine = true) }
         } else TestSessionLayout(
             title = if (kind == ScreeningKind.PRESBYOPIA) "老视自测" else "眼位自测",
-            onBack = { viewModel.stopCamera(); onBack() }, onSettings = { settingsOpen = true },
+            onBack = { if (intake.page >= 0) intake.back() else { viewModel.stopCamera(); onBack() } }, onSettings = { settingsOpen = true },
             preparing = s.guidePending || coverWaitingUi || s.resolutionAdvancePending,
             actions = { ScreeningActions(s, viewModel, retryCamera) },
             centered = activeTest, onHelp = openHelp.takeUnless { s.step == ScreeningStep.PROFILE || s.step == ScreeningStep.RESULT }, scroll = pageScroll, progress = screeningProgress(s),
@@ -242,8 +254,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
                 CoverPreparation(s, viewModel)
             } else when (s.step) {
                 ScreeningStep.PROFILE -> {
-                    if (kind == ScreeningKind.STRABISMUS) EyeText("视频只存本机，可在测试记录回看、导出。", style = LocalEyeTypography.current.bodySecondary, color = LocalEyeColors.current.textSecondary)
-                    ProfileContent(kind, s, viewModel, onEditSubject)
+                    ProfileContent(kind, s, viewModel, intake, onEditSubject)
                 }
                 ScreeningStep.ENVIRONMENT -> EnvironmentContent(kind, s, viewModel)
                 ScreeningStep.NEAR_VISION -> VisionContent(s, viewModel)
@@ -301,13 +312,11 @@ private fun lightingLabel(s: ScreeningState): String = when {
 
 /** 开始页：先选「这次测谁」（资料在「我的」维护），选好人后回答测前快问（老视为决定检查路径的戴镜问卷）。 */
 @Composable
-internal fun ProfileContent(kind: ScreeningKind, s: ScreeningState, vm: ScreeningTestViewModel, onEditSubject: (String?) -> Unit) {
+internal fun ProfileContent(kind: ScreeningKind, s: ScreeningState, vm: ScreeningTestViewModel,
+    intake: IntakeFlow = remember { IntakeFlow() }, onEditSubject: (String?) -> Unit) {
     val subjects by vm.subjects.collectAsStateWithLifecycle()
-    SubjectPicker(kind.name, subjects, s.subject?.id, vm::useSubject, onEditSubject, vm::skipProfile, questions = {
-    if (PreTestCheck.needed(kind.name)) s.subject?.let { subject ->
-        PreTestQuestions(kind.name, subject.id, PreTestCheck.clean(kind.name, s.fields)) { vm.confirmCheck(it) }
-    }
-    })
+    SubjectPicker(kind.name, subjects, s.subject?.id, vm::useSubject, onEditSubject, vm::skipProfile,
+        flow = intake, initial = PreTestCheck.clean(kind.name, s.fields), onConfirm = { vm.confirmCheck(it) })
 }
 
 @Composable

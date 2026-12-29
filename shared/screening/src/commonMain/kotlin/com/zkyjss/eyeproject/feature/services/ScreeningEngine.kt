@@ -137,6 +137,9 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     /** 当前一次移近的距离轨迹（相对开始移近的秒数, cm）。 */
     internal val pushTrace = mutableListOf<Pair<Float, Float>>()
     internal var pushTraceStartMs = 0L
+    // 仅存失败轮次的非图像诊断，和用于评估的有效 nearPoints 完全隔离。
+    internal val pushInterruptions = mutableListOf<RecordObject>()
+    internal val pushRejects = mutableMapOf<String, Int>()
 
     /** 最近一次保存的完整记录 JSON（含判定依据），供结果页导出。 */
     var lastRecordJson: String? = null
@@ -715,6 +718,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     }
 
     fun restart() {
+        pushInterruptions.clear(); pushRejects.clear()
         diagnostics.finish("重新开始测试")
         timer?.cancel(); coverHoldJob?.cancel(); coverMonitorJob?.cancel(); platform.setExposureLocked(false); stopCamera()
         cancelAnalysis()

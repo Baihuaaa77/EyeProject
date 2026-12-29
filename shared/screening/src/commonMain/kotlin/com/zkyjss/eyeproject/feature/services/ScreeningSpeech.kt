@@ -141,7 +141,7 @@ fun screeningVoiceCue(s: ScreeningState): String {
             s.pushAlignmentHint != null -> s.pushAlignmentHint
             !s.pushDistanceReady -> ScreeningInstructions.pushDistanceLost
             (s.pushSpeedCmPerSec ?: 0f) > PresbyopiaProtocol.PUSH_SLOW_DOWN_CM_S -> "请慢一点。"
-            else -> "请慢慢移近。"
+            else -> "" // 开始移近的口令由界面在首次进入时播报一次。
         }
     }
     if (s.step == ScreeningStep.NEAR_VISION && s.nearRetryRequired) return s.coverPreparationCue()

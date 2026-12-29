@@ -297,8 +297,7 @@ struct SubjectEditView: View {
     }
 }
 
-/// 测试开始页「这次测谁？」：长期资料自动带入，缺必需项的成员点开即去补充；
-/// 会随时间变化的几个问题选人后在下方现问（PreTestCheckView）。与安卓一致。
+/// 选人和测前快问分别呈现，测前快问只保留当前题。
 struct SubjectPickerView: View {
     @ObservedObject var runtime: EyeRuntime
     @ObservedObject var store = SubjectStore.shared
@@ -307,138 +306,224 @@ struct SubjectPickerView: View {
     @State private var skipped = false
     @State private var practice: OfflineSession?
 
+    private var chosen: SubjectProfileItem? {
+        skipped ? nil : store.subjects.first { $0.id == chosenId }
+    }
+    private var missing: [String] { chosen.map { runtime.missing($0) } ?? [] }
+    private var canAsk: Bool {
+        if skipped { return runtime.kind == "DRY_EYE" }
+        return chosen != nil && missing.isEmpty && runtime.checkNeeded
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: EyeStyle.spacing) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("这次测谁？").font(EyeStyle.title)
-                Text(runtime.kind == "COLOR_VISION" ? "正式自测不用相机，完成后存记录" : "正式自测用相机，完成后存记录")
-                    .font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.secondary)
+        Group {
+            if runtime.intakePage >= 0 && canAsk {
+                PreTestCheckView(runtime: runtime, initial: skipped ? [:] : runtime.checkInitial, guest: skipped)
+                    .id(skipped ? "guest" : chosenId ?? "")
+            } else {
+                selection
             }
-            ForEach(store.subjects) { s in
-                let missing = runtime.missing(s)
-                Button {
-                    skipped = false; chosenId = s.id; runtime.useSubject(s)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(s.displayName).font(EyeStyle.body)
-                        Text(subjectSummary(s)).font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.secondary)
-                        if !skipped && chosenId == s.id && !missing.isEmpty {
-                            Text("需补充：\(missing.joined(separator: "、"))").font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.readableText(EyeStyle.warning))
-                        }
-                    }
-                }.buttonStyle(EyeCardButtonStyle(selected: !skipped && chosenId == s.id))
-                if !skipped && chosenId == s.id {
-                    Button(missing.contains("出生年份") ? "补充出生年份" : "编辑资料") { editing = s }
-                        .buttonStyle(EyeButtonStyle(role: .secondary))
-                }
-            }
-            Button("添加家庭成员") { editing = SubjectStore.newMember() }.buttonStyle(EyeButtonStyle(role: .secondary))
-            Button { skipped = true } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("访客").font(EyeStyle.body)
-                    Text("不用建档，也存记录").font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.secondary)
-                }
-            }.buttonStyle(EyeCardButtonStyle(selected: skipped))
-            if skipped {
-                if runtime.kind == "DRY_EYE" && runtime.checkNeeded {
-                    PreTestCheckView(runtime: runtime).id("guest")
-                    Button("跳过症状直接测试") { runtime.act("skipProfile") }.buttonStyle(EyeButtonStyle(role: .secondary))
-                } else {
-                    Button("继续自测") { runtime.act("skipProfile") }.buttonStyle(EyeButtonStyle())
-                }
-            } else if let chosenId, let chosen = store.subjects.first(where: { $0.id == chosenId }), runtime.missing(chosen).isEmpty {
-                if runtime.checkNeeded {
-                    PreTestCheckView(runtime: runtime, initial: runtime.checkInitial).id(chosenId)
-                } else {
-                    Button("继续自测") { runtime.act("continueProfile") }.buttonStyle(EyeButtonStyle())
-                }
-            }
-            if let session = OfflineSession(test: runtime.kind) {
-                Button(session == .color ? "试玩 · 不存记录" : "无相机试玩 · 不存记录") { practice = session }
-                    .buttonStyle(EyeButtonStyle(role: .secondary))
-            }
-        }.fullScreenCover(item: $practice) { OfflineSessionCover(session: $0) }
+        }
+        .fullScreenCover(item: $practice) { OfflineSessionCover(session: $0) }
         .fullScreenCover(item: $editing) { item in
             NavigationStack { SubjectEditView(item: item, modal: true) }.tint(EyeStyle.primary)
         }
         .onChange(of: store.subjects.map(\.updatedAt)) { _ in
-            if let chosenId, let chosen = store.subjects.first(where: { $0.id == chosenId }) { runtime.useSubject(chosen) }
+            if let chosen { runtime.useSubject(chosen) }
+            if !canAsk { runtime.intakePage = -1 }
         }
-        // 老视「换一种戴镜方式再测」回到本页时被测者已选好
-        .onAppear { if chosenId == nil, !runtime.string("subjectId").isEmpty { chosenId = runtime.string("subjectId") } }
+        .onAppear {
+            if chosenId == nil, !runtime.string("subjectId").isEmpty { chosenId = runtime.string("subjectId") }
+        }
+    }
+
+    private var selection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if runtime.kind != "COLOR_VISION" { IntakeArtwork(kind: runtime.kind) }
+            HStack {
+                Text("选择测试者").font(EyeStyle.title)
+                Spacer()
+                Button("添加家庭成员") { runtime.intakeTap(); editing = SubjectStore.newMember() }
+                    .font(EyeStyle.label).frame(minHeight: 48)
+            }
+            ForEach(store.subjects) { member in
+                memberButton(member.displayName, subjectSummary(member), chosen?.id == member.id) {
+                    skipped = false
+                    if chosenId != member.id { chosenId = member.id; runtime.useSubject(member) }
+                }
+            }
+            memberButton("访客", runtime.kind == "PRESBYOPIA" ? "无需建档，仅测近视力和多距离视力" : "无需建档，保留本次记录", skipped) {
+                skipped = true
+            }
+            if let chosen {
+                HStack {
+                    Text(missing.isEmpty ? "将保存到该成员的记录" : "需补充：" + missing.joined(separator: "、"))
+                        .font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.secondary)
+                    Spacer()
+                    Button(missing.contains("出生年份") ? "补充出生年份" : "编辑资料") {
+                        runtime.intakeTap(); editing = chosen
+                    }.font(EyeStyle.label).frame(minHeight: 44)
+                }
+            }
+            Button(canAsk ? "开始答题" : "继续自测") {
+                runtime.intakeTap(next: true)
+                if canAsk { runtime.intakePage = 0 }
+                else { runtime.act(skipped ? "skipProfile" : "continueProfile") }
+            }.buttonStyle(EyeButtonStyle()).disabled(!skipped && (chosen == nil || !missing.isEmpty))
+            if skipped && canAsk {
+                Button("跳过症状直接测试") { runtime.intakeTap(); runtime.act("skipProfile") }
+                    .font(EyeStyle.label).frame(minHeight: 44)
+            }
+            if runtime.kind == "STRABISMUS" {
+                Text("视频只存本机，可在测试记录回看、导出。").font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.secondary)
+            }
+            if let session = OfflineSession(test: runtime.kind) {
+                Button(session == .color ? "试玩 · 不存记录" : "无相机试玩 · 不存记录") {
+                    runtime.intakeTap(); practice = session
+                }.font(EyeStyle.label).frame(maxWidth: .infinity, minHeight: 44)
+            }
+        }
+    }
+
+    private func memberButton(_ name: String, _ detail: String, _ selected: Bool, action: @escaping () -> Void) -> some View {
+        Button { runtime.intakeTap(); action() } label: {
+            HStack(spacing: 12) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(selected ? EyeStyle.primary : EyeStyle.secondary).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name).font(EyeStyle.body)
+                    Text(detail).font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.secondary)
+                }
+                Spacer(minLength: 0)
+            }.multilineTextAlignment(.leading)
+        }.buttonStyle(EyeCardButtonStyle(selected: selected))
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-/// 测前快问（共用 PreTestCheck）：选好人后问两三个这几天的情况（老视为戴镜问卷），答完「开始测试」。答案只写入这次记录；
-/// 换人时整块重建、清空重答；[initial] 为预填答案。与安卓 PreTestQuestions 同一排版与文案。
+private struct IntakeArtwork: View {
+    let kind: String
+    var body: some View {
+        Canvas { ctx, size in
+            let h = size.height, x = size.width * 0.5
+            if kind == "STRABISMUS" {
+                GameLandscape.forest.draw(ctx, size: size)
+                MoonlitFireflyRenderer.firefly(ctx, center: CGPoint(x: x, y: h * 0.52), radius: h * 0.23, wingPhase: 0.2, glowIntensity: 1)
+                MoonlitFireflyRenderer.firefly(ctx, center: CGPoint(x: x - h * 0.8, y: h * 0.65), radius: h * 0.09, wingPhase: 0.45, glowIntensity: 1)
+                MoonlitFireflyRenderer.firefly(ctx, center: CGPoint(x: x + h * 0.87, y: h * 0.32), radius: h * 0.075, wingPhase: 0.7, glowIntensity: 1)
+            } else {
+                GameLandscape.lake.draw(ctx, size: size)
+                SproutSceneRenderer.drawPottedSprout(ctx, center: CGPoint(x: x - h * 0.49, y: h * 0.91),
+                    scale: h / 155, growthStage: 2, wilted: false, wave: 0.25)
+                let center = CGPoint(x: x + h * 0.42, y: h * 0.59), r = h * 0.25
+                SproutSceneRenderer.drawDropletMascot(ctx, center: center, radius: r, cheer: 0.12)
+                if kind == "PRESBYOPIA" {
+                    let ink = GraphicsContext.Shading.color(EyeStyle.Game.Sprout.arrowDark)
+                    for side in [CGFloat(-1), CGFloat(1)] {
+                        let rect = CGRect(x: center.x + (side * 0.26 - 0.23) * r, y: center.y - 0.01 * r, width: r * 0.46, height: r * 0.46)
+                        ctx.stroke(Path(ellipseIn: rect), with: ink, lineWidth: r * 0.055)
+                    }
+                    var bridge = Path()
+                    bridge.move(to: CGPoint(x: center.x - r * 0.03, y: center.y + r * 0.22))
+                    bridge.addLine(to: CGPoint(x: center.x + r * 0.03, y: center.y + r * 0.22))
+                    ctx.stroke(bridge, with: ink, lineWidth: r * 0.05)
+                }
+            }
+        }.frame(height: UIScreen.main.bounds.height < 700 ? 88 : 122)
+            .clipShape(RoundedRectangle(cornerRadius: EyeStyle.radiusLarge, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
 struct PreTestCheckView: View {
     @ObservedObject var runtime: EyeRuntime
     @Environment(\.dynamicTypeSize) private var typeSize
-    private var grid: Bool { runtime.kind == "DRY_EYE" }
     @State private var answers: [String: String]
+    let guest: Bool
 
-    init(runtime: EyeRuntime, initial: [String: String] = [:]) {
+    init(runtime: EyeRuntime, initial: [String: String] = [:], guest: Bool = false) {
         self.runtime = runtime
+        self.guest = guest
         _answers = State(initialValue: initial)
     }
 
     var body: some View {
         let questions = runtime.checkQuestions(answers)
-        VStack(alignment: .leading, spacing: grid ? 12 : 16) {
-            Text("这次的情况").font(grid ? EyeStyle.subtitle : EyeStyle.title).foregroundStyle(EyeStyle.text)
-            ForEach(Array(questions.enumerated()), id: \.offset) { _, q in question(q) }
-            if let error = runtime.error { Text(error).font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.readableText(EyeStyle.danger)) }
-            Button("开始测试") { EyeHaptics.tap(); runtime.confirmCheck(answers) }
-                .buttonStyle(EyeButtonStyle()).disabled(!runtime.checkComplete(answers))
+        let index = min(max(0, runtime.intakePage), max(0, questions.count - 1))
+        if questions.indices.contains(index) {
+            let q = questions[index]
+            let key = q["key"] as? String ?? ""
+            let title = q["title"] as? String ?? key
+            let multiple = q["multiple"] as? Bool == true
+            let last = index + 1 == questions.count
+            VStack(alignment: .leading, spacing: 18) {
+                if UIScreen.main.bounds.height >= 750 && typeSize < .xxLarge { IntakeArtwork(kind: runtime.kind) }
+                HStack {
+                    Text("测前快问").font(EyeStyle.label).foregroundStyle(EyeStyle.secondary)
+                    Spacer()
+                    Text("\(index + 1) / \(questions.count)").font(EyeStyle.subtitle).foregroundStyle(EyeStyle.primary)
+                }
+                HStack(spacing: 6) {
+                    ForEach(questions.indices, id: \.self) { n in
+                        Capsule().fill(n <= index ? EyeStyle.primary : EyeStyle.borderSubtle).frame(height: 5)
+                    }
+                }.accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title).font(EyeStyle.title).fixedSize(horizontal: false, vertical: true)
+                    if multiple { Text("可多选").font(EyeStyle.label).foregroundStyle(EyeStyle.secondary) }
+                }
+                choices(q["options"] as? [String] ?? [], key: key, multiple: multiple)
+                if let error = runtime.error {
+                    Text(error).font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.readableText(EyeStyle.danger))
+                }
+                HStack(spacing: 12) {
+                    Button(index == 0 ? "重新选人" : "上一题") { runtime.previousQuestion() }
+                        .buttonStyle(EyeButtonStyle(role: .secondary))
+                    Button(last ? "开始测试" : "下一题") {
+                        runtime.intakeTap(next: true)
+                        if last { runtime.confirmCheck(answers, guest: guest) }
+                        else { runtime.intakePage = index + 1 }
+                    }.buttonStyle(EyeButtonStyle())
+                        .disabled((answers[key] ?? "").isEmpty || (last && !runtime.checkComplete(answers)))
+                }
+            }
+            .padding(.top, 12)
+            .onAppear { runtime.readQuestion(title) }
+            .onChange(of: key) { _ in runtime.readQuestion(title) }
         }
-        .padding(grid ? 12 : 20).frame(maxWidth: .infinity, alignment: .leading)
-        .eyeGlass()
     }
 
-    @ViewBuilder private func question(_ q: [String: Any]) -> some View {
-        let key = q["key"] as? String ?? ""
-        let value = answers[key] ?? ""
-        let options = q["options"] as? [String] ?? []
-        let multiple = q["multiple"] as? Bool == true
-        VStack(alignment: .leading, spacing: 8) {
-            Text((q["title"] as? String ?? key) + (multiple ? "（可多选）" : "")).font(grid ? EyeStyle.body : EyeStyle.subtitle).foregroundStyle(EyeStyle.text)
-            let choices = ForEach(options, id: \.self) { option in
-                let selected = ("、" + value + "、").contains("、" + option + "、")
-                Button {
-                    EyeHaptics.tap()
-                    if multiple {
-                        let exclusive = Set(q["exclusive"] as? [String] ?? [])
-                        var chosen = options.filter { ("、" + value + "、").contains("、" + $0 + "、") }
-                        if selected { chosen.removeAll { $0 == option } }
-                        else if exclusive.contains(option) { chosen = [option] }
-                        else { chosen.removeAll { exclusive.contains($0) }; chosen.append(option) }
-                        answers[key] = chosen.joined(separator: "、")
-                    } else {
-                        answers[key] = selected ? "" : option
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        if grid {
-                            Image(systemName: multiple ? (selected ? "checkmark.square.fill" : "square") : (selected ? "largecircle.fill.circle" : "circle"))
-                                .foregroundStyle(selected ? EyeStyle.primary : EyeStyle.secondary)
-                                .accessibilityHidden(true)
-                        }
-                        Text(option).foregroundStyle(EyeStyle.text).multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        if !grid && selected { Image(systemName: "checkmark").foregroundStyle(EyeStyle.primary) }
-                    }
-                }.buttonStyle(EyeCardButtonStyle(selected: selected, dense: grid))
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-            if grid && typeSize < .xxLarge {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 136, maximum: 240), spacing: 8)], spacing: 8) {
-                    choices
+    private func choices(_ options: [String], key: String, multiple: Bool) -> some View {
+        let grid = options.count >= 5 && typeSize < .xxLarge
+        let tail = grid && !options.count.isMultiple(of: 2) ? options.last : nil
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: grid ? 2 : 1)
+        return VStack(spacing: 10) {
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(options.dropLast(tail == nil ? 0 : 1), id: \.self) { option in
+                    choice(option, key: key, multiple: multiple, grid: grid)
                 }
-            } else {
-                choices
             }
+            if let tail { choice(tail, key: key, multiple: multiple, grid: true) }
         }
+    }
+
+    private func choice(_ option: String, key: String, multiple: Bool, grid: Bool) -> some View {
+        let selected = ("、" + (answers[key] ?? "") + "、").contains("、" + option + "、")
+        return Button {
+            runtime.intakeTap()
+            answers = runtime.choose(answers, key: key, option: option)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: multiple ? (selected ? "checkmark.square.fill" : "square") :
+                    (selected ? "largecircle.fill.circle" : "circle"))
+                    .foregroundStyle(selected ? EyeStyle.primary : EyeStyle.secondary)
+                    .accessibilityHidden(true)
+                Text(option).font(EyeStyle.body).foregroundStyle(EyeStyle.text)
+                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }.frame(minHeight: grid ? 42 : 36)
+        }.buttonStyle(EyeCardButtonStyle(selected: selected, dense: grid))
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

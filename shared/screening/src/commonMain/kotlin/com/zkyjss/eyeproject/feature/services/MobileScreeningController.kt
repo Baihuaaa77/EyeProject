@@ -98,6 +98,13 @@ class MobileScreeningController(
     /** 当前测试的测前快问（应显示的题目，JSON）；为空数组表示没有这一步。[answersJson] 为已选答案。 */
     fun checkQuestionsJson(answersJson: String): String = PreTestCheck.questionsJson(kind, answersJson)
 
+    fun checkWelcome(): String = PreTestCheck.welcome(kind)
+    fun chooseCheck(answersJson: String, key: String, option: String): String =
+        RecordObject(PreTestCheck.choose(kind, PreTestCheck.decode(answersJson), key, option)).toString()
+
+    fun confirmGuestCheck(answersJson: String): Boolean = kind == "DRY_EYE" &&
+        dry.confirmGuestCheck(PreTestCheck.decode(answersJson)) && proceedFromProfile()
+
     fun checkNeeded(): Boolean = PreTestCheck.needed(kind)
 
     fun checkComplete(answersJson: String): Boolean = PreTestCheck.completeJson(kind, answersJson)
