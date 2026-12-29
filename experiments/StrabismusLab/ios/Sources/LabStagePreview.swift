@@ -93,7 +93,7 @@ struct LabScreenCanvas: UIViewRepresentable {
 final class LabScreenView: UIView {
     var tick: (@MainActor () -> Int32)?
     private var link: CADisplayLink?
-    private var mask: Int32 = -1
+    private var displayedMask: Int32 = -1
     private let panels = (0..<(LabScreenTiles.rows * LabScreenTiles.columns)).map { _ in CALayer() }
     private let gray = UIColor(LabPalette.stimulusMidGray).cgColor
     private let on = UIColor(LabPalette.stimulusWhite).cgColor
@@ -153,8 +153,8 @@ final class LabScreenView: UIView {
     }
 
     private func show(_ next: Int32) {
-        guard mask != next else { return }
-        mask = next
+        guard displayedMask != next else { return }
+        displayedMask = next
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (index, panel) in panels.enumerated() {
