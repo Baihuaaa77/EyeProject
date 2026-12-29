@@ -48,6 +48,25 @@ struct LabHome: View {
                                 in: RoundedRectangle(cornerRadius: 21))
                     .overlay(RoundedRectangle(cornerRadius: 21).stroke(LabPalette.accent.opacity(0.35)))
                 }
+                Button { store.openFullScreenCoded() } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "rectangle.grid.2x2.fill").font(LabFont.title)
+                            .foregroundColor(LabPalette.caution)
+                            .frame(width: 46, height: 46)
+                            .background(LabPalette.caution.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("全屏编码实验").font(LabFont.section)
+                            Text("3×2 区块 · 33 cm · 8 秒 · 仅科研验证")
+                                .font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(LabFont.caption).foregroundColor(LabPalette.inkSecondary)
+                    }
+                    .padding(16)
+                    .background(LabPalette.surface, in: RoundedRectangle(cornerRadius: 18))
+                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(LabPalette.caution.opacity(0.35)))
+                }
                 VStack(spacing: 12) {
                     row("内部采集", "多灯、按需补灯与配对实验", "square.grid.2x2", LabPalette.accent) {
                         store.openDatasetSetup()
@@ -153,17 +172,19 @@ struct ClinicalSetup: View {
                 Button(action: store.backToConsole) {
                     Image(systemName: "chevron.left").frame(width: 44, height: 44)
                 }.accessibilityLabel("回到首页")
-                Text(store.quickNear ? "看近采集" : "临床采集").font(LabFont.title)
+                Text(store.fullScreenCoded ? "全屏编码实验" : (store.quickNear ? "看近采集" : "临床采集")).font(LabFont.title)
                 Spacer()
-                Text(store.quickNear ? "33 cm · 8 秒" : "流程试运行").font(LabFont.caption).foregroundColor(LabPalette.caution)
+                Text(store.fullScreenCoded ? "3×2 · 33 cm · 8 秒" : (store.quickNear ? "33 cm · 8 秒" : "流程试运行"))
+                    .font(LabFont.caption).foregroundColor(LabPalette.caution)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if !store.cameraAuthorized { LabCameraNotice() }
-                    Text(store.quickNear ? "竖放手机，双眼距屏幕约 33 cm。进入对准后，位置稳定就会自动开始。" :
+                    Text(store.fullScreenCoded ? "竖放手机，保持 33 ± 3 cm，注视中央蓝点。对准后点击开始，倒计时 5 秒后背景会明暗交替，如有不适可随时点右上角结束。" :
+                         store.quickNear ? "竖放手机，双眼距屏幕约 33 cm。进入对准后，位置稳定就会自动开始。" :
                          "手机全程距眼睛 33 cm。请先在 6 m 处布置远距视标。")
                         .font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
-                    if !store.quickNear {
+                    if !store.quickNear && !store.fullScreenCoded {
                         VStack(alignment: .leading, spacing: 16) {
                             step("01", "近距固视", "看白灯中央的小蓝点 · 8 秒")
                             step("02", "远距固视", "看 6 m 外视标 · 8 秒")
@@ -192,7 +213,7 @@ struct ClinicalSetup: View {
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                             .padding(16).background(LabPalette.surface, in: RoundedRectangle(cornerRadius: 16))
-                    } else {
+                    } else if !store.fullScreenCoded {
                         if store.quickNear {
                             Picker("灯位", selection: $store.fixedDual) {
                                 Text("固定双灯").tag(true)

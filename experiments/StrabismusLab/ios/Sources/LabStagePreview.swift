@@ -1,6 +1,16 @@
 import EyeScreening
 import SwiftUI
 
+/// 采集画布按行读取 KMP 给出的屏幕掩码。
+enum LabScreenTiles {
+    static let rows = 3
+    static let columns = 2
+
+    static func isOn(_ mask: Int32, row: Int, column: Int) -> Bool {
+        (mask & (Int32(1) << (row * columns + column))) != 0
+    }
+}
+
 /// 准备、反应缓冲和录制都使用同一块画布。准备期间只保持首码亮度，不产生显示事件。
 struct LabCaptureTarget: View {
     let stage: LabStage
@@ -8,6 +18,7 @@ struct LabCaptureTarget: View {
     let intensity: Float
     let lowerLamp: Bool
     var fixedDual: Bool? = nil
+    var screenPatternMask: Int32 = 0
 
     private var diameter: CGFloat { CGFloat(min(220, max(28, config.stimulusDiameterMm * 6.05))) }
     private var gap: CGFloat { 40 * 6.05 }
@@ -16,7 +27,9 @@ struct LabCaptureTarget: View {
     private var dark: Bool { !cover && config.codingScheme == .dark }
 
     var body: some View {
-        if near, let dual = fixedDual {
+        if near && config.stimulusLayout == .fullScreenCoded {
+            fullScreenCodedTarget
+        } else if near, let dual = fixedDual {
             // 无论单双灯，固视靶始终位于两灯中点，且与遮盖环节同形同位。
             let fix = CGFloat(config.fixationDotDiameterMm * 6.05)
             let middle = (diameter + gap) / 2
@@ -57,6 +70,40 @@ struct LabCaptureTarget: View {
             .transaction { $0.animation = nil }
             .accessibilityHidden(true)
         }
+    }
+
+    /// 对准、缓冲和采集中共用一个固视点。掩码为零时不显示任何编码块。
+    private var fullScreenCodedTarget: some View {
+        GeometryReader { proxy in
+            let tileWidth = max(1, proxy.size.width / CGFloat(LabScreenTiles.columns))
+            let tileHeight = max(1, proxy.size.height / CGFloat(LabScreenTiles.rows))
+            ZStack {
+                if screenPatternMask == 0 {
+                    LabPalette.stimulusMidGray
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(0..<LabScreenTiles.rows, id: \.self) { row in
+                            HStack(spacing: 0) {
+                                ForEach(0..<LabScreenTiles.columns, id: \.self) { column in
+                                    let on = LabScreenTiles.isOn(screenPatternMask, row: row, column: column)
+                                    (on ? LabPalette.stimulusWhite : LabPalette.stimulusBlack)
+                                        .frame(width: tileWidth, height: tileHeight)
+                                }
+                            }
+                        }
+                    }
+                }
+                Circle().fill(LabPalette.stimulusBlack).frame(width: 30, height: 30)
+                Circle().stroke(LabPalette.inkPrimary.opacity(0.72), lineWidth: 1.5)
+                    .frame(width: 30, height: 30)
+                Circle().fill(LabPalette.accent).frame(width: 12, height: 12)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .background(LabPalette.stimulusBlack)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .transaction { $0.animation = nil }
+        .accessibilityHidden(true)
     }
 }
 

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
 import com.zkyjss.eyeproject.strabismuslab.LabSessionReport
+import com.zkyjss.eyeproject.strabismuslab.LabStimulusLayout
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -38,8 +39,10 @@ class LabRepository(private val context: Context) {
         File(dir, "frames.jsonl").writeText(report.toFramesJsonl(), Charsets.UTF_8)
         File(dir, "display_events.jsonl").writeText(report.toDisplayEventsJsonl(), Charsets.UTF_8)
         File(dir, "frames.csv").writeText(report.toFramesCsv(), Charsets.UTF_8)
-        if (report.fixedPlan != null) File(dir, "eye_patches.jsonl").bufferedWriter().use { out ->
-            patches.forEach { out.appendLine(it) }
+        if (report.fixedPlan != null || report.config.stimulusLayout == LabStimulusLayout.FULL_SCREEN_CODED) {
+            File(dir, "eye_patches.jsonl").bufferedWriter().use { out ->
+                patches.forEach { out.appendLine(it) }
+            }
         }
         return LabSessionEntry(report.sessionId, dir, report)
     }

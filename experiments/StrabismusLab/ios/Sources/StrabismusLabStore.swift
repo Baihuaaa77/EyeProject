@@ -22,6 +22,7 @@ enum DatasetCapturePhase: Equatable {
 
 enum LabExportFormat: String, CaseIterable, Identifiable {
     case annotatedVideo, originalVideo, videoFramesJsonl, summaryJson, framesJsonl, displayEventsJsonl, framesCsv
+    case eyePatchesJsonl, captureStatusJson
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -32,6 +33,8 @@ enum LabExportFormat: String, CaseIterable, Identifiable {
         case .framesJsonl: return "逐帧明细日志 (JSONL)"
         case .displayEventsJsonl: return "显示事件时间线 (JSONL)"
         case .framesCsv: return "逐帧科研表格 (CSV)"
+        case .eyePatchesJsonl: return "双眼灰度眼区 (JSONL)"
+        case .captureStatusJson: return "采集归档状态 (JSON)"
         }
     }
     var fileName: String {
@@ -43,6 +46,8 @@ enum LabExportFormat: String, CaseIterable, Identifiable {
         case .framesJsonl: return "frames.jsonl"
         case .displayEventsJsonl: return "display_events.jsonl"
         case .framesCsv: return "frames.csv"
+        case .eyePatchesJsonl: return "eye_patches.jsonl"
+        case .captureStatusJson: return "capture_status.json"
         }
     }
 }
@@ -62,8 +67,9 @@ final class StrabismusLabStore: ObservableObject {
             if destination.needsCamera && !oldValue.needsCamera { checkPermission() }
             if oldValue.needsCamera && !destination.needsCamera { camera.stop() }
             if destination == .home, let saved = previousCustomConfig {
-                if quickNear { quickConfig = config } else { clinicalConfig = config }
+                if quickNear { quickConfig = config } else if !fullScreenCoded { clinicalConfig = config }
                 quickNear = false
+                fullScreenCoded = false
                 previousCustomConfig = nil
                 recordVideo = previousRecordingPreference
                 updateConfig { _ in saved }
@@ -92,7 +98,8 @@ final class StrabismusLabStore: ObservableObject {
         targetDistanceCm: 33.0,
         distanceToleranceCm: 3.0,
         autoStartWhenReady: false,
-        reactionBufferMs: 500
+        reactionBufferMs: 500,
+        stimulusLayout: .point
     )
     @Published var live: LabLiveState = LabLiveState(
         stage: .idle, stageIndex: 0, totalStages: 2, remainingSec: 0, stageProgress: 0,
@@ -108,7 +115,7 @@ final class StrabismusLabStore: ObservableObject {
         coverStepIndex: 0, coverStepTotal: 4, coverInstruction: "", coverHolding: false,
         capturedFrames: 0, validFrames: 0, searchRadiusFraction: 0.80,
         targetDistanceCm: 33.0, readyHoldProgress: 0, autoStartArmed: false, recoveringDistance: false,
-        inReactionBuffer: false, retryAvailable: false
+        inReactionBuffer: false, retryAvailable: false, screenPatternMask: 0, alignmentGuide: nil, countdownSec: 0
     )
     @Published var showPreviewOverlay = true
     @Published var recordVideo = true
@@ -119,6 +126,11 @@ final class StrabismusLabStore: ObservableObject {
     @Published var renderingVideo = false
     @Published var archiveStatus: LabCaptureStatus?
     @Published private(set) var quickNear = false
+    /// 全屏编码映光为科研专用入口，默认仍是局部白点布局。
+    @Published private(set) var fullScreenCoded = false
+    /// 按显示回调更新掩码，不等待相机回调。
+    @Published private(set) var fullScreenMask: Int32 = 0
+    private var fullScreenLockAtMs: Int64?
     @Published var fixedDual = true
     @Published private(set) var captureDual = true
     @Published private(set) var historyLoading = false
@@ -644,13 +656,20 @@ final class StrabismusLabStore: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true
         resetFeedbackTrackers()
 
-        let sessionId = quickNear
-            ? engine.startFixedNearSession(newConfig: runConfig, nowMs: uptimeMs(), dual: captureDual, pilotMask: pilotMask)
-            : engine.startResearchSession(newConfig: runConfig, nowMs: uptimeMs())
+        let sessionId: String
+        if fullScreenCoded {
+            sessionId = engine.startFullScreenCodedSession(newConfig: runConfig, nowMs: uptimeMs())
+        } else if quickNear {
+            sessionId = engine.startFixedNearSession(newConfig: runConfig, nowMs: uptimeMs(), dual: captureDual, pilotMask: pilotMask)
+        } else {
+            sessionId = engine.startResearchSession(newConfig: runConfig, nowMs: uptimeMs())
+        }
         interruptedDuringAnalysis = false
         archiveStatus = nil
         renderingVideo = false
-        renderedIntensity = 1
+        renderedIntensity = fullScreenCoded ? 0.5 : 1
+        fullScreenMask = 0
+        fullScreenLockAtMs = nil
         lowerCoverLamp = false
         let dir = sessionsRoot().appendingPathComponent(sanitize(sessionId), isDirectory: true)
         activeSessionDir = dir
@@ -664,7 +683,8 @@ final class StrabismusLabStore: ObservableObject {
             if runConfig.codingScheme.usesTemporalCode {
                 eyeJournal = LabEyeJournal(directory: dir)
             }
-            recorder.startSession(sessionId: sessionId, directory: dir, fixedNear: quickNear)
+            // 两种看近实验均保留同规格视频，眼区灰度日志独立写入。
+            recorder.startSession(sessionId: sessionId, directory: dir, fixedNear: quickNear || fullScreenCoded)
         }
         let nextLive = engine.live.value as! LabLiveState
         live = nextLive
@@ -677,7 +697,7 @@ final class StrabismusLabStore: ObservableObject {
             recordProbeDisplayTick(nowMs: uptimeMs())
             return
         }
-        guard (destination == .capture && !live.stageWaitingConfirm && !analyzing) ||
+        guard (destination == .capture && (fullScreenCoded || !live.stageWaitingConfirm) && !analyzing) ||
             (destination == .datasetCapture && datasetPhase == .recording) else { return }
         let now = uptimeMs()
         if destination == .datasetCapture && datasetBenchtopModeEnabled && datasetPhase == .recording {
@@ -691,11 +711,26 @@ final class StrabismusLabStore: ObservableObject {
             return
         }
         let pair = engine.recordDisplayTick(hostTimeMs: now, screenBrightness: Double(UIScreen.main.brightness))
+        if fullScreenCoded && live.stageWaitingConfirm {
+            // 相机掉帧时显示时钟仍可使旧预览失效，并按共享时钟进入缓冲。
+            let next = engine.live.value as! LabLiveState
+            if next !== live { live = next }
+            guard !next.stageWaitingConfirm else { return }
+            handleStageStarted(next, nowMs: now)
+        }
         let intensity = pair.first?.floatValue ?? 1.0
         lastPresentedCode = pair.second?.doubleValue ?? 1.0
         let lower = (live.stage == .coverTest && (pair.second?.doubleValue ?? 1) < 0) ||
             (destination == .capture && quickNear && live.stage == .nearFixation && engine.activeFixedSlot == 2)
         if lower != lowerCoverLamp { lowerCoverLamp = lower }
+        if fullScreenCoded {
+            if let deadline = fullScreenLockAtMs, now >= deadline {
+                fullScreenLockAtMs = nil
+                camera.setExposureLocked(true)
+            }
+            let mask = engine.activeScreenPatternMask
+            if mask != fullScreenMask { fullScreenMask = mask }
+        }
         renderedIntensity = intensity
         if destination == .datasetCapture && datasetPhase == .recording {
             let elapsedMs = max(0, now - datasetRecordingStartMs)
@@ -744,11 +779,11 @@ final class StrabismusLabStore: ObservableObject {
         engine.confirmStageReady(nowMs: now)
         let nextLive = engine.live.value as! LabLiveState
         live = nextLive
-        if !nextLive.stageWaitingConfirm { handleStageStarted(nextLive) }
+        if !nextLive.stageWaitingConfirm { handleStageStarted(nextLive, nowMs: now) }
     }
 
-    /// 手动或稳态自动开始时锁定曝光，预览光源与首个码元位置一致。
-    private func handleStageStarted(_ state: LabLiveState) {
+    /// 全屏模式先让相机适应没有提示卡片的中灰画面，在 500 ms 缓冲中点请求锁曝。
+    private func handleStageStarted(_ state: LabLiveState, nowMs: Int64) {
         feedback.play(.start)
         lastWaitingConfirm = false
         lastRemainingSec = -1
@@ -756,7 +791,12 @@ final class StrabismusLabStore: ObservableObject {
         lastCoverStepIndex = -1
         switch state.stage {
         case .nearFixation:
-            camera.setExposureLocked(true)
+            if fullScreenCoded {
+                fullScreenMask = 0
+                fullScreenLockAtMs = engine.screenBufferStartMs + config.reactionBufferMs / 2
+            } else {
+                camera.setExposureLocked(true)
+            }
             feedback.speak(config.codingScheme == .dark ? "保持正视" : "开始，继续看小蓝点", interrupt: true)
         case .farFixation:
             camera.setExposureLocked(true)
@@ -807,7 +847,10 @@ final class StrabismusLabStore: ObservableObject {
     func interruptCapture() {
         guard destination == .capture else { return }
         if analyzing { interruptedDuringAnalysis = true; return }
-        if live.capturedFrames == 0 { cancelCapture(); return }
+        if live.capturedFrames == 0 && !(fullScreenCoded && !live.stageWaitingConfirm) {
+            cancelCapture()
+            return
+        }
         analyzing = true
         if let report = engine.cancelAndBuildReport(nowMs: uptimeMs(), reason: "APP_BACKGROUND") {
             finishWithReport(report)
@@ -867,6 +910,7 @@ final class StrabismusLabStore: ObservableObject {
         previousCustomConfig = config
         previousRecordingPreference = recordVideo
         quickNear = true
+        fullScreenCoded = false
         feedback.tap()
         recordVideo = true
         let base = quickConfig ?? config
@@ -877,6 +921,27 @@ final class StrabismusLabStore: ObservableObject {
             lightOffsetXMm: Self.defaultLightOffsetXMm(for: hardwareModelId), lightOffsetYMm: 47,
             targetDistanceCm: 33, distanceToleranceCm: 3, autoStartWhenReady: true, reactionBufferMs: 500) }
         destination = .clinical
+    }
+
+    /// 打开全屏编码映光科研入口。它只改变科研版当前会话，返回首页后恢复原协议。
+    func openFullScreenCoded() {
+        previousCustomConfig = config
+        previousRecordingPreference = recordVideo
+        quickNear = false
+        fullScreenCoded = true
+        feedback.tap()
+        recordVideo = true
+        updateConfig(Self.fullScreenConfig)
+        destination = .clinical
+    }
+
+    nonisolated static func fullScreenConfig(_ base: LabProtocolConfig) -> LabProtocolConfig {
+        copyConfig(base,
+            codingScheme: .mSequence, searchRadiusFraction: 0.80, chipDurationMs: 125,
+            includeNear: true, includeFar: false, includeCover: false, includePursuit: false,
+            targetDistanceCm: 33, distanceToleranceCm: 3,
+            autoStartWhenReady: false, reactionBufferMs: 500,
+            stimulusLayout: .fullScreenCoded)
     }
 
     func openClinical() {
@@ -1343,6 +1408,22 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     func exportSingleDatasetZip(_ sample: StoredDatasetSample, completion: @escaping (URL?) -> Void) {
+        exportSessionZip(directory: sample.directory, name: sanitize(sample.id), completion: completion)
+    }
+
+    /// 按会话原样打包，保留中断和缺失记录。视频合成结束后再读目录，避免混入未封装文件。
+    func exportFullScreenZip(_ report: LabSessionReport, completion: @escaping (URL?) -> Void) {
+        let name = sanitize(report.sessionId)
+        guard report.config.stimulusLayout == .fullScreenCoded,
+              !pendingRenders.contains(report.sessionId), !name.isEmpty, name != ".", name != ".." else {
+            completion(nil)
+            return
+        }
+        let directory = sessionsRoot().appendingPathComponent(name, isDirectory: true)
+        exportSessionZip(directory: directory, name: "FullScreen_\(name)", completion: completion)
+    }
+
+    private func exportSessionZip(directory dir: URL, name: String, completion: @escaping (URL?) -> Void) {
         guard !datasetExportingZip else {
             completion(nil)
             return
@@ -1350,8 +1431,7 @@ final class StrabismusLabStore: ObservableObject {
         feedback.tap()
         datasetExportingZip = true
         datasetExportError = nil
-        let dir = sample.directory
-        let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(sanitize(sample.id)).zip")
+        let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(name).zip")
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let entries = StrabismusDatasetArchive.collectEntries(from: [dir], rootFolderName: "")
@@ -1523,7 +1603,8 @@ final class StrabismusLabStore: ObservableObject {
             targetDistanceCm: datasetTargetDistance.cm,
             distanceToleranceCm: Self.datasetDistanceToleranceCm,
             autoStartWhenReady: false,
-            reactionBufferMs: 0
+            reactionBufferMs: 0,
+            stimulusLayout: .point
         )
 
         datasetDistanceSamples.removeAll(keepingCapacity: true)
@@ -1903,6 +1984,9 @@ final class StrabismusLabStore: ObservableObject {
 
     func exportURL(for report: LabSessionReport, format: LabExportFormat) -> URL? {
         // 浏览或分享历史条目不应以新版序列化覆盖旧报告。
+        if format == .eyePatchesJsonl || format == .captureStatusJson {
+            guard report.config.stimulusLayout == .fullScreenCoded else { return nil }
+        }
         let dir = sessionsRoot().appendingPathComponent(sanitize(report.sessionId), isDirectory: true)
         let url = dir.appendingPathComponent(format.fileName)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
@@ -2706,6 +2790,11 @@ final class StrabismusLabStore: ObservableObject {
             lastCoverStepIndex = -1
             if state.stageWaitingConfirm {
                 // 切入新阶段准备页时先解锁 AE/AWB，让测光适应新姿态，稳态自动开始或点击开始后再锁定
+                if fullScreenCoded {
+                    fullScreenMask = 0
+                    fullScreenLockAtMs = nil
+                    renderedIntensity = 0.5
+                }
                 camera.setExposureLocked(false)
                 feedback.play(.phase)
                 feedback.speak(state.stageBriefingBody.isEmpty ? state.stage.title : state.stageBriefingBody, interrupt: true)
@@ -2714,7 +2803,7 @@ final class StrabismusLabStore: ObservableObject {
         }
         // 进入采集态时再锁曝光和播报，准备状态不写入光码时钟。
         if lastWaitingConfirm && !state.stageWaitingConfirm {
-            handleStageStarted(state)
+            handleStageStarted(state, nowMs: nowMs)
             return
         }
         guard !state.stageWaitingConfirm else { return }
@@ -2777,11 +2866,14 @@ final class StrabismusLabStore: ObservableObject {
         status.write(in: dir)
         archiveStatus = status
         let finished = report.guidedReport ? report.captureComplete : report.sessionStatus == .completed
-        let success = finished && status.summary && status.tables
+        let fullScreenPatchFailure = report.config.stimulusLayout == .fullScreenCoded &&
+            (!status.patchRequested || !status.patchComplete)
+        let success = finished && status.summary && status.tables && !fullScreenPatchFailure
         if UIApplication.shared.applicationState == .active {
             feedback.play(success ? .complete : .warning)
             let cue: String
             if !status.summary || !status.tables { cue = "报告保存不完整，请检查存储空间。" }
+            else if fullScreenPatchFailure { cue = "眼区保存不完整，请检查存储空间。" }
             else if success { cue = "采集完成，报告已保存。" }
             else if report.nearMetrics != nil { cue = "看近结果已保存，其他环节未完成。" }
             else { cue = "本次已结束，记录已保存。" }
@@ -2825,6 +2917,7 @@ final class StrabismusLabStore: ObservableObject {
     }
 
     private func restoreBrightness() {
+        fullScreenLockAtMs = nil
         UIApplication.shared.isIdleTimerDisabled = false
         if let b = savedBrightness {
             UIScreen.main.brightness = b

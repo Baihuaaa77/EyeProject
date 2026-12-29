@@ -354,11 +354,14 @@ struct LabConsoleView: View {
     }
 }
 
-/// 固视点在同一个视图里持续显示，提示与操作始终位于光源下方。
+/// 全屏协议的提示和操作叠在画布边缘，不能把固视点挤离屏幕中心。
 struct LabCaptureStageView: View {
     @EnvironmentObject var store: StrabismusLabStore
 
     private var waiting: Bool { store.live.stageWaitingConfirm }
+    private var startBlocked: Bool {
+        store.fullScreenCoded && (store.live.alignmentGuide?.ready != true || store.live.countdownSec > 0)
+    }
     private var cover: Bool { store.live.stage == .coverTest }
     private var priming: Bool { waiting || store.live.inReactionBuffer }
     private var canSkip: Bool { cover || store.live.stage == .farFixation }
@@ -366,41 +369,96 @@ struct LabCaptureStageView: View {
 
     var body: some View {
         TimelineView(.animation) { context in
-            VStack(spacing: 0) {
-                LabCaptureTarget(stage: store.live.stage, config: store.config,
-                                 intensity: store.analyzing ? 0 : (priming ? 1 : store.renderedIntensity),
-                                 lowerLamp: !priming && store.lowerCoverLamp,
-                                 fixedDual: store.quickNear ? store.captureDual : nil)
-                    .layoutPriority(1)
-                if store.analyzing {
-                    Spacer()
-                    ProgressView("正在核对双眼映光").tint(LabPalette.accent)
-                    Spacer()
-                } else if waiting {
-                    ScrollView {
-                        briefing.padding(.horizontal, 20).padding(.vertical, 12)
-                    }
+            Group {
+                if store.fullScreenCoded {
+                    fullScreenStage
                 } else {
-                    Spacer(minLength: 0)
-                    if cover {
-                        Text(store.live.coverHolding ? "保持" : store.live.coverInstruction)
-                            .font(LabFont.title).multilineTextAlignment(.center)
-                            .foregroundColor(store.live.coverHolding ? LabPalette.verified : LabPalette.inkPrimary)
-                        if !store.config.codingScheme.usesTemporalCode {
-                            Button("手动确认本步遮盖", action: store.manualAdvanceCover)
-                                .font(LabFont.caption).frame(minHeight: 44)
+                    VStack(spacing: 0) {
+                        LabCaptureTarget(stage: store.live.stage, config: store.config,
+                                         intensity: store.analyzing ? 0 : (priming ? 1 : store.renderedIntensity),
+                                         lowerLamp: !priming && store.lowerCoverLamp,
+                                         fixedDual: store.quickNear ? store.captureDual : nil)
+                            .layoutPriority(1)
+                        if store.analyzing {
+                            Spacer()
+                            ProgressView("正在核对双眼映光").tint(LabPalette.accent)
+                            Spacer()
+                        } else if waiting {
+                            ScrollView {
+                                briefing.padding(.horizontal, 20).padding(.vertical, 12)
+                            }
+                        } else {
+                            Spacer(minLength: 0)
+                            if cover {
+                                Text(store.live.coverHolding ? "保持" : store.live.coverInstruction)
+                                    .font(LabFont.title).multilineTextAlignment(.center)
+                                    .foregroundColor(store.live.coverHolding ? LabPalette.verified : LabPalette.inkPrimary)
+                                if !store.config.codingScheme.usesTemporalCode {
+                                    Button("手动确认本步遮盖", action: store.manualAdvanceCover)
+                                        .font(LabFont.caption).frame(minHeight: 44)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            progress
                         }
+                        actions
                     }
-                    Spacer(minLength: 0)
-                    progress
                 }
-                actions
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .foregroundColor(LabPalette.inkPrimary)
             .background(LabPalette.stimulusBlack.ignoresSafeArea())
             .onAppear { store.onDisplayTick() }
             .onChange(of: context.date) { _ in store.onDisplayTick() }
+        }
+    }
+
+    private var fullScreenStage: some View {
+        ZStack(alignment: .topTrailing) {
+            // 只让画布延伸到安全区外。掩码来自显示回调，不能用较慢的相机状态挡住第一个码元。
+            LabCaptureTarget(stage: .nearFixation, config: store.config,
+                             intensity: store.renderedIntensity, lowerLamp: false,
+                             screenPatternMask: waiting || store.analyzing ? 0 : store.fullScreenMask)
+                .ignoresSafeArea()
+            if store.analyzing {
+                ProgressView("正在核对采集记录").tint(LabPalette.accent)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(LabPalette.stimulusBlack.ignoresSafeArea())
+            } else if waiting {
+                VStack(spacing: 0) {
+                    VStack(spacing: 8) {
+                        Text("注视中央蓝点，别跟随背景移动").font(LabFont.section)
+                        if store.live.retryAvailable {
+                            Text(store.live.stageBriefingBody)
+                                .font(LabFont.body).foregroundColor(LabPalette.caution)
+                        }
+                        HStack(spacing: 8) {
+                            let guide = store.live.alignmentGuide
+                            Text(guide?.hint ?? "等待相机画面").font(LabFont.body)
+                                .foregroundColor(guide?.ready == true ? LabPalette.verified : LabPalette.caution)
+                            Text(guide?.reading ?? "— cm").font(LabFont.metricMono)
+                            Spacer(minLength: 0)
+                            Button(action: store.replayGuidance) {
+                                Image(systemName: "speaker.wave.2").frame(width: 44, height: 44)
+                            }.accessibilityLabel("重播引导")
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.top, 12)
+                    .background(LabPalette.surface, in: RoundedRectangle(cornerRadius: 16))
+                    .padding(.horizontal, 16)
+                    Spacer(minLength: 40)
+                    actions.padding(.top, 8).background(LabPalette.surface)
+                }
+            } else {
+                Button(action: store.finishEarlyAndAnalyze) {
+                    Text("结束").font(LabFont.caption).foregroundColor(LabPalette.inkPrimary)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(LabPalette.surface, in: Capsule())
+                        .frame(minWidth: 52, minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("结束全屏编码，保留已采帧")
+                .padding(.trailing, 8)
+            }
         }
     }
 
@@ -469,14 +527,18 @@ struct LabCaptureStageView: View {
     }
 
     private var actions: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: store.fullScreenCoded ? 8 : 2) {
             if waiting {
                 Button(action: store.confirmStageReady) {
-                    Text(store.live.autoStartArmed ? "立即开始" : store.live.retryAvailable ? "再试一次" : "开始")
+                    Text(store.live.countdownSec > 0 ? "倒计时 \(store.live.countdownSec) 秒" :
+                         store.live.autoStartArmed ? "立即开始" : store.live.retryAvailable ? "再试一次" :
+                         store.fullScreenCoded ? "开始全屏编码 · 8 秒" : "开始")
                         .font(LabFont.section).foregroundColor(LabPalette.onAccent)
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background(LabPalette.accent, in: RoundedRectangle(cornerRadius: 14))
                 }
+                .disabled(startBlocked)
+                .opacity(startBlocked && store.live.countdownSec == 0 ? 0.5 : 1)
             }
             HStack {
                 if canSkip { Button(cover ? "跳过遮盖" : "跳过看远", action: store.skipStage).frame(minHeight: 44) }
@@ -495,12 +557,14 @@ struct LabCaptureStageView: View {
 struct LabDashboardView: View {
     @EnvironmentObject var store: StrabismusLabStore
     let report: LabSessionReport
+    private var fullScreen: Bool { report.config.stimulusLayout == .fullScreenCoded }
 
     @State private var tab = 0
     @State private var stageChoice = 0
     @State private var eyeChoice = 0
     @State private var videoMode = 0 // 0 = 四联科研拼接 annotated.mp4 (16:9), 1 = 原始高清 original.mp4 (9:16)
     @State private var shareItem: URL?
+    @State private var exportError: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -517,6 +581,10 @@ struct LabDashboardView: View {
                 }
                 Spacer()
                 Menu {
+                    if fullScreen {
+                        Button(store.datasetExportingZip ? "正在打包…" : "本次全屏会话 (ZIP)", action: exportFullScreen)
+                            .disabled(store.renderingVideo || store.datasetExportingZip)
+                    }
                     ForEach(LabExportFormat.allCases) { fmt in
                         if let url = store.exportURL(for: report, format: fmt) {
                             Button(fmt.label) { shareItem = url }
@@ -531,6 +599,7 @@ struct LabDashboardView: View {
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(LabPalette.accent)
                     .clipShape(Capsule())
+                    .frame(minHeight: 44)
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
@@ -542,6 +611,10 @@ struct LabDashboardView: View {
                         .font(LabFont.microMono).foregroundColor(LabPalette.accent)
                 }
                 .padding(.horizontal, 16).padding(.bottom, 6)
+            }
+            if let exportError {
+                Text(exportError).font(LabFont.body).foregroundColor(LabPalette.caution)
+                    .padding(.horizontal, 16).padding(.bottom, 6)
             }
 
             Picker("Tab", selection: $tab) {
@@ -559,7 +632,9 @@ struct LabDashboardView: View {
                     if tab == 0 {
                         overviewContent
                     } else if tab == 1 {
-                        if let review = report.fixedReview {
+                        if fullScreen {
+                            fullScreenArchive
+                        } else if let review = report.fixedReview {
                             LabFixedSummary(review: review)
                         } else {
                             codedContent
@@ -580,6 +655,15 @@ struct LabDashboardView: View {
             if let url = shareItem {
                 LabShareSheet(items: [url])
             }
+        }
+    }
+
+    private func exportFullScreen() {
+        exportError = nil
+        store.exportFullScreenZip(report) { url in
+            guard store.activeReport?.sessionId == report.sessionId else { return }
+            if let url { shareItem = url }
+            else { exportError = store.datasetExportError ?? "本次会话未打包完成，请稍后重试。" }
         }
     }
 
@@ -648,7 +732,7 @@ struct LabDashboardView: View {
             }
             .labCard()
 
-            if report.config.includeNear {
+            if report.config.includeNear && !fullScreen {
                 alignmentCard("近距 · \(Int(report.config.targetDistanceCm)) cm", report.nearMetrics, LabPalette.accent)
             }
             if report.config.includeFar {
@@ -679,7 +763,7 @@ struct LabDashboardView: View {
                 .labCard()
             }
 
-            if report.fixedPlan == nil {
+            if report.fixedPlan == nil && !fullScreen {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("双目虹膜归一化角膜映光靶图").font(LabFont.section).foregroundColor(LabPalette.inkPrimary)
                     LabBinocularTargetMap(
@@ -692,6 +776,20 @@ struct LabDashboardView: View {
                 }.labCard()
             }
         }
+    }
+
+    private var fullScreenArchive: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("全屏编码 · 3×2").font(LabFont.section).foregroundColor(LabPalette.inkPrimary)
+            auditRow("协议", report.config.stimulusLayout.protocolId)
+            auditRow("显示回调", "\(report.displayEvents.count) 次")
+            auditRow("引擎帧", "\(report.totalFrames) 帧")
+            if let status = store.archiveStatus {
+                auditRow("眼区日志", "\(status.patchFrames) / \(status.engineFrames) 行")
+            }
+            Text("用完整报告、显示事件和双眼灰度眼区离线定位屏幕中心。日志也保留缺眼的帧。")
+                .font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
+        }.labCard()
     }
 
     private var codedContent: some View {
@@ -757,17 +855,19 @@ struct LabDashboardView: View {
         let markers = report.coverRefixations.map(\.uncoveredAtSec)
 
         return VStack(spacing: 14) {
-            LabTimeSeriesChart(
-                title: "逐帧水平不对称量与垂直偏差",
-                unit: "Δ",
-                series: [
-                    LabLineSeries(name: "3D 水平", color: LabPalette.accent, points: hde3d),
-                    LabLineSeries(name: "线性水平", color: LabPalette.inkSecondary, points: hdeLin),
-                    LabLineSeries(name: "3D VDE", color: LabPalette.rightEye, points: vde3d),
-                ],
-                referenceLines: [(10, LabPalette.danger), (-10, LabPalette.danger), (0, LabPalette.hairlineStrong)],
-                eventMarkersSec: markers
-            )
+            if !fullScreen {
+                LabTimeSeriesChart(
+                    title: "逐帧水平不对称量与垂直偏差",
+                    unit: "Δ",
+                    series: [
+                        LabLineSeries(name: "3D 水平", color: LabPalette.accent, points: hde3d),
+                        LabLineSeries(name: "线性水平", color: LabPalette.inkSecondary, points: hdeLin),
+                        LabLineSeries(name: "3D VDE", color: LabPalette.rightEye, points: vde3d),
+                    ],
+                    referenceLines: [(10, LabPalette.danger), (-10, LabPalette.danger), (0, LabPalette.hairlineStrong)],
+                    eventMarkersSec: markers
+                )
+            }
 
             if !report.coverRefixations.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
@@ -787,7 +887,7 @@ struct LabDashboardView: View {
                 referenceLines: [(target - tolerance, LabPalette.caution), (target, LabPalette.accent), (target + tolerance, LabPalette.caution)]
             )
             LabTimeSeriesChart(
-                title: "左右眼像素可见性对比度（遮盖拐点信号）",
+                title: fullScreen ? "左右眼像素可见性对比度" : "左右眼像素可见性对比度（遮盖拐点信号）",
                 unit: "gray",
                 series: [
                     LabLineSeries(name: "左眼", color: LabPalette.accent, points: lVis),
@@ -863,7 +963,11 @@ struct LabDashboardView: View {
                 Text("四联科研拼接视频图例").font(LabFont.section).foregroundColor(LabPalette.inkPrimary)
                 auditRow("中上 / 中下两排", "原始纯净眼区放大 vs 同帧映光叠加对照")
                 auditRow("左右格顺序", "与主画面左右完全一致（不交叉错位）")
-                auditRow("绿十字 / 白小圈 / 琥珀虚圈", "实测映光 / 单帧候选池 / 灭灯预测")
+                if fullScreen {
+                    auditRow("十字 / 白小圈", "虹膜中心 / 单帧亮点候选")
+                } else {
+                    auditRow("绿十字 / 白小圈 / 琥珀虚圈", "实测映光 / 单帧候选池 / 灭灯预测")
+                }
                 auditRow("交互操作", "双指 1–6× 缩放 · 拖动 · 双击 · ±1帧单步")
             }
             .labCard()
@@ -885,7 +989,7 @@ struct LabDashboardView: View {
                                     Spacer()
                                     Image(systemName: "square.and.arrow.up").foregroundColor(LabPalette.accent)
                                 }
-                                .padding(10)
+                                .padding(10).frame(minHeight: 44)
                                 .background(LabPalette.surfaceElevated)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(LabPalette.hairline, lineWidth: 1))
@@ -902,12 +1006,23 @@ struct LabDashboardView: View {
                         Text("#\(f.index) · \(String(format: "%.2fs", f.elapsedSec)) · \(f.stage.title)")
                             .font(LabFont.microMono).foregroundColor(LabPalette.inkPrimary)
                         Spacer()
-                        let dispHde = f.hde3dPrism ?? f.hdePrism
-                        Text(dispHde.map { String(format: "水平 %+.1fΔ", $0.doubleValue) } ?? (f.rejectionReason ?? f.leftEmissionPhase.label))
-                            .font(LabFont.microMono).foregroundColor(dispHde != nil ? LabPalette.accent : LabPalette.inkSecondary)
+                        if fullScreen {
+                            Text(f.rejectionReason ?? (f.valid ? "有效帧" : "已排除"))
+                                .font(LabFont.microMono).foregroundColor(f.valid ? LabPalette.verified : LabPalette.caution)
+                        } else {
+                            let dispHde = f.hde3dPrism ?? f.hdePrism
+                            Text(dispHde.map { String(format: "水平 %+.1fΔ", $0.doubleValue) } ?? (f.rejectionReason ?? f.leftEmissionPhase.label))
+                                .font(LabFont.microMono).foregroundColor(dispHde != nil ? LabPalette.accent : LabPalette.inkSecondary)
+                        }
                     }
-                    Text("d=\(String(format: "%.1f", f.distanceCm))cm · L:\(f.leftGlintSource.label) R:\(f.rightGlintSource.label) · 候选:\(f.leftCandidateCount)/\(f.rightCandidateCount)")
-                        .font(LabFont.microMono).foregroundColor(LabPalette.inkTertiary)
+                    if fullScreen {
+                        let lock = f.exposureLocked.map { $0.boolValue ? "已锁曝" : "未锁曝" } ?? "锁曝状态未知"
+                        Text(String(format: "%.1f cm", f.distanceCm) + " · " + lock)
+                            .font(LabFont.microMono).foregroundColor(LabPalette.inkSecondary)
+                    } else {
+                        Text("d=\(String(format: "%.1f", f.distanceCm))cm · L:\(f.leftGlintSource.label) R:\(f.rightGlintSource.label) · 候选:\(f.leftCandidateCount)/\(f.rightCandidateCount)")
+                            .font(LabFont.microMono).foregroundColor(LabPalette.inkTertiary)
+                    }
                 }
                 .padding(10)
                 .background(LabPalette.surface)
@@ -955,7 +1070,10 @@ struct LabHistoryView: View {
                                     Spacer()
                                     Text(item.report.captureLabel).font(LabFont.microMono).foregroundColor(captureColor(item.report))
                                 }
-                                Text("\(item.report.config.codingScheme.label) · \(Int(item.report.config.searchRadiusFraction * 100))%R · \(item.report.validFrames)/\(item.report.totalFrames) 帧")
+                                let mode = item.report.config.stimulusLayout == .fullScreenCoded
+                                    ? "全屏编码 · " + item.report.config.glassesState
+                                    : "\(item.report.config.codingScheme.label) · \(Int(item.report.config.searchRadiusFraction * 100))%R"
+                                Text("\(mode) · \(item.report.validFrames)/\(item.report.totalFrames) 帧")
                                     .font(LabFont.microMono).foregroundColor(LabPalette.inkSecondary)
                             }
                             .padding(.vertical, 4)
@@ -1144,7 +1262,8 @@ func copyConfig(
     targetDistanceCm: Float? = nil,
     distanceToleranceCm: Float? = nil,
     autoStartWhenReady: Bool? = nil,
-    reactionBufferMs: Int64? = nil
+    reactionBufferMs: Int64? = nil,
+    stimulusLayout: LabStimulusLayout? = nil
 ) -> LabProtocolConfig {
     LabProtocolConfig(
         subjectId: subjectId ?? base.subjectId,
@@ -1168,6 +1287,7 @@ func copyConfig(
         targetDistanceCm: targetDistanceCm ?? base.targetDistanceCm,
         distanceToleranceCm: distanceToleranceCm ?? base.distanceToleranceCm,
         autoStartWhenReady: autoStartWhenReady ?? base.autoStartWhenReady,
-        reactionBufferMs: reactionBufferMs ?? base.reactionBufferMs
+        reactionBufferMs: reactionBufferMs ?? base.reactionBufferMs,
+        stimulusLayout: stimulusLayout ?? base.stimulusLayout
     )
 }

@@ -93,6 +93,8 @@ data class LabProtocolConfig(
     val autoStartWhenReady: Boolean = false,
     /** 每个环节点击开始后的反应缓冲时长（ms，默认 500 ms），缓冲期内不计入任何光学/轨迹/遮盖分析。 */
     val reactionBufferMs: Long = 500L,
+    /** 科研版显示布局。POINT 是既有局部白点，FULL_SCREEN_CODED 为独立实验协议。 */
+    val stimulusLayout: LabStimulusLayout = LabStimulusLayout.POINT,
 ) {
     val activeStages: List<LabStage>
         get() = buildList {
@@ -167,6 +169,8 @@ data class LabDisplayEventRecord(
     val activeLightSlot: Int? = null,
     val activeLightOffsetXMm: Double? = null,
     val activeLightOffsetYMm: Double? = null,
+    val screenPatternProtocol: String? = null,
+    val screenPatternMask: Int = 0,
 ) {
     fun toDisplayEvent(): LabDisplayEvent = LabDisplayEvent(
         hostTimeSec = hostTimeSec,
@@ -179,6 +183,8 @@ data class LabDisplayEventRecord(
         activeLightSlot = activeLightSlot,
         activeLightOffsetXMm = activeLightOffsetXMm,
         activeLightOffsetYMm = activeLightOffsetYMm,
+        screenPatternProtocol = screenPatternProtocol,
+        screenPatternMask = screenPatternMask,
     )
 }
 
@@ -444,14 +450,17 @@ data class LabSessionReport(
         val start = attempts.firstOrNull { it.stage == LabStage.NEAR_FIXATION }?.startMs ?: return 0
         return if (frames.any { it.stage == LabStage.NEAR_FIXATION && it.timestampMs >= start }) 1 shl (index - 1) else 0
     }
+    private val fullScreen: Boolean get() = config.stimulusLayout == LabStimulusLayout.FULL_SCREEN_CODED
     val captureComplete: Boolean get() = sessionStatus == LabSessionStatus.COMPLETED &&
-        (!config.includeNear || nearMetrics != null) && (!config.includeFar || farMetrics != null) &&
+        (if (fullScreen) attempts.lastOrNull { it.stage == LabStage.NEAR_FIXATION }?.accepted == true
+         else !config.includeNear || nearMetrics != null) && (!config.includeFar || farMetrics != null) &&
         (!config.includeCover || attempts.any { it.stage == LabStage.COVER_TEST && it.accepted })
     val captureLabel: String get() = when {
         !guidedReport -> riskGrade.label
         sessionStatus == LabSessionStatus.CANCELLED -> "已取消"
         fixedReview != null && !fixedReview.usable -> "已录满 · 待复核"
         fixedReview?.eight?.warnings?.isNotEmpty() == true -> "已录满 · 有复核项"
+        fullScreen && captureComplete -> "已录满 · 待离线定位"
         captureComplete -> "采集完成"
         nearMetrics != null || farMetrics != null -> "部分完成"
         else -> "未通过"
@@ -460,6 +469,7 @@ data class LabSessionReport(
         fixedReview?.let { return it.detail }
         val near = attempts.lastOrNull { it.stage == LabStage.NEAR_FIXATION && it.accepted }
         val source = when (near?.selectedMode) {
+            "FULL_SCREEN_8S" -> "全屏编码 · 64 槽"
             LabNearAnalysis.TAIL -> "看近后 6 秒配准"
             LabNearAnalysis.FLOW -> "看近全段配准"
             LabNearAnalysis.FULL -> "看近全段"
@@ -503,7 +513,7 @@ data class LabSessionReport(
                 "r_iris_px,r_ear,r_vis_contrast,r_glint_x,r_glint_y,r_rel_x,r_rel_y,r_conf,r_source,r_phase," +
                 "hde_prism,vde_prism,hde_3d_prism,vde_3d_prism,hde_verg_3d_prism,roll_corr_deg,covered_eye,l_cands,r_cands," +
                 "source_ts_ms,exposure_ms,exposure_source,cover_l_shift_y_px,cover_r_shift_y_px" +
-                if (fixedPlan != null) ",exposure_locked,display_slot,aligned_slot" else "",
+                if (fixedPlan != null) ",exposure_locked,display_slot,aligned_slot" else if (fullScreen) ",exposure_locked" else "",
         )
         for (f in frames) {
             append(f.index).append(',')
@@ -555,8 +565,8 @@ data class LabSessionReport(
             append(f.exposureSource).append(',')
             append(f.coverLeftShiftPx?.let { fmt3(it) } ?: "").append(',')
             append(f.coverRightShiftPx?.let { fmt3(it) } ?: "")
+            if (fixedPlan != null || fullScreen) append(',').append(f.exposureLocked?.toString().orEmpty())
             if (fixedPlan != null) {
-                append(',').append(f.exposureLocked?.toString().orEmpty())
                 append(',').append(f.displaySlotAtCallback?.toString().orEmpty())
                 append(',').append(f.alignedSlot?.toString().orEmpty())
             }

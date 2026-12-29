@@ -123,6 +123,8 @@ data class LabDisplayEvent(
     val activeLightSlot: Int? = null,
     val activeLightOffsetXMm: Double? = null,
     val activeLightOffsetYMm: Double? = null,
+    val screenPatternProtocol: String? = null,
+    val screenPatternMask: Int = 0,
 )
 
 @Serializable

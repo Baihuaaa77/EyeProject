@@ -3,11 +3,57 @@ package com.zkyjss.strabismuslab
 import com.zkyjss.eyeproject.strabismuslab.LabCodingScheme
 import com.zkyjss.eyeproject.strabismuslab.LabProtocolConfig
 import com.zkyjss.eyeproject.strabismuslab.LabProtocolPreset
+import com.zkyjss.eyeproject.strabismuslab.LabStage
+import com.zkyjss.eyeproject.strabismuslab.LabStimulusLayout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LabConfigTest {
+    @Test
+    fun fullScreenWaitsForConfirmationAndUsesOnlyTheNearStage() {
+        val base = LabProtocolConfig(subjectId = "FS-TEST", glassesState = "框架眼镜")
+        val cfg = LabWorkspace.FULL_SCREEN.preset(base)
+        assertEquals(LabStimulusLayout.FULL_SCREEN_CODED, cfg.stimulusLayout)
+        assertEquals(base.subjectId, cfg.subjectId)
+        assertEquals(base.glassesState, cfg.glassesState)
+        assertEquals(listOf(LabStage.NEAR_FIXATION), cfg.activeStages)
+        assertFalse(cfg.autoStartWhenReady)
+        assertEquals(33f, cfg.targetDistanceCm, 0.001f)
+        assertEquals(3f, cfg.distanceToleranceCm, 0.001f)
+        assertEquals(500L, cfg.reactionBufferMs)
+        assertEquals(8, cfg.nearDurationSec)
+        assertEquals(125L, cfg.chipDurationMs)
+        LabWorkspace.entries.filterNot { it == LabWorkspace.FULL_SCREEN }.forEach {
+            assertEquals(LabStimulusLayout.POINT, it.preset(base).stimulusLayout)
+        }
+    }
+
+    @Test
+    fun fullScreenLocksOncePerConfirmationOnTheFirstEligibleDisplayTick() {
+        val exposure = FullScreenExposure()
+        assertFalse(exposure.takeRequest(900))
+        exposure.confirm(1000)
+        assertFalse(exposure.takeRequest(1249))
+        assertTrue(exposure.takeRequest(1250))
+        assertFalse(exposure.takeRequest(1267))
+        exposure.confirm(11000)
+        assertFalse(exposure.takeRequest(11247))
+        assertTrue(exposure.takeRequest(11264))
+        assertFalse(exposure.takeRequest(11500))
+    }
+
+    @Test
+    fun fullScreenDoesNotSubstituteAnalysisTimeForMissingSensorTime() {
+        assertEquals(940L, fullScreenSourceMs(940L, 1000L, realtime = true))
+        assertNull(fullScreenSourceMs(940L, 1000L, realtime = false))
+        assertNull(fullScreenSourceMs(1050L, 1000L, realtime = true))
+        assertNull(fullScreenSourceMs(710L, 1000L, realtime = true))
+        assertNull(fullScreenSourceMs(0L, 100L, realtime = true))
+    }
+
     @Test
     fun workspacesPreserveCustomDefaultsAndIsolateResearchPresets() {
         val base = LabProtocolConfig()

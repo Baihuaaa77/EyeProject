@@ -670,6 +670,7 @@ final class StrabismusLabVideoRecorder {
             uniqueKeysWithValues: report.frames.map { ($0.index, $0) }
         )
         let coverEvents = report.coverRefixations.map { ($0.uncoveredAtSec, $0.eventType, $0.eye) }
+        let fullScreen = report.config.stimulusLayout == .fullScreenCoded
         let searchRadius = CGFloat(report.config.searchRadiusFraction)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let bgraBitmapInfo = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue)
@@ -746,6 +747,7 @@ final class StrabismusLabVideoRecorder {
                             sourceH: sourceHeight,
                             searchRadius: searchRadius,
                             fixed: report.fixedReview,
+                            fullScreen: fullScreen,
                             coverEvents: coverEvents,
                             colorSpace: colorSpace
                         )
@@ -802,6 +804,7 @@ final class StrabismusLabVideoRecorder {
         sourceH: Int,
         searchRadius: CGFloat,
         fixed: LabFixedReview?,
+        fullScreen: Bool,
         coverEvents: [(Double, String, String)],
         colorSpace: CGColorSpace
     ) {
@@ -884,7 +887,9 @@ final class StrabismusLabVideoRecorder {
 
         // ==================== 2) 中间四格：上排纯净放大原图 + 下排同帧标注对照 ====================
         drawText("原始高清眼区放大（纯净无遮挡）", at: CGPoint(x: 334, y: 12), color: colInk, size: 15, bold: true)
-        drawText("同帧映光检测对照（绿十字=实测 · 白圈=候选 · 虚线=\(Int(searchRadius * 100))%R）", at: CGPoint(x: 334, y: 318), color: colSub, size: 13, bold: true)
+        let overlayTitle = fullScreen ? "虹膜定位与单帧亮点候选 · 屏幕中心待离线复算"
+            : "同帧映光检测对照（绿十字=实测 · 白圈=候选 · 虚线=\(Int(searchRadius * 100))%R）"
+        drawText(overlayTitle, at: CGPoint(x: 334, y: 318), color: colSub, size: 13, bold: true)
 
         if let f = log {
             let leftModelSlot = EyeSlot(
@@ -994,7 +999,7 @@ final class StrabismusLabVideoRecorder {
                         }
 
                         // v0.8 最终锁定角膜映光准星
-                        if let gx = slot.glintX, let gy = slot.glintY {
+                        if !fullScreen, let gx = slot.glintX, let gy = slot.glintY {
                             let gp = mapPt(gx, gy)
                             if slot.source == .observed || slot.source == .weak {
                                 let gCol = slot.source == .observed ? colGreen : colCyan
@@ -1029,12 +1034,15 @@ final class StrabismusLabVideoRecorder {
                 let relTxt = (slot.relX != nil && slot.relY != nil)
                     ? String(format: "(%+.2f,%+.2f)R", slot.relX!, slot.relY!)
                     : "—"
-                drawText("\(slot.source.label) · 置信 \(confTxt) · 候选 \(slot.candidates.count) · \(relTxt)",
+                let legend = fullScreen ? "单帧亮点候选 \(slot.candidates.count)"
+                    : "\(slot.source.label) · 置信 \(confTxt) · 候选 \(slot.candidates.count) · \(relTxt)"
+                drawText(legend,
                          at: CGPoint(x: colX, y: 590), color: slot.tint, size: 11, mono: true)
             }
 
             // ==================== 3) 右侧面板：屏幕刺激模拟器 + 科研仪表 ====================
-            drawText("屏幕光码同步 & 实时读数", at: CGPoint(x: 944, y: 12), color: colInk, size: 15, bold: true)
+            drawText(fullScreen ? "全屏编码 · 科研记录" : "屏幕光码同步 & 实时读数",
+                     at: CGPoint(x: 944, y: 12), color: colInk, size: 15, bold: true)
             let phoneOuter = CGRect(x: 1014, y: 44, width: 176, height: 306)
             ctx.setFillColor(UIColor.black.cgColor)
             let phonePath = UIBezierPath(roundedRect: phoneOuter, cornerRadius: 20)
@@ -1049,7 +1057,11 @@ final class StrabismusLabVideoRecorder {
             UIBezierPath(roundedRect: island, cornerRadius: 5).fill()
 
             let fixedNear = f.stage == .nearFixation ? fixed : nil
-            if let fixedNear = fixedNear {
+            if fullScreen {
+                // 未经离线时钟校准，不把显示回调当作实际曝光时的刺激。
+                drawText("全屏编码", at: CGPoint(x: phoneOuter.minX + 57, y: 168), color: colCyan, size: 15)
+                drawText("图样待离线对齐", at: CGPoint(x: phoneOuter.minX + 46, y: 198), color: colSub, size: 12)
+            } else if let fixedNear = fixedNear {
                 // 画曝光对齐后的实际灯位。空值表示时序不明，与暗码分开。
                 let slot = f.alignedSlot?.intValue
                 let mid = CGPoint(x: phoneOuter.midX, y: phoneOuter.minY + 106)
@@ -1108,13 +1120,19 @@ final class StrabismusLabVideoRecorder {
             }()
             ctx.setFillColor(phaseColor.cgColor)
             ctx.fillEllipse(in: CGRect(x: 960, y: 380, width: 11, height: 11))
-            drawText("光码相位：\(f.leftEmissionPhase.label)", at: CGPoint(x: 978, y: 376), color: phaseColor, size: 13, bold: true, mono: true)
+            drawText(fullScreen ? "显示回调未对齐曝光窗" : "光码相位：\(f.leftEmissionPhase.label)",
+                     at: CGPoint(x: 978, y: 376), color: phaseColor, size: 13, bold: true, mono: true)
 
             let hde3dStr = f.hde3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—"
             let v3dStr = f.vde3dPrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—"
             let linStr = f.hdePrism.map { String(format: "%+.1fΔ", $0.doubleValue) } ?? "—"
             let rollStr = f.rollCorrectionDeg.map { String(format: "%+.1f°", $0.doubleValue) } ?? "—"
-            if let check = fixedNear {
+            if fullScreen {
+                let lock = f.exposureLocked.map { $0.boolValue ? "已锁曝" : "未锁曝" } ?? "锁曝状态未知"
+                drawText("3×2 · 125 ms/槽", at: CGPoint(x: 960, y: 406), color: colSub, size: 12, mono: true)
+                drawText("屏幕中心待离线定位", at: CGPoint(x: 960, y: 426), color: colCyan, size: 18, bold: true)
+                drawText(lock, at: CGPoint(x: 960, y: 457), color: colInk, size: 13)
+            } else if let check = fixedNear {
                 drawText("8 秒整段复核", at: CGPoint(x: 960, y: 406), color: colSub, size: 12)
                 drawText(check.mainLabel, at: CGPoint(x: 960, y: 426), color: colCyan, size: 18, bold: true)
                 drawText(check.lampLabel, at: CGPoint(x: 960, y: 457), color: colInk, size: 13)
@@ -1129,7 +1147,9 @@ final class StrabismusLabVideoRecorder {
             let lVis = f.leftVisibilityContrast.map { String(format: "%.0f", $0.floatValue) } ?? "-"
             let rVis = f.rightVisibilityContrast.map { String(format: "%.0f", $0.floatValue) } ?? "-"
             let cov = f.coveredEye ?? "NONE"
-            drawText("遮盖状态：\(cov)", at: CGPoint(x: 960, y: 514), color: cov == "NONE" ? colInk : colWarn, size: 13, bold: true, mono: true)
+            if !fullScreen {
+                drawText("遮盖状态：\(cov)", at: CGPoint(x: 960, y: 514), color: cov == "NONE" ? colInk : colWarn, size: 13, bold: true, mono: true)
+            }
             drawText("眼区对比度 L:\(lVis)  R:\(rVis)", at: CGPoint(x: 960, y: 536), color: colSub, size: 12, mono: true)
 
             if let hit = coverEvents.first(where: { f.elapsedSec >= $0.0 && f.elapsedSec <= $0.0 + 0.65 }) {
@@ -1154,11 +1174,13 @@ final class StrabismusLabVideoRecorder {
             let yawS = f.yawDeg.map { String(format: "%+.1f", $0.floatValue) } ?? "-"
             let pitS = f.pitchDeg.map { String(format: "%+.1f", $0.floatValue) } ?? "-"
             let rolS = f.rollDeg.map { String(format: "%+.1f", $0.floatValue) } ?? "-"
-            let line1 = "StrabismusLab v0.9.5  ·  \(f.stage.title)  ·  #\(f.index)  ·  t=\(String(format: "%.2fs", f.elapsedSec))  ·  距离 \(String(format: "%.1f", f.distanceCm)) cm  ·  头姿 Y/P/R \(yawS)/\(pitS)/\(rolS)°  ·  \(String(format: "%.0f", f.fps)) fps"
+            let title = fullScreen ? "StrabismusLab · 全屏编码" : "StrabismusLab v0.9.5"
+            let line1 = "\(title)  ·  \(f.stage.title)  ·  #\(f.index)  ·  t=\(String(format: "%.2fs", f.elapsedSec))  ·  距离 \(String(format: "%.1f", f.distanceCm)) cm  ·  头姿 Y/P/R \(yawS)/\(pitS)/\(rolS)°  ·  \(String(format: "%.0f", f.fps)) fps"
             drawText(line1, at: CGPoint(x: 30, y: 634), color: colInk, size: 14, bold: true, mono: true)
 
             let line2 = f.rejectionReason.map { "本帧拒判：\($0)" }
-                ?? "质量门控通过 · 上排原始高清眼区 vs 下排同帧叠加对照 · 绿十字=亮灯实测 / 青十字=弱观测 / 琥珀虚圈=灭灯预测 / 白小圈=单帧候选池"
+                ?? (fullScreen ? "上排为原始眼区，下排标注虹膜位置及单帧亮点候选。双眼屏幕中心须由完整时序复算。"
+                    : "质量门控通过 · 上排原始高清眼区 vs 下排同帧叠加对照 · 绿十字=亮灯实测 / 青十字=弱观测 / 琥珀虚圈=灭灯预测 / 白小圈=单帧候选池")
             drawText(line2, at: CGPoint(x: 30, y: 668), color: f.rejectionReason != nil ? colRed : colSub, size: 12, mono: false)
         }
     }

@@ -9,6 +9,8 @@ import kotlin.math.roundToInt
 /** 临床 S1 固定协议。手机页和实际记录使用同一个单调时钟原点。 */
 object ClinicalS1 {
     const val PROTOCOL = "S1-33-CENTER-8-V1"
+    internal const val TARGET_CM = 33f
+    internal const val TOLERANCE_CM = 3f
     const val COUNTDOWN_MS = 5000L
     const val BUFFER_MS = 500L
     const val LIGHT_MS = 8000L
@@ -25,7 +27,7 @@ object ClinicalS1 {
         require(subject.matches(Regex("S1-[A-F0-9]{4}-[0-9]{4}")) && !subject.endsWith("-0000"))
         return LabProtocolConfig(
             subjectId = subject, glassesState = if (glasses) "框架眼镜" else "裸眼",
-            lightingCondition = "未标注", targetDistanceCm = 33f, distanceToleranceCm = 3f,
+            lightingCondition = "未标注", targetDistanceCm = TARGET_CM, distanceToleranceCm = TOLERANCE_CM,
             includeNear = true, includeFar = false, includeCover = false, includePursuit = false,
             nearDurationSec = 8, reactionBufferMs = BUFFER_MS, autoStartWhenReady = false,
             searchRadiusFraction = .8f, codingScheme = LabCodingScheme.M_SEQUENCE,
@@ -58,7 +60,7 @@ object ClinicalS1 {
             distance == null -> "请正对手机，露出双眼"
             !live.poseReady -> "请摆正头部"
             live.distanceOk -> "距离合适"
-            distance < 33f -> "太近了，请稍微后退"
+            distance < TARGET_CM -> "太近了，请稍微后退"
             else -> "太远了，请稍微靠近"
         }
         return ClinicalGuide(
@@ -95,6 +97,35 @@ internal class AlignmentMedian {
 
 data class ClinicalGuide(val hint: String, val ready: Boolean, val position: Float, val reading: String)
 
+/** 临床与全屏共用同一帧边界、时效和姿态判据。每次重试重新对准。 */
+internal class ClinicalAlignment {
+    private var lastPreview = -1L
+    private var eyeOutside = false
+    fun guide(live: LabLiveState): ClinicalGuide {
+        val guidance = ClinicalS1.guidance(live)
+        // 部分人脸也能补出一只位于画面外的眼。只在准备时提示重新居中，已开录绝不中断。
+        return if (eyeOutside) guidance.copy(hint = "请将双眼移到画面中间", ready = false) else guidance
+    }
+
+    fun observe(frame: FaceLandmarkFrame, nowMs: Long, aligning: Boolean): Boolean {
+        if (nowMs <= lastPreview) return false
+        lastPreview = nowMs
+        if (aligning) {
+            val face = frame.faces.singleOrNull()
+            eyeOutside = listOfNotNull(face?.leftEye, face?.rightEye).any { eye ->
+                val point = eye.irisPoints.firstOrNull() ?: return@any false
+                val margin = eye.irisDiameterPx.coerceAtLeast(0f) * .5f
+                point.x !in margin..(frame.sourceWidth - margin) || point.y !in margin..(frame.sourceHeight - margin)
+            }
+        }
+        return true
+    }
+
+    fun fresh(nowMs: Long) = lastPreview >= 0 && nowMs - lastPreview in -80L..650L
+
+    fun canPress(live: LabLiveState, nowMs: Long) = fresh(nowMs) && guide(live).ready
+}
+
 /**
  * 每条尝试单独实例化。平台把所有输入串行送入，计时使用取帧/显示回调时刻。
  * 双眼未检出、验码拒判和验码通过走完全相同的归档路径。界面不订阅数值报告。
@@ -113,19 +144,14 @@ class ClinicalRun(
     val config = ClinicalS1.configuration(subject, glasses, xMm)
     private val engine = StrabismusLabEngine(platform, model).also { it.alignmentWindow = AlignmentMedian() }
     private val sessionId: String
-    private var lastPreview = -1L
+    private val alignment = ClinicalAlignment()
     var pressedMs = -1L
         private set
     var sampleId = ""
         private set
     var report: LabSessionReport? = null
         private set
-    private var eyeOutside = false
-    val guide: ClinicalGuide get() {
-        val guidance = ClinicalS1.guidance(engine.live.value)
-        // 部分人脸也能补出一只位于画面外的眼。只在准备时提示重新居中，已开录绝不中断。
-        return if (eyeOutside) guidance.copy(hint = "请将双眼移到画面中间", ready = false) else guidance
-    }
+    val guide: ClinicalGuide get() = alignment.guide(engine.live.value)
     val frameCount: Int get() = engine.lastLoggedFrameIndex
     private var brightnessChecks = 0
     private var belowMax = 0
@@ -141,8 +167,7 @@ class ClinicalRun(
     }
 
     fun press(nowMs: Long, wallTimeMs: Long): Boolean {
-        if (pressedMs >= 0 || report != null || lastPreview < 0 ||
-            nowMs - lastPreview !in -80L..650L || !guide.ready) return false
+        if (pressedMs >= 0 || report != null || !alignment.canPress(engine.live.value, nowMs)) return false
         epochMs = wallTimeMs
         pressedMs = nowMs
         sampleId = subject + "_33cm_" + (if (glasses) "glasses_" else "bare_") + epochMs
@@ -167,19 +192,10 @@ class ClinicalRun(
 
     /** 返回与原片配对的眼区行，未进入录制或重复回调返回空。 */
     fun frame(frame: FaceLandmarkFrame, intrinsics: LabCameraIntrinsics, nowMs: Long, meta: LabFrameCaptureMeta): String? {
-        if (report != null || nowMs <= lastPreview) return null
-        lastPreview = nowMs
+        if (report != null || !alignment.observe(frame, nowMs, pressedMs < 0)) return null
         confirmIfDue(nowMs)
         if (confirmed && nowMs < pressedMs + ClinicalS1.COUNTDOWN_MS) return null
         val before = frameCount
-        if (pressedMs < 0) {
-            val face = frame.faces.singleOrNull()
-            eyeOutside = listOfNotNull(face?.leftEye, face?.rightEye).any { eye ->
-                val point = eye.irisPoints.firstOrNull() ?: return@any false
-                val margin = eye.irisDiameterPx.coerceAtLeast(0f) * .5f
-                point.x !in margin..(frame.sourceWidth - margin) || point.y !in margin..(frame.sourceHeight - margin)
-            }
-        }
         // 采集时只认可相机提供的时间。通用帧的默认时刻可能只是开始分析的时刻。
         val paired = if (frame.sourceElapsedRealtimeMs == meta.sourceTimestampMs) frame else
             frame.copy(sourceElapsedRealtimeMs = meta.sourceTimestampMs)

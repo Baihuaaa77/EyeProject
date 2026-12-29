@@ -5,6 +5,8 @@ enum LabPalette {
     static let canvas = Color(hex: 0x090C10)
     static let stimulusBlack = Color.black
     static let stimulusWhite = Color.white
+    // 与 Android 同用 sRGB 通道值 0.5。实测亮度取决于显示器响应。
+    static let stimulusMidGray = Color(.sRGB, white: 0.5, opacity: 1)
     static let surface = Color(hex: 0x12171F)
     static let surfaceElevated = Color(hex: 0x1A212C)
     static let surfaceSubtle = Color(hex: 0x0E131A)

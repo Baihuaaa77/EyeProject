@@ -64,7 +64,8 @@ final class StrabismusLabSmokeTests: XCTestCase {
             targetDistanceCm: 25.0,
             distanceToleranceCm: 3.0,
             autoStartWhenReady: false,
-            reactionBufferMs: 500
+            reactionBufferMs: 500,
+            stimulusLayout: .point
         )
         XCTAssertEqual(cfg.searchRadiusFraction, 0.80, accuracy: 0.0001)
         XCTAssertEqual(cfg.targetDistanceCm, 25.0, accuracy: 0.0001)
@@ -75,6 +76,25 @@ final class StrabismusLabSmokeTests: XCTestCase {
         XCTAssertEqual(cfg.reactionBufferMs, 500)
         XCTAssertEqual(cfg.activeStages.count, 2)
         XCTAssertEqual(cfg.withPreset(preset: .fullLab).activeStages.count, 4)
+        // 从带遮盖的自定义协议进入全屏实验，编辑编号和矫正方式后仍应保持独立模式。
+        let full = StrabismusLabStore.fullScreenConfig(cfg)
+        let edited = copyConfig(full, subjectId: "FS-TEST", glassesState: "框架眼镜")
+        XCTAssertEqual(edited.stimulusLayout, .fullScreenCoded)
+        XCTAssertEqual(edited.stimulusLayout.protocolId, "FULLSCREEN-CODED-3X2-V1")
+        XCTAssertEqual(edited.codingScheme, .mSequence)
+        XCTAssertEqual(edited.activeStages.count, 1)
+        XCTAssertTrue(edited.includeNear)
+        XCTAssertFalse(edited.includeCover)
+        XCTAssertFalse(edited.autoStartWhenReady)
+        XCTAssertEqual(edited.targetDistanceCm, 33)
+        XCTAssertEqual(edited.distanceToleranceCm, 3)
+        XCTAssertEqual(edited.reactionBufferMs, 500)
+        XCTAssertEqual(edited.nearDurationSec, 8)
+        XCTAssertEqual(edited.chipDurationMs, 125)
+        XCTAssertEqual(cfg.stimulusLayout, .point)
+        XCTAssertTrue(cfg.includeCover)
+        XCTAssertEqual(LabExportFormat.eyePatchesJsonl.fileName, "eye_patches.jsonl")
+        XCTAssertEqual(LabExportFormat.captureStatusJson.fileName, "capture_status.json")
         XCTAssertEqual(StrabismusLabStore.defaultLightOffsetXMm(for: "iPhone15,2"), 7.3, accuracy: 0.01)
         XCTAssertEqual(StrabismusLabStore.defaultLightOffsetXMm(for: "iPhone14,2"), 0.0, accuracy: 0.01)
     }
@@ -132,6 +152,27 @@ final class StrabismusLabSmokeTests: XCTestCase {
         XCTAssertTrue(data.count > 40)
         // ZIP Local File Header signature: PK\x03\x04
         XCTAssertEqual(Array(data.prefix(4)), [0x50, 0x4B, 0x03, 0x04])
+    }
+
+    func testFullScreenSessionArchiveKeepsIncompleteRows() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: tmp) }
+        let dir = tmp.appendingPathComponent("FS-TEST", isDirectory: true)
+        let journal = LabEyeJournal(directory: dir)
+        journal.append(#"{"engineFrameIndex":1,"left":null,"right":null}"#)
+        XCTAssertTrue(journal.finish().ok)
+        let inputs: [LabExportFormat] = [.summaryJson, .displayEventsJsonl, .framesJsonl, .framesCsv, .captureStatusJson]
+        for input in inputs {
+            try Data().write(to: dir.appendingPathComponent(input.fileName))
+        }
+        let entries = StrabismusDatasetArchive.collectEntries(from: [dir], rootFolderName: "")
+        let names = (inputs + [.eyePatchesJsonl]).map { "FS-TEST/" + $0.fileName }
+        XCTAssertEqual(Set(entries.map { $0.relativePath }), Set(names))
+        let output = tmp.appendingPathComponent("FullScreen_FS-TEST.zip")
+        try StrabismusDatasetArchive.writeZip(entries: entries, to: output)
+        let zip = try Data(contentsOf: output)
+        XCTAssertNotNil(zip.range(of: Data(#""left":null,"right":null"#.utf8)))
     }
 
     func testSymmetricDualPositionSlotMapMatchesKmpMSequenceAndIsBalanced() throws {

@@ -46,6 +46,7 @@ import com.zkyjss.eyeproject.strabismuslab.LabFrameLog
 import com.zkyjss.eyeproject.strabismuslab.LabGlintSource
 import com.zkyjss.eyeproject.strabismuslab.LabSessionReport
 import com.zkyjss.eyeproject.strabismuslab.LabStage
+import com.zkyjss.eyeproject.strabismuslab.LabStimulusLayout
 
 /**
  * 测试后全景数据可视化与 Debug 工作台：
@@ -62,7 +63,8 @@ fun LabDashboardScreen(
     var showExportDialog by remember { mutableStateOf(false) }
 
     val bench = report.config.glassesState == "台架"
-    val tabs = if (bench) listOf("记录", "时序", "逐帧与导出") else listOf("总览", "光码", "时序", "逐帧与导出")
+    val fullScreen = report.config.stimulusLayout == LabStimulusLayout.FULL_SCREEN_CODED
+    val tabs = if (bench || fullScreen) listOf("记录", "时序", "逐帧与导出") else listOf("总览", "光码", "时序", "逐帧与导出")
 
     Column(
         modifier = Modifier
@@ -78,7 +80,7 @@ fun LabDashboardScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = if (fullScreen) Modifier.weight(1f) else Modifier, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) {
                     LabVectorIcon(LabGlyph.BACK, tint = LabColors.inkPrimary, size = 20.dp)
                 }
@@ -133,8 +135,8 @@ fun LabDashboardScreen(
             }
         }
 
-        when (if (bench && selectedTab > 0) selectedTab + 1 else selectedTab) {
-            0 -> if (bench) BenchSummary(report) else OverviewTab(report)
+        when (if ((bench || fullScreen) && selectedTab > 0) selectedTab + 1 else selectedTab) {
+            0 -> if (bench && !fullScreen) BenchSummary(report) else OverviewTab(report)
             1 -> CodedVerificationTab(report)
             2 -> TimeSeriesDebugTab(report)
             else -> FrameInspectorTab(report, onExport)
@@ -148,7 +150,8 @@ fun LabDashboardScreen(
             title = { Text("导出科研数据包", style = LabType.section) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("包含全部逐帧光学坐标、v0.8 光码检验与协议配置，可直接用于 Python 离线复算。", style = LabType.caption)
+                    Text(if (fullScreen) "离线定位需要完整 ZIP 包，内含双眼灰度图、显示时序和帧表。"
+                        else "包含全部逐帧光学坐标、v0.8 光码检验与协议配置，可直接用于 Python 离线复算。", style = LabType.caption)
                     LabExportFormat.entries.forEach { fmt ->
                         Box(
                             modifier = Modifier
@@ -253,6 +256,18 @@ private fun OverviewTab(report: LabSessionReport) {
             }
         }
 
+        if (report.config.stimulusLayout == LabStimulusLayout.FULL_SCREEN_CODED) {
+            LabCard("全屏编码记录") {
+                AuditRow("采集条件", "${report.config.targetDistanceCm.toInt()} cm · ${report.config.glassesState}")
+                AuditRow("有效帧 / 归档帧", "${report.validFrames} / ${report.totalFrames}")
+                AuditRow("显示回调", "${report.displayEvents.size} 次")
+                AuditRow("采集丢帧", report.auditMeta.droppedFramesCount.toString())
+                AuditRow("曝光实测帧", "${report.frames.count { it.exposureSource == "CAMERA2_CAPTURE_RESULT" }} / ${report.totalFrames}")
+                AuditRow("锁曝已确认帧", "${report.frames.count { it.exposureLocked == true }} / ${report.totalFrames}")
+            }
+            Text("导出完整 ZIP 包到电脑，复核各区块并定位屏幕中心。", style = LabType.body, color = LabColors.inkSecondary)
+            return@Column
+        }
         if (report.config.includeNear) {
             AlignmentSummary("近距 · " + report.config.targetDistanceCm.toInt() + " cm", report.nearMetrics)
         }
@@ -469,7 +484,7 @@ private fun TimeSeriesDebugTab(report: LabSessionReport) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        TimeSeriesLineChart(
+        if (report.config.stimulusLayout != LabStimulusLayout.FULL_SCREEN_CODED) TimeSeriesLineChart(
             title = "逐帧水平不对称量与垂直偏差",
             unit = "Δ",
             series = listOf(
@@ -518,10 +533,11 @@ private fun FrameInspectorTab(
     onExport: (LabExportFormat) -> Unit,
 ) {
     var filterMode by remember { mutableIntStateOf(0) } // 0=全部 1=仅有效测量 2=仅拒判/无观测
-    val filtered = remember(report.frames, filterMode) {
+    val fullScreen = report.config.stimulusLayout == LabStimulusLayout.FULL_SCREEN_CODED
+    val filtered = remember(report.frames, filterMode, fullScreen) {
         when (filterMode) {
-            1 -> report.frames.filter { it.leftGlintSource.measured || it.rightGlintSource.measured }
-            2 -> report.frames.filter { !it.valid || (!it.leftGlintSource.measured && !it.rightGlintSource.measured) }
+            1 -> report.frames.filter { if (fullScreen) it.valid else it.leftGlintSource.measured || it.rightGlintSource.measured }
+            2 -> report.frames.filter { !it.valid || (!fullScreen && !it.leftGlintSource.measured && !it.rightGlintSource.measured) }
             else -> report.frames
         }
     }
@@ -552,12 +568,12 @@ private fun FrameInspectorTab(
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ToggleSegment("全部 (${report.frames.size})", filterMode == 0, Modifier.weight(1f)) { filterMode = 0 }
-                ToggleSegment("有效测点", filterMode == 1, Modifier.weight(1f)) { filterMode = 1 }
+                ToggleSegment(if (fullScreen) "有效帧" else "有效测点", filterMode == 1, Modifier.weight(1f)) { filterMode = 1 }
                 ToggleSegment("拒判/缺失", filterMode == 2, Modifier.weight(1f)) { filterMode = 2 }
             }
         }
         items(filtered.take(250), key = { it.index }) { f ->
-            FrameDebugRow(f)
+            FrameDebugRow(f, fullScreen)
         }
         if (filtered.size > 250) {
             item {
@@ -572,7 +588,7 @@ private fun FrameInspectorTab(
 }
 
 @Composable
-private fun FrameDebugRow(f: LabFrameLog) {
+private fun FrameDebugRow(f: LabFrameLog, fullScreen: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -581,6 +597,14 @@ private fun FrameDebugRow(f: LabFrameLog) {
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        if (fullScreen) {
+            Text("#${f.index} · ${String.format("%.2fs", f.elapsedSec)} · ${f.rejectionReason ?: "有效帧"}",
+                style = LabType.microMono, color = LabColors.inkPrimary)
+            val lock = if (f.exposureLocked == true) "已锁曝" else "锁曝未确认"
+            val clock = if (f.sourceTimestampMs == null) "分析时钟" else "有源时间戳"
+            Text("${String.format("%.1f cm", f.distanceCm)} · $lock · $clock", style = LabType.microMono)
+            return@Column
+        }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("#${f.index} · ${String.format("%.2fs", f.elapsedSec)} · ${f.stage.title}", style = LabType.microMono, color = LabColors.inkPrimary)
             Text(
