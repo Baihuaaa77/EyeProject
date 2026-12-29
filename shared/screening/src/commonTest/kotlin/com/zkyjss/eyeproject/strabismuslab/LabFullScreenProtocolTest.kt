@@ -117,6 +117,39 @@ class LabFullScreenProtocolTest {
     }
 
     @Test
+    fun delayedCallbacksKeepTheirRealSlotsAndExposePartialTrials() {
+        val engine = StrabismusLabEngine()
+        val lens = this.lens
+        engine.startFullScreenCodedSession(LabProtocolConfig(subjectId = "STALL"), 1000)
+        val plan = LabFullScreenPlan()
+        for (attempt in 0..1) {
+            val start = 8000L + 16000L * attempt
+            engine.onFrameWithIntrinsics(preview(), lens, start - 5600)
+            engine.confirmStageReady(start - 5500)
+            // 首轮第 5 秒停顿，重试第 6 秒停顿。两次相加覆盖全码本，也必须分别拒判。
+            val skipped = if (attempt == 0) 41 else 49
+            val stall = (skipped - 1) * 125
+            for (ms in 0..7999 step 5) {
+                if (ms !in (stall + 25)..(stall + 300)) {
+                    engine.recordDisplayTick(start + ms)
+                    assertEquals(plan.mask(ms / 125), engine.activeScreenPatternMask)
+                }
+            }
+            val result = engine.onFrameWithIntrinsics(preview(), lens, start + 8001)
+            if (attempt == 0) {
+                assertTrue(result == null && engine.live.value.retryAvailable)
+            } else {
+                val report = LabSessionReport.fromJson(requireNotNull(result).toJson(false))
+                assertTrue(!report.captureComplete)
+                assertEquals(listOf("RETRY", "REJECTED"), report.attempts.map { it.outcome })
+                assertEquals(listOf(listOf(41), listOf(49)), report.fullScreenTimings.map { it.missing })
+                assertTrue(report.fullScreenTimings.all { it.covered == 63 && it.longestGapMs == 285L })
+                assertTrue(report.attempts.last().prompt.orEmpty().contains("缺 49"))
+            }
+        }
+    }
+
+    @Test
     fun engineArchivesFullScreenPatternWithConstantIntensityAndMidGrayBuffer() {
         val engine = StrabismusLabEngine()
         val start = 10_000L
@@ -173,6 +206,7 @@ class LabFullScreenProtocolTest {
                 assertTrue(report == null && engine.live.value.retryAvailable)
             } else {
                 val result = LabSessionReport.fromJson(requireNotNull(report).toJson(false))
+                assertTrue(result.fullScreenTimings.all { it.covered == 64 && it.longestGapMs == 25L })
                 assertTrue(result.captureComplete && result.nearMetrics == null && result.nearLeftCode == null)
                 assertTrue(result.headline.contains("离线定位") && result.captureLabel.contains("已录满"))
                 assertEquals(listOf("RETRY", "ACCEPTED"), result.attempts.map { it.outcome })

@@ -378,7 +378,8 @@ class StrabismusLabEngine(
         val distInt = config.targetDistanceCm.coerceIn(18f, 45f).toInt()
         return when (stage) {
             LabStage.NEAR_FIXATION -> when {
-                fixedPlan != null || fullScreenPlan != null -> "一直看蓝色小点 · 保持 $distInt cm"
+                fullScreenPlan != null -> "台架采集中 · 保持 $distInt cm"
+                fixedPlan != null -> "一直看蓝色小点 · 保持 $distInt cm"
                 config.codingScheme == LabCodingScheme.DARK -> "保持正视"
                 else -> "盯住灯中央的小点 · 保持 $distInt cm"
             }
@@ -634,7 +635,7 @@ class StrabismusLabEngine(
                 screenPatternMask = activeScreenPatternMask,
             )
         }
-        if (fullScreenPlan != null && stage == LabStage.NEAR_FIXATION) {
+        if (isFullScreenNear && (_live.value.screenPatternMask != activeScreenPatternMask || _live.value.inReactionBuffer)) {
             _live.value = _live.value.copy(screenPatternMask = activeScreenPatternMask, inReactionBuffer = false)
         }
         return intensity.toFloat() to code
@@ -1357,11 +1358,10 @@ class StrabismusLabEngine(
     private fun checkCurrentStage(stage: LabStage): String? {
         if (fullScreenPlan != null && stage == LabStage.NEAR_FIXATION) {
             val events = stageDisplayEvents[stage].orEmpty()
-            val shown = events.filter { it.screenPatternProtocol == fullScreenPlan!!.protocolId }
-                .map { it.chip }.distinct().size
+            val timing = fullScreenPlan!!.timing(attempts.count { it.stage == stage } + 1, events)
             val rows = frameLogs.subList(firstAttemptIndex, frameLogs.size)
             return when {
-                shown < fullScreenPlan!!.chips -> "全屏编码显示不完整"
+                timing.missing.isNotEmpty() -> "全屏编码显示不完整 · ${timing.summary}"
                 rows.count { it.valid && it.timestampMs < stageStartMs + 4000L } < 12 -> "前半段双眼灰度图不足"
                 rows.count { it.valid && it.timestampMs in (stageStartMs + 4000L) until (stageStartMs + 8000L) } < 12 ->
                     "后半段双眼灰度图不足"
@@ -1507,7 +1507,7 @@ class StrabismusLabEngine(
             LabStage.NEAR_FIXATION -> Triple(
                 "看近光码 · ${config.nearDurationSec} 秒",
                 when {
-                    fullScreenPlan != null -> "保持 $distInt 厘米，一直看屏幕中央的蓝点，背景变化时不用跟随。"
+                    fullScreenPlan != null -> "台架保持 $distInt 厘米，对准中央蓝点。开始后请勿直视屏幕。"
                     fixedPlan?.dual == true -> "一直看中间的蓝色小点。上下白灯交替时，眼睛不要跟着移动。"
                     fixedPlan != null -> "一直看蓝色小点。白灯闪烁时，小点位置不变。"
                     config.codingScheme == LabCodingScheme.DARK -> "手机保持在眼前 $distInt 厘米，保持正视。"

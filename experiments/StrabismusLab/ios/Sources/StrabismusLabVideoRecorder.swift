@@ -132,7 +132,8 @@ final class StrabismusLabVideoRecorder {
     private var fixedRecording = false
     private var firstIssue: LabWriterIssue?
     private var writerBusyFrames = 0
-    private var replacements = 0
+    private var warmupRequested = false
+    private var warmupComplete = false
 
     private struct PendingFrame {
         let buffer: CVPixelBuffer
@@ -143,18 +144,18 @@ final class StrabismusLabVideoRecorder {
         let rightCandidates: [(Float, Float)]
         let telemetry: DatasetFrameTelemetry?
     }
-    private var pending: PendingFrame?
+    private var pending = LabPendingFrames<PendingFrame>()
     private var draining = false
 
-    func startSession(sessionId: String, directory: URL, highQualityDatasetMode: Bool = false, fixedNear: Bool = false) {
+    func startSession(sessionId: String, directory: URL, highQualityDatasetMode: Bool = false, fixedNear: Bool = false, fullScreen: Bool = false) {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent(filePrefix + "original.mp4")
         lock.lock()
         self.active = true
         self.sessionId = sessionId
         self.highQualityDatasetMode = highQualityDatasetMode
-        self.replacements = 0
-        self.pending = nil
+        self.pending = LabPendingFrames(fullScreen: fullScreen)
+        self.warmupRequested = false
         lock.unlock()
 
         queue.async { [weak self] in
@@ -172,13 +173,14 @@ final class StrabismusLabVideoRecorder {
             self.firstIssue = nil
             self.writerBusyFrames = 0
             self.fixedRecording = fixedNear
+            self.warmupComplete = false
         }
     }
 
     func cancelSession(removeDirectoryIfIncomplete: Bool = false) {
         lock.lock()
         active = false
-        pending = nil
+        _ = pending.takeAll()
         lock.unlock()
         queue.async { [weak self] in
             guard let self = self else { return }
@@ -201,6 +203,25 @@ final class StrabismusLabVideoRecorder {
         }
     }
 
+    /// 只在全屏对准阶段预建写入器与缩放管线。预览帧不写入文件、不占时间戳和索引。
+    func prepareFullScreen(_ buffer: CVPixelBuffer) {
+        lock.lock()
+        guard active, !warmupRequested else { lock.unlock(); return }
+        warmupRequested = true
+        let id = sessionId
+        lock.unlock()
+        queue.async { [weak self] in
+            guard let self, self.writer == nil else { return }
+            self.lock.lock()
+            let current = self.active && id == self.sessionId
+            self.lock.unlock()
+            guard current else { return }
+            let sample = PendingFrame(buffer: buffer, frameIndex: 0, timeMs: 0, sessionId: id,
+                                      leftCandidates: [], rightCandidates: [], telemetry: nil)
+            self.encodeFrame(sample, warmup: true)
+        }
+    }
+
     func appendFrame(
         _ buffer: CVPixelBuffer,
         frameIndex: Int32,
@@ -214,8 +235,7 @@ final class StrabismusLabVideoRecorder {
             lock.unlock()
             return
         }
-        if pending != nil { replacements += 1 }
-        pending = PendingFrame(
+        pending.append(PendingFrame(
             buffer: buffer,
             frameIndex: frameIndex,
             timeMs: timeMs,
@@ -223,7 +243,7 @@ final class StrabismusLabVideoRecorder {
             leftCandidates: leftCandidates,
             rightCandidates: rightCandidates,
             telemetry: telemetry
-        )
+        ))
         let shouldLaunch = !draining
         draining = true
         lock.unlock()
@@ -235,16 +255,15 @@ final class StrabismusLabVideoRecorder {
     private func drainPending() {
         while true {
             lock.lock()
-            guard let item = pending else {
+            guard let item = pending.pop() else {
                 draining = false
                 lock.unlock()
                 return
             }
-            pending = nil
             let stillActive = active && item.sessionId == sessionId
             lock.unlock()
             if stillActive {
-                encodeFrame(item)
+                autoreleasepool { encodeFrame(item) }
             }
         }
     }
@@ -255,7 +274,7 @@ final class StrabismusLabVideoRecorder {
         }
     }
 
-    private func encodeFrame(_ item: PendingFrame) {
+    private func encodeFrame(_ item: PendingFrame, warmup: Bool = false) {
         guard let url = outputURL else { return noteIssue("url", item) }
         let srcW = CVPixelBufferGetWidth(item.buffer)
         let srcH = CVPixelBufferGetHeight(item.buffer)
@@ -269,13 +288,13 @@ final class StrabismusLabVideoRecorder {
             videoWidth = max(2, Int((Double(srcW) * scale / 2.0).rounded()) * 2)
             videoHeight = max(2, Int((Double(srcH) * scale / 2.0).rounded()) * 2)
             guard setupWriter(url: url, width: videoWidth, height: videoHeight, item: item) else { return }
-            baseTimeMs = item.timeMs
             lastPtsMs = -1
         }
+        if !warmup && baseTimeMs < 0 { baseTimeMs = item.timeMs }
 
         guard let writer = writer, let input = input, let adaptor = adaptor,
               writer.status == .writing else { return noteIssue("state", item, self.writer?.error) }
-        guard input.isReadyForMoreMediaData else { writerBusyFrames += 1; return }
+        guard warmup || input.isReadyForMoreMediaData else { writerBusyFrames += 1; return }
 
         var ptsMs = max(0, item.timeMs - baseTimeMs)
         if ptsMs <= lastPtsMs { ptsMs = lastPtsMs + 1 }
@@ -291,6 +310,10 @@ final class StrabismusLabVideoRecorder {
         let sy = CGFloat(videoHeight) / CGFloat(srcH)
         let ciImg = CIImage(cvPixelBuffer: item.buffer).transformed(by: CGAffineTransform(scaleX: sx, y: sy))
         ciContext.render(ciImg, to: dst)
+        if warmup {
+            warmupComplete = true
+            return
+        }
 
         let pts = CMTime(value: ptsMs, timescale: 1000)
         if adaptor.append(dst, withPresentationTime: pts) {
@@ -376,8 +399,7 @@ final class StrabismusLabVideoRecorder {
     ) {
         lock.lock()
         active = false
-        let lastPending = pending
-        pending = nil
+        let lastPending = pending.takeAll()
         lock.unlock()
 
         queue.async { [weak self] in
@@ -385,9 +407,7 @@ final class StrabismusLabVideoRecorder {
                 DispatchQueue.main.async { completion(nil, 0, 0, 0) }
                 return
             }
-            if let lastPending = lastPending {
-                self.encodeFrame(lastPending)
-            }
+            for item in lastPending { self.encodeFrame(item) }
             guard let rawURL = self.outputURL, let w = self.writer, let inp = self.input else {
                 self.outputURL = nil
                 self.sessionDirectory = nil
@@ -496,9 +516,10 @@ final class StrabismusLabVideoRecorder {
     ) {
         lock.lock()
         active = false
-        let lastPending = pending
-        pending = nil
-        let replacedFrames = replacements
+        let lastPending = pending.takeAll()
+        let replacedFrames = pending.replacements
+        let capacity = pending.limit
+        let peak = pending.peak
         lock.unlock()
 
         var bgTask: UIBackgroundTaskIdentifier = .invalid
@@ -528,7 +549,10 @@ final class StrabismusLabVideoRecorder {
         queue.async { [self] in
             defer { endBg() }
             var status = initialStatus
-            if let lastPending = lastPending { self.encodeFrame(lastPending) }
+            for item in lastPending { self.encodeFrame(item) }
+            status.queueCapacity = capacity
+            status.queuePeak = peak
+            status.previewWarmup = self.warmupComplete
             status.writerIssue = self.firstIssue
             status.writerBusyFrames = self.writerBusyFrames
             status.queueReplacements = replacedFrames

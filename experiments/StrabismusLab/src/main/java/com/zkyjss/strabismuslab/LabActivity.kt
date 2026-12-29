@@ -128,10 +128,18 @@ class LabActivity : ComponentActivity() {
                     ActivityResultContracts.RequestPermission(),
                 ) { refreshCamera(ui.destination, ui.config.searchRadiusFraction) }
 
-                // 进入纯黑光学采集舞台时自动将屏幕亮度推至 100%，退出后恢复系统设置
-                DisposableEffect(ui.destination) {
+                // 全屏台架保留系统亮度，其余既有光源继续按原协议执行。
+                val screenSetting = remember(ui.workspace, ui.destination) {
+                    if (ui.workspace == LabWorkspace.FULL_SCREEN && ui.destination == LabDestination.CAPTURE) {
+                        val value = android.provider.Settings.System.getInt(
+                            contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, -1,
+                        )
+                        if (value in 0..255) value / 255.0 else -1.0
+                    } else 1.0
+                }
+                DisposableEffect(ui.destination, ui.workspace) {
                     val lp = window.attributes
-                    if (ui.destination == LabDestination.CAPTURE) {
+                    if (ui.destination == LabDestination.CAPTURE && ui.workspace != LabWorkspace.FULL_SCREEN) {
                         lp.screenBrightness = 1.0f
                         window.attributes = lp
                     } else {
@@ -215,7 +223,7 @@ class LabActivity : ComponentActivity() {
                         analyzing = ui.analyzing,
                         feedback = feedback,
                         onDisplayTick = {
-                            viewModel.onDisplayFrameTick(1.0).also { tick ->
+                            viewModel.onDisplayFrameTick(screenSetting).also { tick ->
                                 if (tick.requestExposureLock) camera.setExposureLocked(true)
                             }
                         },
@@ -229,7 +237,7 @@ class LabActivity : ComponentActivity() {
                             viewModel.skipStage()
                         },
                         onFinishEarly = {
-                            feedback.play(LabAndroidFeedback.Cue.TICK)
+                            if (ui.workspace != LabWorkspace.FULL_SCREEN) feedback.play(LabAndroidFeedback.Cue.TICK)
                             viewModel.finishEarlyAndAnalyze()
                         },
                         onCancel = {
@@ -585,7 +593,7 @@ private fun ConsoleScreen(
             }
             if (fullScreen) LabCard("全屏编码映光") {
                 Text("3×2 竖屏大区 · 每槽 3 区亮 / 3 区暗 · 64 槽 · 125 ms", style = LabType.body)
-                Text("全屏明暗交替，先显示 0.5 秒中灰。注视中央蓝点，采集后导出完整科研数据包。",
+                Text("仅供台架。大面积黑白交替，请勿直视或让儿童观看。沿用系统亮度，编码时静默。",
                     style = LabType.caption, color = LabColors.inkSecondary)
             }
             if (custom) LabCard("光码协议与光学参数") {
@@ -715,16 +723,18 @@ private fun CaptureStageScreen(
     var renderedMask by remember(live.stage, live.stageWaitingConfirm) { mutableIntStateOf(0) }
     val density = LocalDensity.current
 
-    // 阶段准备页与稳态自动开测语音播报
+    // 进入全屏倒计时即停止提示。延迟引导不得在编码阶段重新触发。
+    LaunchedEffect(fullScreen, live.countdownSec > 0) {
+        if (fullScreen && live.countdownSec > 0) feedback.stopSpeech()
+    }
     LaunchedEffect(live.stage, live.stageWaitingConfirm) {
         if (live.stageWaitingConfirm && live.stageBriefingBody.isNotBlank()) {
             feedback.play(LabAndroidFeedback.Cue.PHASE)
             feedback.speak(if (bench) "台架就绪，请确认后开始" else live.stageBriefingBody)
-        } else if (!live.stageWaitingConfirm && live.stage != LabStage.IDLE && live.stage != LabStage.COMPLETED) {
+        } else if (!fullScreen && !live.stageWaitingConfirm && live.stage != LabStage.IDLE && live.stage != LabStage.COMPLETED) {
             feedback.play(LabAndroidFeedback.Cue.START)
             if (!bench) when (live.stage) {
                 LabStage.NEAR_FIXATION -> feedback.speak(when {
-                    fullScreen -> "继续看中央蓝点"
                     config.codingScheme == LabCodingScheme.DARK -> "保持正视"
                     else -> "开始看近，盯住灯中央的小点"
                 })
@@ -736,7 +746,7 @@ private fun CaptureStageScreen(
         }
     }
     // 等待稳定时才播报位置提示，避免在有效采集中因眨眼打断。
-    val distanceHint = if (!bench && live.stageWaitingConfirm && !live.readyForCapture) live.readinessMessage else null
+    val distanceHint = if (!bench && live.stageWaitingConfirm && live.countdownSec == 0 && !live.readyForCapture) live.readinessMessage else null
     LaunchedEffect(distanceHint, live.stage) {
         if (distanceHint == null) return@LaunchedEffect
         kotlinx.coroutines.delay(3500)
@@ -747,12 +757,12 @@ private fun CaptureStageScreen(
     }
     // 倒计时 3-2-1 节拍音
     LaunchedEffect(live.stage, live.warning) {
-        if (!bench && !live.stageWaitingConfirm && config.codingScheme.usesTemporalCode) {
+        if (!fullScreen && !bench && !live.stageWaitingConfirm && config.codingScheme.usesTemporalCode) {
             live.warning?.let { feedback.speak(it, interrupt = false) }
         }
     }
     LaunchedEffect(live.remainingSec, live.stageWaitingConfirm) {
-        if (!live.stageWaitingConfirm && live.remainingSec in 1..3) {
+        if (!fullScreen && !live.stageWaitingConfirm && live.remainingSec in 1..3) {
             feedback.play(LabAndroidFeedback.Cue.COUNT)
         }
     }
@@ -939,7 +949,7 @@ private fun CaptureStageScreen(
             } else if (live.stageWaitingConfirm) {
                 val instruction = when {
                     bench -> "单灯测试 · 8 秒"
-                    fullScreen -> "看中央蓝点"
+                    fullScreen -> "台架对准中央蓝点"
                     live.stage == LabStage.COVER_TEST -> "看两灯之间的小蓝点"
                     live.stage == LabStage.FAR_FIXATION -> "越过手机，看 6 米外的目标"
                     live.stage == LabStage.PURSUIT -> "跟随橙点移动"
@@ -951,7 +961,7 @@ private fun CaptureStageScreen(
                 val detail = when {
                     bench -> "确认手机已固定，再开始记录。"
                     live.retryAvailable -> "还能再试一次 · ${live.stageBriefingBody}"
-                    fullScreen -> "倒计时 5 秒后，背景明暗交替 8 秒。可以正常眨眼。"
+                    fullScreen -> "倒计时 5 秒后，背景明暗交替 8 秒。请勿直视。"
                     live.stage == LabStage.COVER_TEST -> "先睁开双眼，听到口令再遮眼。"
                     fixed && fixedDual == true -> "白灯上下交替，视线留在中间。可以正常眨眼。"
                     live.stage == LabStage.NEAR_FIXATION && !isDarkControl -> "灯闪时继续看这个点，可以正常眨眼。"
@@ -1053,7 +1063,7 @@ private fun CaptureStageScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (live.stageWaitingConfirm) {
+                if (live.stageWaitingConfirm && live.countdownSec == 0) {
                     androidx.compose.material3.TextButton(onClick = {
                         feedback.speak(if (bench) "台架就绪，请确认后开始" else live.stageBriefingBody)
                     }) { Text("重播", style = LabType.caption, color = LabColors.inkSecondary) }

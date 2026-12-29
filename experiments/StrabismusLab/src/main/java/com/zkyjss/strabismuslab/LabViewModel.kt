@@ -33,7 +33,7 @@ enum class LabWorkspace(val title: String, val detail: String) {
     INTERNAL("内部采集", "近距 8 秒 · 编码、常亮与暗场"),
     BENCH("台架实验", "单灯时序与曝光核验"),
     CLINICAL("临床采集", "流程试运行 · 看近与看远，遮盖可选"),
-    FULL_SCREEN("全屏编码实验", "3×2 区块 · 33 cm · 8 秒"),
+    FULL_SCREEN("全屏编码实验", "台架 · 3×2 区块 · 33 cm · 8 秒"),
     CUSTOM("自定义协议", "光学参数与阶段设置");
 
     fun preset(base: LabProtocolConfig): LabProtocolConfig {

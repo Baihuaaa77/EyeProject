@@ -57,7 +57,7 @@ struct LabHome: View {
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 5) {
                             Text("全屏编码实验").font(LabFont.section)
-                            Text("3×2 区块 · 33 cm · 8 秒 · 仅科研验证")
+                            Text("3×2 区块 · 33 cm · 8 秒 · 仅供台架")
                                 .font(LabFont.body).foregroundColor(LabPalette.inkSecondary)
                         }
                         Spacer()
@@ -180,7 +180,7 @@ struct ClinicalSetup: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if !store.cameraAuthorized { LabCameraNotice() }
-                    Text(store.fullScreenCoded ? "竖放手机，保持 33 ± 3 cm，注视中央蓝点。对准后点击开始，倒计时 5 秒后背景会明暗交替，如有不适可随时点右上角结束。" :
+                    Text(store.fullScreenCoded ? "仅供台架。大面积黑白交替，请勿直视或让儿童观看。竖屏固定在 33 ± 3 cm，沿用系统亮度。倒计时 5 秒后静默编码。" :
                          store.quickNear ? "竖放手机，双眼距屏幕约 33 cm。进入对准后，位置稳定就会自动开始。" :
                          "手机全程距眼睛 33 cm。请先在 6 m 处布置远距视标。")
                         .font(LabFont.body).foregroundColor(LabPalette.inkSecondary)

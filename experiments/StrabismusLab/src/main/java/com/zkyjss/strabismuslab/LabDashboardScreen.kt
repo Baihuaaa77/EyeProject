@@ -260,6 +260,9 @@ private fun OverviewTab(report: LabSessionReport) {
             LabCard("全屏编码记录") {
                 AuditRow("采集条件", "${report.config.targetDistanceCm.toInt()} cm · ${report.config.glassesState}")
                 AuditRow("有效帧 / 归档帧", "${report.validFrames} / ${report.totalFrames}")
+                report.fullScreenTimings.forEach { timing ->
+                    AuditRow("第 ${timing.attempt} 次", timing.summary)
+                }
                 AuditRow("显示回调", "${report.displayEvents.size} 次")
                 AuditRow("采集丢帧", report.auditMeta.droppedFramesCount.toString())
                 AuditRow("曝光实测帧", "${report.frames.count { it.exposureSource == "CAMERA2_CAPTURE_RESULT" }} / ${report.totalFrames}")

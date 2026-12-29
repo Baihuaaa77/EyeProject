@@ -48,3 +48,38 @@ fun defaultFullScreenTileMasks(): List<Int> = listOf(
     14, 41, 22, 14, 19, 56, 26, 52, 37, 56, 28, 38, 50, 11, 35, 37,
     22, 7, 44, 42, 11, 49, 7, 26, 52, 25, 13, 38, 21, 25, 49, 41,
 )
+
+/** 单次尝试独立核算。回调反映软件更新，不代表屏幕的实际出光时刻。 */
+data class LabScreenTiming(
+    val attempt: Int,
+    val totalChips: Int,
+    val missing: List<Int>,
+    val longestGapMs: Long,
+    val callbacks: Int,
+) {
+    val covered: Int get() = totalChips - missing.size
+    val summary: String get() = buildString {
+        append("$covered/$totalChips 槽")
+        if (missing.isNotEmpty()) {
+            append(" · 缺 " + missing.take(5).joinToString("、"))
+            if (missing.size > 5) append("…")
+        }
+        if (callbacks >= 2) append(" · 最长间隔 $longestGapMs ms")
+    }
+}
+
+internal fun LabFullScreenPlan.timing(attempt: Int, events: List<LabDisplayEvent>): LabScreenTiming {
+    val seen = BooleanArray(chips)
+    var gap = 0.0
+    var previous: Double? = null
+    var count = 0
+    for (event in events) {
+        if (event.screenPatternProtocol != protocolId) continue
+        previous?.let { gap = maxOf(gap, event.hostTimeSec - it) }
+        previous = event.hostTimeSec
+        count++
+        val chip = event.chip
+        if (chip in seen.indices && event.screenPatternMask == mask(chip)) seen[chip] = true
+    }
+    return LabScreenTiming(attempt, chips, seen.indices.filterNot { seen[it] }, (gap * 1000 + .5).toLong(), count)
+}

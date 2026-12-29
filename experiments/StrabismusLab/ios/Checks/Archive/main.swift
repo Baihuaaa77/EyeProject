@@ -61,5 +61,22 @@ func verifyArchive() throws {
     noVideo.finished = true
     precondition(noVideo.saved)
 }
+func verifyVideoQueue() {
+    var legacy = LabPendingFrames<Int>()
+    legacy.append(1)
+    legacy.append(2)
+    precondition(legacy.replacements == 1 && legacy.pop() == 2)
+    var burst = LabPendingFrames<Int>(fullScreen: true)
+    for i in 1...4 { burst.append(i) }
+    precondition(burst.peak == 4 && burst.replacements == 0)
+    precondition(burst.pop() == 1)
+    burst.append(5)
+    precondition(burst.takeAll() == [2, 3, 4, 5])
+    precondition(burst.pop() == nil)
+    for i in 6...11 { burst.append(i) }
+    precondition(burst.replacements == 2 && burst.peak == 4)
+    precondition(burst.takeAll() == [8, 9, 10, 11])
+}
+verifyVideoQueue()
 try verifyArchive()
 print("眼区帧序、归档完整性与防覆盖检查通过")

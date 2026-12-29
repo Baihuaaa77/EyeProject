@@ -23,6 +23,36 @@ struct LabWriterIssue: Codable {
     }
 }
 
+/// 调用者持有录像锁。显式限制相机缓冲区占用，溢出时保留最新帧并如实统计。
+struct LabPendingFrames<Element> {
+    let limit: Int
+    private var items: [Element] = []
+    private(set) var peak = 0
+    private(set) var replacements = 0
+
+    init(fullScreen: Bool = false) {
+        limit = fullScreen ? 4 : 1
+        items.reserveCapacity(limit)
+    }
+
+    mutating func append(_ item: Element) {
+        if items.count == limit {
+            items.removeFirst()
+            replacements += 1
+        }
+        items.append(item)
+        peak = max(peak, items.count)
+    }
+
+    mutating func pop() -> Element? { items.isEmpty ? nil : items.removeFirst() }
+
+    mutating func takeAll() -> [Element] {
+        let result = items
+        items.removeAll(keepingCapacity: true)
+        return result
+    }
+}
+
 /// 报告、眼区、帧表、原片、叠加片各自落盘。读历史时不以文件存在代替写入完成。
 struct LabCaptureStatus: Codable {
     var requested: Bool
@@ -41,6 +71,9 @@ struct LabCaptureStatus: Codable {
     var writerIssue: LabWriterIssue?
     var writerBusyFrames: Int?
     var queueReplacements: Int?
+    var queueCapacity: Int?
+    var queuePeak: Int?
+    var previewWarmup: Bool?
     var fullIndex: Bool { indexComplete && indexedFrames > 0 && engineFrames == indexedFrames }
 
     var saved: Bool {

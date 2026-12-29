@@ -451,6 +451,18 @@ data class LabSessionReport(
         return if (frames.any { it.stage == LabStage.NEAR_FIXATION && it.timestampMs >= start }) 1 shl (index - 1) else 0
     }
     private val fullScreen: Boolean get() = config.stimulusLayout == LabStimulusLayout.FULL_SCREEN_CODED
+    /** 只从已归档回调重算，旧会话也能显示首轮和重试各自缺失的槽。 */
+    val fullScreenTimings: List<LabScreenTiming> get() {
+        if (!fullScreen) return emptyList()
+        val plan = LabFullScreenPlan()
+        return attempts.filter { it.stage == LabStage.NEAR_FIXATION }.map { trial ->
+            val events = displayEvents.filter {
+                it.stage == trial.stage && it.hostTimeSec >= trial.startMs / 1000.0 && it.hostTimeSec <= trial.endMs / 1000.0
+            }
+            plan.timing(trial.number, events.map { it.toDisplayEvent() })
+        }
+    }
+
     val captureComplete: Boolean get() = sessionStatus == LabSessionStatus.COMPLETED &&
         (if (fullScreen) attempts.lastOrNull { it.stage == LabStage.NEAR_FIXATION }?.accepted == true
          else !config.includeNear || nearMetrics != null) && (!config.includeFar || farMetrics != null) &&

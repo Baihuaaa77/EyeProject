@@ -1,5 +1,6 @@
 import EyeScreening
 import SwiftUI
+import UIKit
 
 /// 采集画布按行读取 KMP 给出的屏幕掩码。
 enum LabScreenTiles {
@@ -18,7 +19,6 @@ struct LabCaptureTarget: View {
     let intensity: Float
     let lowerLamp: Bool
     var fixedDual: Bool? = nil
-    var screenPatternMask: Int32 = 0
 
     private var diameter: CGFloat { CGFloat(min(220, max(28, config.stimulusDiameterMm * 6.05))) }
     private var gap: CGFloat { 40 * 6.05 }
@@ -27,9 +27,7 @@ struct LabCaptureTarget: View {
     private var dark: Bool { !cover && config.codingScheme == .dark }
 
     var body: some View {
-        if near && config.stimulusLayout == .fullScreenCoded {
-            fullScreenCodedTarget
-        } else if near, let dual = fixedDual {
+        if near, let dual = fixedDual {
             // 无论单双灯，固视靶始终位于两灯中点，且与遮盖环节同形同位。
             let fix = CGFloat(config.fixationDotDiameterMm * 6.05)
             let middle = (diameter + gap) / 2
@@ -72,38 +70,98 @@ struct LabCaptureTarget: View {
         }
     }
 
-    /// 对准、缓冲和采集中共用一个固视点。掩码为零时不显示任何编码块。
-    private var fullScreenCodedTarget: some View {
-        GeometryReader { proxy in
-            let tileWidth = max(1, proxy.size.width / CGFloat(LabScreenTiles.columns))
-            let tileHeight = max(1, proxy.size.height / CGFloat(LabScreenTiles.rows))
-            ZStack {
-                if screenPatternMask == 0 {
-                    LabPalette.stimulusMidGray
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(0..<LabScreenTiles.rows, id: \.self) { row in
-                            HStack(spacing: 0) {
-                                ForEach(0..<LabScreenTiles.columns, id: \.self) { column in
-                                    let on = LabScreenTiles.isOn(screenPatternMask, row: row, column: column)
-                                    (on ? LabPalette.stimulusWhite : LabPalette.stimulusBlack)
-                                        .frame(width: tileWidth, height: tileHeight)
-                                }
-                            }
-                        }
-                    }
-                }
-                Circle().fill(LabPalette.stimulusBlack).frame(width: 30, height: 30)
-                Circle().stroke(LabPalette.inkPrimary.opacity(0.72), lineWidth: 1.5)
-                    .frame(width: 30, height: 30)
-                Circle().fill(LabPalette.accent).frame(width: 12, height: 12)
-            }
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .background(LabPalette.stimulusBlack)
+}
+
+/// 仅绑定一次屏幕时钟，避免相机状态触发整个 SwiftUI 舞台重绘。回调不等于出光测量。
+struct LabScreenCanvas: UIViewRepresentable {
+    let tick: @MainActor () -> Int32
+
+    func makeUIView(context: Context) -> LabScreenView {
+        let view = LabScreenView(frame: .zero)
+        view.tick = tick
+        return view
+    }
+
+    func updateUIView(_ view: LabScreenView, context: Context) { view.tick = tick }
+
+    static func dismantleUIView(_ view: LabScreenView, coordinator: ()) {
+        view.stop()
+        view.tick = nil
+    }
+}
+
+final class LabScreenView: UIView {
+    var tick: (@MainActor () -> Int32)?
+    private var link: CADisplayLink?
+    private var mask: Int32 = -1
+    private let panels = (0..<(LabScreenTiles.rows * LabScreenTiles.columns)).map { _ in CALayer() }
+    private let gray = UIColor(LabPalette.stimulusMidGray).cgColor
+    private let on = UIColor(LabPalette.stimulusWhite).cgColor
+    private let off = UIColor(LabPalette.stimulusBlack).cgColor
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isOpaque = true
+        layer.backgroundColor = gray
+        panels.forEach { layer.addSublayer($0) }
+        show(0)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let scale = window?.screen.scale ?? contentScaleFactor
+        let width = bounds.width * scale / CGFloat(LabScreenTiles.columns)
+        let height = bounds.height * scale / CGFloat(LabScreenTiles.rows)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (index, panel) in panels.enumerated() {
+            let col = CGFloat(index % LabScreenTiles.columns)
+            let row = CGFloat(index / LabScreenTiles.columns)
+            let x = (col * width).rounded(), y = (row * height).rounded()
+            panel.frame = CGRect(x: x / scale, y: y / scale,
+                width: (((col + 1) * width).rounded() - x) / scale,
+                height: (((row + 1) * height).rounded() - y) / scale)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .transaction { $0.animation = nil }
-        .accessibilityHidden(true)
+        CATransaction.commit()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        stop()
+        guard window != nil else { return }
+        let clock = CADisplayLink(target: self, selector: #selector(refresh))
+        clock.preferredFramesPerSecond = 60
+        clock.add(to: .main, forMode: .common)
+        link = clock
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        show(0)
+    }
+
+    @objc private func refresh() {
+        guard window != nil, !bounds.isEmpty, UIApplication.shared.applicationState == .active else {
+            show(0)
+            return
+        }
+        show(tick?() ?? 0)
+    }
+
+    private func show(_ next: Int32) {
+        guard mask != next else { return }
+        mask = next
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (index, panel) in panels.enumerated() {
+            let bright = LabScreenTiles.isOn(next, row: index / LabScreenTiles.columns, column: index % LabScreenTiles.columns)
+            panel.backgroundColor = next == 0 ? gray : (bright ? on : off)
+        }
+        CATransaction.commit()
     }
 }
 
