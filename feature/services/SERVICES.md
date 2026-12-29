@@ -33,6 +33,8 @@
 - 眼位的距离越界只重测当前段。恢复后自动开始。反光分析在后台运行，缺失证据不强制重做，遮盖动作等待 15 秒超时则按已采集证据结算。达不到验真要求的段不参与分级，五项正常时显示健康。
 - 报告查 `ResultReport.kt`，分项读数与排序查 `ResultReadings.kt`。沿用 `Evidence.components` 的分眼、分方向判断，眼位统一用棱镜度（Δ）。展示查 `ReportComponents.kt` 和 `ResultReportView.swift`。查漏存、重测覆盖时看 `ScreeningPersistence` 和各引擎保存回调。历史记录由 `LocalRecordCatalog` 读取，保留原结论。
 
+三项结果页在无法分级时统一显示「本次数据不足」，已测单项和缺测原因由共享引擎提供。移近记录的每轮数值与单位保存在 `readings[].rounds`，按测量顺序显示，窄屏按整轮换行。旧版导出仍用 `value`，缺少 `rounds` 时按普通读数渲染。
+
 ## 验证
 
 在目标版本的工作树根目录按改动选择，改 Kotlin 先做编译检查。

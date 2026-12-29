@@ -1,0 +1,25 @@
+name: 游戏版 iOS 排队监测
+on:
+  push:
+    branches: [feat/gamified-screenings]
+
+# 只监听受信任的游戏版推送。独立运行，主流程没分到机器时仍能请求重跑。
+permissions:
+  contents: read
+  checks: read
+  actions: write
+concurrency:
+  group: game-ios-queue-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 29
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ios
+      - run: python3 scripts/ios/watch_game_ios.py
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -48,6 +48,7 @@ private fun List<Evidence>.missingEyePosition(): Boolean =
     any { it.key == "riskConfidence" && it.status == EvidenceStatus.UNAVAILABLE }
 
 object ResultReports {
+    private const val INCOMPLETE_TITLE = "本次数据不足"
     const val FOOTNOTE = "手机初筛结果仅供参考，不能代替医院检查。"
 
     private fun mood(level: ScreeningRiskLevel) = when (level) {
@@ -86,7 +87,7 @@ object ResultReports {
             ScreeningRiskLevel.UNCERTAIN -> "干眼评估：低风险"
             ScreeningRiskLevel.MEDIUM -> "干眼评估：中风险"
             ScreeningRiskLevel.HIGH -> "干眼评估：高风险"
-            ScreeningRiskLevel.UNKNOWN -> "这次无法评估干眼风险"
+            ScreeningRiskLevel.UNKNOWN -> INCOMPLETE_TITLE
         }
         val fps = f["analysis_fps"]
         val rate = report.blinkRatePerMin
@@ -164,7 +165,7 @@ object ResultReports {
         return ResultReport(
             kind = "DRY_EYE", level = level,
             badge = if (level == ScreeningRiskLevel.UNKNOWN) "需要重测" else level.label,
-            title = if (state.afterRest) "休息后复测：$title" else title,
+            title = if (state.afterRest && report.valid) "休息后复测：$title" else title,
             advice = advice, mood = mood(level), metrics = metrics, evidence = report.evidence,
             problems = if (report.valid) emptyList() else report.validityReasons,
             sections = sections, version = DryEyeAssessment.VERSION, qualityNotes = report.qualityNotes,
@@ -186,9 +187,7 @@ object ResultReports {
         fun status(key: String) = s.evidence.firstOrNull { it.key == key }?.status ?: EvidenceStatus.UNAVAILABLE
         val badge = if (!valid) "需要重测" else level.label
         val title = when {
-            noObservation -> "这次没能看清眼位"
-            strabismus && !valid -> "本次数据不足"
-            !valid -> "数据不足，暂时无法判断"
+            !valid -> INCOMPLETE_TITLE
             strabismus -> when (level) {
                 ScreeningRiskLevel.LOW -> "眼位评估：健康"
                 ScreeningRiskLevel.UNCERTAIN -> "斜视评估：低风险"
@@ -365,6 +364,7 @@ internal fun ResultReport.toRecordObject(): RecordObject = RecordObject().apply 
     highlight?.let { h -> put("highlight", RecordObject().apply { put("label", h.label); put("value", h.value); put("note", h.note) }) }
     put("readings", RecordArray(readings.map { item -> RecordObject().apply {
         put("label", item.label); put("value", item.value); put("status", item.status.name); put("verdict", item.verdict)
+        if (item.rounds.isNotEmpty()) put("rounds", RecordArray(item.rounds))
     } }))
     put("userSections", userSections.asRecordSections())
     put("sections", sections.asRecordSections())

@@ -33,6 +33,8 @@ Android 用 Compose，iOS 用 SwiftUI。干眼、老视、眼位（斜视）、�
 
 ## 验证
 
+游戏版提交与交付先看[游戏版云编译与交付](docs/iOS适配与双端构建.md#游戏版云编译与交付)。推送后先取与提交一致的真机 IPA，继续跟进双端回归。
+
 在目标工作树根目录按改动范围串行运行。Android 用 JDK 17、NDK 27.3.13750724 和 CMake 3.22.1。完整打包和平台限制见[构建约定](build-logic/CONVENTIONS.md)与 [iOS 指南](docs/iOS适配与双端构建.md)。
 
 ```powershell

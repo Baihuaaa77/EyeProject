@@ -83,6 +83,7 @@ struct ReportModel {
     struct Reading: Identifiable {
         let id: Int
         let label: String, value: String, status: String, verdict: String, note: String
+        let rounds: [String]
     }
     struct Row: Identifiable { let id: Int; let label: String; let value: String }
     struct Section: Identifiable { let id: Int; let title: String; let rows: [Row] }
@@ -113,7 +114,7 @@ struct ReportModel {
                   let value = item["value"] as? String, !value.isEmpty,
                   let verdict = item["verdict"] as? String, !verdict.isEmpty else { return nil }
             return Reading(id: index, label: label, value: value, status: item["status"] as? String ?? "UNAVAILABLE",
-                           verdict: verdict, note: item["note"] as? String ?? "")
+                           verdict: verdict, note: item["note"] as? String ?? "", rounds: item["rounds"] as? [String] ?? [])
         }
         // 仅缺少新字段的旧记录回退。显式空数组表示本次没有适合用户查看的明细。
         let sections = (d["userSections"] ?? d["sections"]) as? [[String: Any]] ?? []
@@ -211,24 +212,44 @@ private struct ReadingRow: View {
             .background(tone.1, in: EyeStyle.chipShape)
     }
 
+    private var roundValues: some View {
+        ForEach(item.rounds.indices, id: \.self) { index in
+            Text(item.rounds[index].replacingOccurrences(of: " ", with: "\u{00a0}"))
+                .font(EyeStyle.subtitle).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    Text(item.label).fixedSize()
+            if !item.rounds.isEmpty {
+                HStack(spacing: 8) {
+                    Text(item.label).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
-                    value.fixedSize()
                     verdict.fixedSize()
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(item.label)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) {
-                            value.fixedSize()
-                            Spacer(minLength: 0)
-                            verdict.fixedSize()
+                // 窄屏和大字号按整轮换行，单位不能单独落到下一行。
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) { roundValues }.fixedSize()
+                    VStack(alignment: .leading, spacing: 4) { roundValues }
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        Text(item.label).fixedSize()
+                        Spacer(minLength: 0)
+                        value.fixedSize()
+                        verdict.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.label)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) {
+                                value.fixedSize()
+                                Spacer(minLength: 0)
+                                verdict.fixedSize()
+                            }
+                            VStack(alignment: .leading, spacing: 6) { value; verdict }
                         }
-                        VStack(alignment: .leading, spacing: 6) { value; verdict }
                     }
                 }
             }

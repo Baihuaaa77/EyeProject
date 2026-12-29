@@ -1,9 +1,15 @@
 name: 游戏版 iOS 真机包（Intel 备用）
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/gamified-screenings]
-    paths: [.github/workflows/game-ipa-intel.yml]
+    inputs:
+      expected_sha:
+        description: 自动备用任务指定提交，手动运行可留空
+        type: string
+        required: false
+
+concurrency:
+  group: game-ipa-intel-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -11,7 +17,7 @@ permissions:
 jobs:
   device:
     # 仅交叉编译真机版本。ARM64 模拟器回归仍由双端验证流程独立运行。
-    if: github.ref == 'refs/heads/feat/gamified-screenings'
+    if: github.ref == 'refs/heads/feat/gamified-screenings' && (!inputs.expected_sha || inputs.expected_sha == github.sha)
     runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
@@ -24,7 +30,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - uses: ruby/setup-ruby@v1
         with: {ruby-version: "3.3", working-directory: iosApp, bundler-cache: true}
-      - run: brew install xcodegen
+      # Intel 上 Homebrew 会从源代码编译数分钟。优先用官方通用包，校验或运行失败则沿用 Homebrew。
+      - name: 准备 XcodeGen
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          if curl -fsSL --retry 2 --max-time 60 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip &&
+             echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c - &&
+             unzip -q xcodegen.zip && ./xcodegen/bin/xcodegen --version; then
+            echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          else
+            brew install xcodegen
+          fi
       - name: 生成游戏版未签名 IPA
         run: chmod +x gradlew && bash scripts/ios/unsigned-ipa.sh
       - uses: actions/upload-artifact@v4

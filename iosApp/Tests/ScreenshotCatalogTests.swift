@@ -403,6 +403,10 @@ final class ScreenshotCatalogTests: XCTestCase {
         XCTAssertFalse(partial.valid)
         XCTAssertEqual(partial.readings.first?.label, "右眼近视力")
         XCTAssertEqual(partial.problems, ["左眼移近测距中断"])
+        XCTAssertEqual(partial.readings.first?.rounds, [])
+        value["readings"] = [["label": "左眼移近记录", "value": "31.0、31.0 cm", "verdict": "已测得",
+                              "rounds": ["31.0 cm", "31.0 cm"]]]
+        XCTAssertEqual(ReportModel(value)?.readings.first?.rounds, ["31.0 cm", "31.0 cm"])
         value.removeValue(forKey: "userSections")
         XCTAssertEqual(ReportModel(value)?.userSections.first?.title, "旧版数据")
     }

@@ -11,6 +11,28 @@ python scripts/ios/check_project.py
 
 静态检查核对平台边界、主题、模型与工程文件。Windows 可跑 JVM 和安卓回归，Swift 编译、链接和模拟器测试需要 macOS。
 
+## 游戏版云编译与交付
+
+仅用于 `feat/gamified-screenings`。进入游戏工作树，先运行 `git status -sb` 和上面的本地检查。拿到用户的提交推送授权后，按任务范围提交，执行 `git push origin HEAD:refs/heads/feat/gamified-screenings`。核对 `git rev-parse HEAD` 和 `git ls-remote origin refs/heads/feat/gamified-screenings` 的完整 SHA。
+
+1. 找到该 SHA 的 [双端回归与 iOS 编译](../.github/workflows/verify-dual-platform.yml)。Android、共享 JVM 和 ARM Mac 同时启动。Mac 先构建并上传 `ios-unsigned-ipa-game`，再跑 iOS 共享算法、模拟器和页面回归。首次看见 IPA 即可下载，向用户注明回归状态，继续跟进所有检查。打包、上传或回归任一失败都要报告，不把有包等同于全部通过。
+2. [游戏版 iOS 排队监测](../.github/workflows/game-ios-queue.yml)仅监听游戏版 push。使用内置令牌读取检查记录、启动备用打包并请求单项重跑。排队约 3 分钟仍无步骤启动时，自动派发 [Intel 备用流程](../.github/workflows/game-ipa-intel.yml)，传入 `expected_sha`。已有同提交在跑或成功的备用任务时不重复派发。ARM 如果稍后拿到机器，两台 Mac 可能并行。Intel 仅生成真机包，模拟器验证仍看 ARM。
+3. 若 ARM 没执行过步骤且检查注释明确显示容量不足或未分配 runner，监测会在主流程结束后仅重跑一次 iOS 任务。代码错误、依赖错误、测试失败、人工取消或已有新提交均不盲重试。监测最多等 26 分钟。重跑不会再次触发监测。改 iOS 任务名时同步 [监测脚本](../scripts/ios/watch_game_ios.py) 的 `IOS_JOB`，用 `python -B scripts/ios/test_watch_game_ios.py` 验证。
+4. 监测超时、权限不足或手动运行主流程时，先按 SHA 查已有任务和制品。确需补包时手动派发 Intel 工作流，指定游戏版分支及完整 SHA。检查日志后再决定是否只重跑失败的 iOS 任务。无需空提交，也不要把密钥写入仓库。
+5. 从先成功的同 SHA 任务下载 IPA。核对工作流 `head_sha`、制品摘要（若提供）、ZIP 完整性、`Payload/EyeProject.app/Info.plist` 的 `com.zkyjss.eyeproject.ios.game`、`iPhoneOS` 和主程序 arm64。IPA 未签名。Android 优先使用本地 `:app:assembleDebug` 的 APK，核对 `com.zkyjss.eyeproject.game`、签名和上一版证书。按短 SHA 放入本树 `build/deliveries/EyeProject-Game-<短SHA>/`，记录取包来源和所有回归结果。
+
+有 GitHub CLI 时可在 PowerShell 中按以下方式查找和下载。没有 CLI 时可用 GitHub 连接器或已认证的 REST API，检查同样的字段。备用流程与主流程的制品同名，下载前先核对运行 ID。
+
+```powershell
+$sha = git rev-parse HEAD
+gh run list --commit $sha --json databaseId,workflowName,headSha,status,conclusion
+# 将本次产生 IPA 的运行 ID 填入 $runId。主流程仍在运行时也可查询已上传的制品。
+gh api "repos/{owner}/{repo}/actions/runs/$runId/artifacts" --jq '.artifacts[] | [.name,.digest,.expired]'
+gh run download $runId --name ios-unsigned-ipa-game --dir "build/ipa-$runId"
+# 仅在自动备用未启动且确需补包时执行下一条命令
+gh workflow run game-ipa-intel.yml --ref feat/gamified-screenings -f expected_sha=$sha
+```
+
 ## macOS 与 CI
 
 使用 [verify-dual-platform.yml](../.github/workflows/verify-dual-platform.yml) 中的工具链。在已安装 JDK、Xcode、iPhone 模拟器、Ruby、Bundler 和 XcodeGen 的 Mac 上从仓库根执行。

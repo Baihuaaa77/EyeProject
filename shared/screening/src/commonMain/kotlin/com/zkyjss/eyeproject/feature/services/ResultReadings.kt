@@ -8,6 +8,8 @@ data class ResultReading(
     val value: String,
     val status: EvidenceStatus,
     val verdict: String,
+    /** 按测量顺序排列，每轮连同单位独立排版，value 保留给旧版和纯文本导出。 */
+    val rounds: List<String> = emptyList(),
 )
 
 private fun reading(label: String, value: String?, status: EvidenceStatus?, abnormal: String): ResultReading {
@@ -169,9 +171,12 @@ internal fun ScreeningState.partialNearReadings(path: PresbyopiaPath): List<Resu
     if (path.standardAmplitude) {
         for (eye in PresbyopiaProtocol.PUSH_EYES) {
             val points = nearPoints.filter { it.eye == eye && it.distanceCm.isFinite() && it.distanceCm > 0f }
-            if (points.isNotEmpty()) record(eye.label + "移近记录", points.joinToString("、") {
+            if (points.isEmpty()) continue
+            val values = points.map {
                 (if (it.censored) "≤ " else "") + decimalString(it.distanceCm.toDouble(), 1)
-            } + " cm")
+            }
+            add(ResultReading(eye.label + "移近记录", values.joinToString("、") + " cm",
+                EvidenceStatus.UNCERTAIN, "已测得", rounds = values.map { "$it cm" }))
         }
         if (features["flipper_completed"] == 1.0) features["flipper_cycles_per_min"]?.let {
             record("远近切换", "${it.toInt()} 个完整循环")

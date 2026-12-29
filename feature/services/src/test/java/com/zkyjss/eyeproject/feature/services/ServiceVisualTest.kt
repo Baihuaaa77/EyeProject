@@ -1108,6 +1108,38 @@ class ServiceVisualTest {
         compose.onNodeWithText("3D", substring = true).assertDoesNotExist()
     }
 
+    @Test
+    @Config(qualifiers = "zh-rCN-w320dp-h960dp-mdpi")
+    fun pushRoundsKeepTheUnitOnTheSameLineWithLargeText() {
+        val state = ScreeningState(step = ScreeningStep.RESULT, presbyopiaPath = PresbyopiaPath.A1,
+            riskLevel = ScreeningRiskLevel.UNKNOWN, findings = listOf("单眼移近：测距中断，已跳过移近"),
+            nearPoints = listOf(29f, 30f, 28f).map { NearPoint(it, eye = VisionEye.RIGHT) })
+        val report = checkNotNull(ResultReports.screening(state))
+        compose.setContent {
+            EyeProjectTheme {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.4f)) {
+                    Column(Modifier.fillMaxSize().background(LocalEyeColors.current.appBackground)
+                        .verticalScroll(rememberScrollState()).padding(20.dp)) {
+                        ResultReportView(report, onExport = null, actions = {})
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("本次数据不足").assertIsDisplayed()
+        capture("report-push-large-text")
+        for (text in listOf("29.0", "30.0", "28.0")) {
+            val node = compose.onNodeWithText("$text\u00a0cm", useUnmergedTree = true)
+            val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            node.assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {
+                it(results)
+            }
+            assertEquals(1, results.single().lineCount)
+            val layout = results.single()
+            assertEquals(layout.layoutInput.text.length, layout.getLineEnd(0, visibleEnd = true))
+            assertTrue(!layout.isLineEllipsized(0) && layout.getLineRight(0) <= layout.size.width)
+        }
+    }
+
     @Test fun colorReportWorksOnNarrowScreensWithLargeText() {
         // 色觉分组及错读判断由共享核心测试覆盖，这里验证两个屏幕尺寸下的读数布局。
         val report = ResultReport(

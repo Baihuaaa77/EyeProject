@@ -19,6 +19,7 @@ jobs:
         with: {distribution: temurin, java-version: "17"}
       - uses: gradle/actions/setup-gradle@v4
       - run: python3 scripts/ios/check_project.py
+      - run: python3 -B scripts/ios/test_watch_game_ios.py
       - run: chmod +x gradlew && ./gradlew -p shared :model:jvmTest :domain:jvmTest :screening:jvmTest :sync:jvmTest
   android:
     name: 安卓原有功能回归
@@ -53,9 +54,8 @@ jobs:
   ios:
     name: iOS 共用算法与模拟器测试（不需要签名）
     runs-on: macos-26
-    # 正常 11～17 分钟；模拟器偶发卡住时别空等 6 小时（Run 39 即卡在 xcodebuild test）
+    # 排队监测脚本通过上面的任务名定位本任务，改名时请同步 IOS_JOB。
     timeout-minutes: 60
-    needs: shared
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -66,11 +66,28 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with: {ruby-version: "3.3", working-directory: iosApp, bundler-cache: true}
       - run: brew install xcodegen
-      - run: chmod +x gradlew && ./gradlew -p shared :domain:iosSimulatorArm64Test :screening:iosSimulatorArm64Test
+      - run: chmod +x gradlew scripts/ios/*.sh
+      # 先交付同一提交的真机包，回归继续在本机运行。两次 Xcode 构建使用独立的 DerivedData。
+      - name: 优先编译游戏版未签名真机包
+        id: ios_ipa
+        continue-on-error: true
+        run: ./scripts/ios/unsigned-ipa.sh
+      - name: 上传真机 IPA
+        if: steps.ios_ipa.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned-ipa-game
+          path: iosApp/build/unsigned/EyeProject-Game-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
+      - name: iOS 共用算法回归
+        id: ios_shared
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: ./gradlew -p shared :domain:iosSimulatorArm64Test :screening:iosSimulatorArm64Test
       - name: iOS 模拟器与页面回归
         id: ios_verify
-        # 回归失败时仍尝试生成 unsigned IPA，便于在真机上复现并区分模拟器问题。
-        # 末尾汇总步骤会依据 outcome 重新让 job 失败，不会把回归失败伪装成成功。
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: ./scripts/ios/verify.sh
       - uses: actions/upload-artifact@v4
@@ -82,21 +99,10 @@ jobs:
             shared/screening/build/reports/tests/
             shared/domain/build/reports/tests/
             shared/screening/build/bin/iosSimulatorArm64/debugFramework/EyeScreening.framework/Headers/
-      - name: 生成未签名真机安装包（个人 Apple ID 免费签名安装用）
-        id: ios_ipa
-        continue-on-error: true
-        run: chmod +x scripts/ios/unsigned-ipa.sh && ./scripts/ios/unsigned-ipa.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ios-unsigned-ipa-game
-          path: iosApp/build/unsigned/EyeProject-Game-unsigned.ipa
-          if-no-files-found: warn
-          retention-days: 14
       - name: 汇总 iOS 验证状态
         if: always()
         run: |
-          if [[ "${{ steps.ios_verify.outcome }}" != "success" || "${{ steps.ios_ipa.outcome }}" != "success" ]]; then
+          if [[ "${{ steps.ios_shared.outcome }}" != "success" || "${{ steps.ios_verify.outcome }}" != "success" || "${{ steps.ios_ipa.outcome }}" != "success" ]]; then
             echo "iOS 验证或 unsigned IPA 构建失败，已保留可用日志和 artifact。"
             exit 1
           fi

@@ -223,7 +223,10 @@ class RuleRevisionTest {
         assertEquals(listOf("单眼移近：测距中断，已跳过移近"), result.findings)
         val report = checkNotNull(ResultReports.screening(state.copy(step = ScreeningStep.RESULT,
             riskLevel = result.riskLevel, features = result.features, findings = result.findings)))
-        assertTrue(report.readings.any { it.label == "右眼移近记录" && it.value.contains("23.5") })
+        val measured = report.readings.single { it.label == "右眼移近记录" }
+        assertEquals("23.5、17.9 cm", measured.value)
+        assertEquals(listOf("23.5 cm", "17.9 cm"), measured.rounds)
+        assertTrue("rounds" in report.toRecordObject().toString())
         assertTrue(report.readings.none { "调节能力" in it.label })
         for (key in listOf("amplitude_right_d", "amplitude_left_d", "amplitude_d", "near_point_cm", "add_d")) {
             assertNull(result.features[key])
@@ -420,12 +423,15 @@ class RuleRevisionTest {
         assertEquals("需要重测", view.dataStatus)
         assertTrue("35 厘米" in view.advice)
         assertEquals(dry.validityReasons, view.problems)
+        assertEquals("本次数据不足", view.title)
+        assertEquals(view.title, ResultReports.dryEye(DryEyeTestUiState(report = dry, afterRest = true))?.title)
 
         val reasons = listOf("多距离视力有效距离不足 2 个")
         val near = assertNotNull(ResultReports.screening(ScreeningState(step = ScreeningStep.RESULT,
             riskLevel = ScreeningRiskLevel.UNKNOWN, findings = reasons)))
         assertTrue("两个距离" in near.advice)
         assertEquals(reasons, near.problems)
+        assertEquals(view.title, near.title)
         assertTrue(near.sections.none { section -> section.rows.any { "未通过" in it.value } })
         assertEquals(null, near.highlight)
     }
@@ -435,7 +441,7 @@ class RuleRevisionTest {
         val result = ScreeningAssessmentModel.strabismus(state, emptyList(), 0, 0)
         val view = assertNotNull(ResultReports.screening(state.copy(riskLevel = result.riskLevel,
             findings = result.findings, features = result.features, evidence = result.evidence)))
-        assertEquals("这次没能看清眼位", view.title)
+        assertEquals("本次数据不足", view.title)
         assertTrue(view.readings.isEmpty())
         assertTrue(view.userSections.none { section -> section.rows.any { "低风险" in it.value } })
         assertTrue("重测" in view.dataStatus && "重新测试" in view.advice)

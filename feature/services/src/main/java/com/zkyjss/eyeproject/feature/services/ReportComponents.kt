@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -144,7 +145,30 @@ private fun ReadingPanel(readings: List<ResultReading>) {
                     EvidenceStatus.UNCERTAIN -> colors.warning to colors.warningSoft
                     EvidenceStatus.UNAVAILABLE -> colors.textSecondary to colors.neutralSoft
                 }
-                Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(vertical = 13.dp),
+                val badge: @Composable () -> Unit = {
+                    EyeText(item.verdict, style = typography.label, color = strong,
+                        modifier = Modifier.clip(EyeShapes.chip).background(soft).padding(horizontal = 10.dp, vertical = 4.dp))
+                }
+                val rowModifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(vertical = 13.dp)
+                if (item.rounds.isNotEmpty()) {
+                    Column(rowModifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            EyeText(item.label, Modifier.weight(1f), style = typography.body, color = colors.textPrimary)
+                            badge()
+                        }
+                        val values: @Composable () -> Unit = {
+                            item.rounds.forEach { value ->
+                                EyeText(value.replace(' ', '\u00a0'), if (compact) Modifier.fillMaxWidth() else Modifier,
+                                    style = typography.subtitle, color = colors.textPrimary)
+                            }
+                        }
+                        if (compact) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { values() }
+                        else FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) { values() }
+                    }
+                    return@forEach
+                }
+                Row(rowModifier,
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val valueColor = if (item.status == EvidenceStatus.ABNORMAL) strong else colors.textPrimary
                     if (compact) {
@@ -158,8 +182,7 @@ private fun ReadingPanel(readings: List<ResultReading>) {
                             textAlign = TextAlign.End)
                     }
                     Box(if (compact) Modifier else Modifier.weight(0.8f), contentAlignment = Alignment.CenterEnd) {
-                        EyeText(item.verdict, style = typography.label, color = strong,
-                            modifier = Modifier.clip(EyeShapes.chip).background(soft).padding(horizontal = 10.dp, vertical = 4.dp))
+                        badge()
                     }
                 }
             }

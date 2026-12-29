@@ -92,6 +92,8 @@ python scripts/ios/check_project.py
 git diff --check
 ```
 
+先看[游戏版云编译与交付](iOS适配与双端构建.md#游戏版云编译与交付)。主流程先上传 IPA，继续运行模拟器回归。推送触发的独立监测负责排队备用和容量重试，避免手工重复派发。分别记录出包和回归结果。
+
 用户的 iPhone 测试流程是推送游戏版提交到 `https://github.com/Baihuaaa77/EyeProject.git`，触发双端 unsigned-IPA workflow，下载新的 artifact，并以 artifact 对应的提交号进行真机记录。旧提交的 IPA 不能作为新代码证据。
 
 ## 8. 失败与未决记录
