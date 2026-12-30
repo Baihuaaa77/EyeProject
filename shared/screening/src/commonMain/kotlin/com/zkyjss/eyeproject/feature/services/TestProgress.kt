@@ -82,7 +82,7 @@ fun screeningProgress(s: ScreeningState): TestProgress? {
     if (s.step in setOf(ScreeningStep.PROFILE, ScreeningStep.ENVIRONMENT, ScreeningStep.RESULT)) return null
     val est = TestProgressEstimate
     return if (s.kind == ScreeningKind.PRESBYOPIA) {
-        // 顺序：近视力 → 多距离视力 →（A1 / A2）单眼移近法 → 远近切换（可选）
+        // 顺序：近视力 → 多距离视力 →（A1 / A2）双眼移近法 → 远近切换（可选）
         val pushTrials = PresbyopiaProtocol.PUSH_REPEATS * PresbyopiaProtocol.PUSH_EYES.size
         val durations = buildList {
             add(est.NEAR_VISION_PER_EYE * 3); add(est.CURVE_PER_DISTANCE * PresbyopiaProtocol.CURVE_DISTANCES.size)

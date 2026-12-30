@@ -15,7 +15,32 @@ struct EyeTestView: View {
     @State private var suspended = false
     @State private var confirmingExit = false
     @State private var calibratingDistance = false
-    init(kind: String) { _runtime = StateObject(wrappedValue: EyeRuntime(kind: kind)) }
+    init(kind: String) {
+        _runtime = StateObject(wrappedValue: EyeRuntime(kind: kind))
+        if kind == "PRESBYOPIA", UserDefaults.standard.float(forKey: "eye.pixelsPerMm") <= 0 {
+            let screen = UIScreen.main
+            _pixelsPerMm = State(initialValue: Self.nearPixelsPerMm(
+                native: screen.nativeBounds.size, scale: screen.scale, nativeScale: screen.nativeScale,
+                tablet: UIDevice.current.userInterfaceIdiom == .pad))
+        }
+    }
+
+    /// 物理屏幕的像素密度换算为实际绘制缓冲区的像素密度，兼顾缩放显示和降采样屏幕。
+    nonisolated static func nearPixelsPerMm(native: CGSize, scale: CGFloat, nativeScale: CGFloat, tablet: Bool) -> Float {
+        let height = Int(max(native.width, native.height).rounded())
+        let ppi: Float
+        if tablet {
+            ppi = height == 2266 ? 326 : 264
+        } else {
+            switch height {
+            case 1920: ppi = 401
+            case 2340: ppi = 476
+            case 2436, 2688, 2778: ppi = 458
+            default: ppi = height <= 1792 ? 326 : 460
+            }
+        }
+        return ppi * Float(scale / max(nativeScale, 1)) / 25.4
+    }
 #if SCREENSHOT_CAPTURE
     private var captureOnly = false
     /// 只在专用截图构建中注入呈现快照，不启动相机、计时或记录保存。
@@ -551,7 +576,7 @@ struct EyeTestView: View {
                         .font(EyeStyle.bodySecondary).foregroundStyle(EyeStyle.secondary).multilineTextAlignment(.center)
                 }
                 let badge: String = phase == "NEAR_VISION"
-                    ? "40cm · 第 \(min(4, Int(runtime.number("visionQuestion"))))/4 题"
+                    ? "40 cm · 本档第 \(Int(runtime.number("visionQuestion"))) 题"
                     : phase == "DISTANCE_CURVE"
                         ? "双眼 \(Int(runtime.number("targetDistanceCm")))cm · 第 \(Int(runtime.number("visionQuestion")))/3 题"
                         : "\(Int(runtime.number("targetDistanceCm")))cm 切换"
@@ -1610,7 +1635,8 @@ private struct SproutPushUpStageView: View {
                                 .strokeBorder(EyeStyle.Game.Sprout.cloudWhite.opacity(0.22), lineWidth: 0.8)
                         }
 
-                        Text("\(runtime.string("pushEye")) · 第 \(min(Int(runtime.number("pushDone")) + 1, 3))/3 次")
+                        let repeats = max(1, Int(runtime.number("pushRepeats")))
+                        Text("\(runtime.string("pushEye")) · 第 \(min(Int(runtime.number("pushDone")) + 1, repeats))/\(repeats) 次")
                             .font(EyeStyle.subtitle).foregroundStyle(textColor).multilineTextAlignment(.center)
 
                         Canvas { ctx, sz in
@@ -1629,7 +1655,7 @@ private struct SproutPushUpStageView: View {
                         }
                         .frame(width: boxSize, height: boxSize)
 
-                        Text(runtime.string("pushAlignmentHint").isEmpty ? "看着 E，慢慢移近手机" : runtime.string("pushAlignmentHint"))
+                        Text(runtime.string("pushAlignmentHint").isEmpty ? "可说“模糊”或“看不清”" : runtime.string("pushAlignmentHint"))
                             .font(EyeStyle.caption).foregroundStyle(textColor.opacity(0.96))
                             .padding(.horizontal, 10).padding(.vertical, 2)
                             .opacity(distanceReady ? 1 : 0).accessibilityHidden(!distanceReady)
@@ -1685,9 +1711,6 @@ private struct SproutPushUpStageView: View {
             .onChange(of: runtime.number("trialId")) { id in runtime.schedulePresented(Int32(id)) }
             .onAppear { runtime.schedulePresented(Int32(runtime.number("trialId"))) }
 
-            if runtime.pushDistanceReady && runtime.bool("pushStillClearAvailable") {
-                Button("仍看得清") { runtime.act("pushStillClear") }.buttonStyle(EyeButtonStyle(role: .secondary))
-            }
         }
     }
 }

@@ -35,6 +35,16 @@ object VoiceCommandParser {
     private val blurWords = listOf("模糊", "糊了", "花了", "虚了")
     private val readyWords = listOf("好了", "准备好", "开始", "可以了", "继续")
 
+    /** 移近只接收明确的模糊口令。跳过、否定句、播报整句和方向词均不作为终点。 */
+    fun parsePush(raw: String): VoiceCommand? {
+        val text = raw.filterNot { it.isWhitespace() || it in "，。,.!！？?、；;：:" }
+            .removePrefix("我").removePrefix("已经").removeSuffix("了")
+        return when (text) {
+            "模糊", "开始模糊", "变模糊", "糊", "虚", "花", "看不清", "看不清楚", "看不见", "不清楚" -> VoiceCommand.Blur
+            else -> null
+        }
+    }
+
     fun parse(raw: String): VoiceCommand? {
         val text = raw.lowercase().filterNot { it.isWhitespace() || it in "，。,.!！？?、；;：:" }
         if (text.isEmpty()) return null
@@ -64,7 +74,7 @@ object VoiceCommandParser {
             is VoiceCommand.Direction -> directionChars[command.direction].orEmpty().any { it in text } ||
                 englishDirections.any { (word, dir) -> dir == command.direction && word in text }
             VoiceCommand.Unsure -> unsureWords.any { it in text }
-            VoiceCommand.Blur -> blurWords.any { it in text }
+            VoiceCommand.Blur -> blurWords.any { it in text } || "看不清" in text
             VoiceCommand.Ready -> readyWords.any { it in text }
         }
     }

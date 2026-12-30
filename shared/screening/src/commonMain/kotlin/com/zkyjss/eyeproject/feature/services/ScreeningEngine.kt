@@ -48,7 +48,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     internal var nasalSign = -1f
     internal var timer: Job? = null
     internal var questionStartMs = 0L
-    internal val nearLevels = listOf(0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.8f, 1.0f)
+    internal val nearLevels = NearAcuity.levels
     internal var nextTrialId = 0
     internal var flipperMoveStartMs = 0L
     /** 远近切换看清确认：当前距离答错的次数。 */
@@ -171,7 +171,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     @OptIn(ExperimentalCoroutinesApi::class)
     internal fun readyNearReference(): SymmetricStageAnalysis? =
         nearAnalysis?.takeIf { it.isCompleted && !it.isCancelled }?.getCompleted()
-            ?.takeIf { it.bothCodeVerified && it.bothSpatialVerified && it.effectiveFrames >= 12 }
+            ?.takeIf { it.bothCodeVerified && it.bothSpatialVerified && it.effectiveFrames >= SymmetricDualCodeProtocol.MIN_LIT_FRAMES }
     internal val coverSequence = StrabismusProtocol.COVER_SEQUENCE
 
     internal val presbyopia = PresbyopiaStateMachine(this)
@@ -389,8 +389,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
     internal fun pushLevel(eye: VisionEye): Float = presbyopia.pushLevel(eye)
 
     /**
-     * 单眼移近法（专家 2026-11-02，仅 A1 / A2）：遮住另一只眼，手机由远向近以 1–2 cm/秒移动，
-     * 视标首次持续模糊时确认；视标物理尺寸固定。每只眼 3 次有效测量，先右眼后左眼。
+     * 双眼注视固定物理尺寸的视标，从 40 cm 外移近两次。
      */
     internal fun startPushUp() = presbyopia.startPushUp()
 
@@ -400,7 +399,6 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
 
     /** 受试者确认「开始持续模糊」。 */
     fun markPushBlur() = presbyopia.markPushBlur()
-    fun markPushStillClear() = presbyopia.markPushStillClear()
     fun skipPushUp() = presbyopia.skipPushUp()
     fun retryNearQuestion() = presbyopia.retryNearQuestion()
     fun advanceAfterDisplayLimit() = presbyopia.advanceAfterDisplayLimit()

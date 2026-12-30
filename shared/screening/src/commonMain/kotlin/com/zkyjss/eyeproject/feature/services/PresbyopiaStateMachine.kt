@@ -12,8 +12,6 @@ import kotlinx.coroutines.flow.*
 /** 老视任务状态机：近视力、多距离、移近法与远近切换。 */
 internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
     private var lastPushReadingMs = 0L
-    /** 遮盖中断与移近测距丢失分别处理。 */
-    private var approachUncoveredSinceMs: Long? = null
     /** 近视力出题期间遮盖失锁的起始时刻：防单帧手部抖动/丢脸误判「遮盖中断」陷入死循环。 */
     private var nearCoverLostSinceMs: Long? = null
     private var nearExplicitWrongSinceMs: Long? = null
@@ -25,22 +23,6 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
         val learn = !requiresCoverCheck || s.glassesCheckPending || !coverDetector.hasBaseline || s.visionEye == VisionEye.BOTH
         coverDetector.observe(time, face, quality, learn, tolerateSingleFlicker = true)
         if (!requiresCoverCheck || s.guidePending || s.glassesCheckPending || s.pausedForBackground) return@with
-        // 移近法进行中：贴近屏幕时摄像头常仅见半脸或丢单眼，不再把丢脸误判为「遮盖中断」；
-        // 只有明确确认松手变成双眼同时睁开持续 ≥ 1.2 秒才判遮盖中断。
-        if (s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.APPROACH) {
-            val clearlyBothOpen = coverDetector.matchesCover(null, time)
-            if (clearlyBothOpen) {
-                val since = approachUncoveredSinceMs ?: time.also { approachUncoveredSinceMs = it }
-                if (time - since >= 1_200L) {
-                    approachUncoveredSinceMs = null
-                    invalidateUnsupervisedTrial()
-                }
-            } else {
-                approachUncoveredSinceMs = null
-            }
-            return@with
-        }
-        approachUncoveredSinceMs = null
         val ready = coverIsCurrent(s, time)
         val hint = if (!ready && !coverDetector.hasBaseline) "请露出双眼" else null
         if (ready) {
@@ -83,7 +65,8 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
     }
 
     fun needsCoverCheck(s: ScreeningState): Boolean =
-        s.kind == ScreeningKind.PRESBYOPIA && (s.step == ScreeningStep.NEAR_VISION || s.step == ScreeningStep.PUSH_UP)
+        s.kind == ScreeningKind.PRESBYOPIA && (s.step == ScreeningStep.NEAR_VISION ||
+            s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.READY)
 
     private fun coverIsCurrent(s: ScreeningState, time: Long) = with(host) {
         if (!needsCoverCheck(s)) return@with true
@@ -143,7 +126,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             val check = PresbyopiaIntake.glassesCheck(_state.value.fields)
             _state.update { it.copy(step = ScreeningStep.NEAR_VISION, guidePending = true, visionEye = VisionEye.RIGHT,
                 nearAwaitingEyeReady = true, nearDescending = false, trialVisible = false,
-                trialIndex = 0, direction = Random.nextInt(4), visionLevel = 0.2f, glassesCheckPending = true,
+                trialIndex = 0, direction = Random.nextInt(4), visionLevel = NearAcuity.START, glassesCheckPending = true,
                 answers = emptyList(), nearPoints = emptyList(), curvePoints = emptyList(), curveSkippedDistances = emptySet(),
                 flipperCheck = false, flipperIncomplete = null, pausedForBackground = false,
                 warning = null, instruction = check.prompt) }
@@ -178,17 +161,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             val spec = OptotypeGeometry.calculate(platform.display, level, measuredDistance)
             if (!spec.displayable) {
                 if (s.step == ScreeningStep.NEAR_VISION) {
-                    val index = nearLevels.indexOf(s.visionLevel)
-                    val passedLower = s.answers.any { it.step == ScreeningStep.NEAR_VISION &&
-                        it.eye == s.visionEye && it.level < s.visionLevel }
-                    _state.update { it.copy(nearResolutionLimitedEyes = it.nearResolutionLimitedEyes + s.visionEye) }
-                    if (!passedLower && index > 0) {
-                        _state.update { it.copy(visionLevel = nearLevels[index - 1], nearDescending = true,
-                            nearStopReason = "本机无法呈现更小视标，改测较大视标", warning = null) }
-                    } else {
-                        _state.update { it.copy(resolutionAdvancePending = true,
-                            nearStopReason = "${s.visionEye.label}已测到本机能显示的最小视标，当前轮结束", warning = null) }
-                    }
+                    chooseNearLevel(s, s.answers, measuredDistance)
                 } else if (s.step == ScreeningStep.DISTANCE_CURVE) {
                     // 与近视力一致：起始档在这个距离画不出来时先改测较大视标，而不是整个距离记为空
                     val index = nearLevels.indexOf(s.visionLevel)
@@ -235,6 +208,16 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
                     else "距离变化较大，请回到 ${target.toInt()} cm 附近后再次作答") }
                 return
             }
+            // 检查作答时实际视角，防止移动后已缩至屏幕精度以下仍沿用旧尺寸评分。
+            if (answerDistance != null) {
+                val expected = OptotypeGeometry.calculate(platform.display, s.visionLevel, answerDistance)
+                if (!expected.displayable || abs(s.trialOptotypePx - expected.sizePx) > expected.sizePx * 0.04f) {
+                    questionStartMs = 0L
+                    _state.update { it.copy(trialVisible = false, direction = Random.nextInt(4),
+                        warning = "请保持距离，停稳后重试本题") }
+                    return
+                }
+            }
             val latency = now - questionStartMs
             if (s.step == ScreeningStep.FLIPPER && s.flipperCheck) {
                 platform.feedback(ScreeningFeedbackCue.ANSWER)
@@ -251,30 +234,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             platform.feedback(ScreeningFeedbackCue.ANSWER)
             questionStartMs = 0L
             if (s.step == ScreeningStep.NEAR_VISION) {
-                val next = s.trialIndex + 1
-                if (next >= 4) {
-                    val passed = answers.count { it.step == ScreeningStep.NEAR_VISION &&
-                        it.eye == s.visionEye && it.level == s.visionLevel && it.correct } >= 3
-                    val index = nearLevels.indexOf(s.visionLevel)
-                    val previousPass = answers.filter { it.step == ScreeningStep.NEAR_VISION &&
-                        it.eye == s.visionEye && it.level != s.visionLevel }
-                        .groupBy { it.level }.values.any { group -> group.size == 4 && group.count { it.correct } >= 3 }
-                    _state.update { it.copy(answers = answers, trialVisible = false, warning = null) }
-                    when {
-                        passed && !s.nearDescending && index < nearLevels.lastIndex -> {
-                            _state.update { it.copy(visionLevel = nearLevels[index + 1], trialIndex = 0,
-                                direction = Random.nextInt(4)) }
-                        }
-                        !passed && !previousPass && index > 0 -> {
-                            _state.update { it.copy(visionLevel = nearLevels[index - 1], nearDescending = true,
-                                trialIndex = 0, direction = Random.nextInt(4)) }
-                        }
-                        else -> advanceNearEye()
-                    }
-                } else {
-                    _state.update { it.copy(answers = answers, trialIndex = next, trialVisible = false,
-                        direction = Random.nextInt(4), warning = null) }
-                }
+                chooseNearLevel(s, answers, answerDistance ?: s.trialDistanceCm)
             } else if (s.step == ScreeningStep.DISTANCE_CURVE) {
                 answerCurve(s, answers, target)
             } else {
@@ -284,6 +244,20 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
                     direction = Random.nextInt(4), warning = null) }
             }
         }
+    }
+
+    private fun chooseNearLevel(s: ScreeningState, answers: List<VisionAnswer>, distance: Float) = with(host) {
+        val ceiling = nearLevels.indexOfLast { OptotypeGeometry.calculate(platform.display, it, distance).displayable }
+        val next = NearAcuity.next(answers, s.visionEye, s.visionLevel, ceiling)
+        val seen = next?.let { NearAcuity.groups(answers, s.visionEye)[it] }.orEmpty()
+        val previous = seen.lastOrNull()?.expectedDirection
+        val direction = if (previous == null) Random.nextInt(4) else (previous + Random.nextInt(1, 4)) % 4
+        val limited = next == null && ceiling < nearLevels.lastIndex &&
+            (ceiling < 0 || bestNearLevel(answers, s.visionEye) == nearLevels.getOrNull(ceiling))
+        _state.update { it.copy(answers = answers, trialVisible = false, warning = null,
+            visionLevel = next ?: it.visionLevel, trialIndex = seen.size, direction = direction,
+            nearResolutionLimitedEyes = if (limited) it.nearResolutionLimitedEyes + s.visionEye else it.nearResolutionLimitedEyes) }
+        if (next == null) advanceNearEye()
     }
 
     fun advanceNearEye() {
@@ -299,7 +273,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
                 distanceTracker.clear()
                 _state.update { it.copy(visionEye = next, nearAwaitingEyeReady = true,
                     presbyopiaCoverReady = false, presbyopiaCoverHint = null,
-                nearDescending = false, trialVisible = false, trialIndex = 0, visionLevel = 0.2f,
+                nearDescending = false, trialVisible = false, trialIndex = 0, visionLevel = NearAcuity.START,
                 direction = Random.nextInt(4), nearStopReason = null, instruction = ScreeningInstructions.coverCueFor(next, PresbyopiaProtocol.NEAR_DISTANCE_CM)) }
             }
         }
@@ -314,15 +288,16 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
     }
 
     fun bestNearLevel(answers: List<VisionAnswer>, eye: VisionEye): Float? = with(host) {
-        answers.filter { it.step == ScreeningStep.NEAR_VISION && it.eye == eye }
-            .groupBy { it.level }.filterValues { g -> g.size >= 4 && g.count { it.correct } >= 3 }.keys.maxOrNull()
+        NearAcuity.threshold(answers, eye)
     }
 
     fun bestBinocularLevel(answers: List<VisionAnswer>): Float? = with(host) { bestNearLevel(answers, VisionEye.BOTH)
     }
 
     fun pushLevel(eye: VisionEye): Float = with(host) {
-        (bestNearLevel(_state.value.answers, eye) ?: 0.3f).coerceAtMost(PresbyopiaProtocol.PUSH_MAX_LEVEL)
+        val target = (bestNearLevel(_state.value.answers, eye) ?: 0.3f).coerceAtMost(PresbyopiaProtocol.PUSH_MAX_LEVEL)
+        nearLevels.lastOrNull { it <= target && OptotypeGeometry.calculate(platform.display, it,
+            PresbyopiaProtocol.NEAR_DISTANCE_CM).displayable } ?: target
     }
 
     fun startPushUp() {
@@ -333,8 +308,8 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             distanceTracker.clear()
             _state.update { it.copy(step = ScreeningStep.PUSH_UP, presbyopiaCoverReady = false, presbyopiaCoverHint = null, guidePending = true, nearPoints = emptyList(), trialIndex = 0,
                 pushStage = PushStage.READY, pushDistanceReady = false, pushDistanceRetry = false, pushSkipped = false,
-                trialVisible = false, visionEye = VisionEye.RIGHT, visionLevel = pushLevel(VisionEye.RIGHT),
-                pushSpeedCmPerSec = null, instruction = pushInstruction(VisionEye.RIGHT), warning = null) }
+                trialVisible = false, visionEye = VisionEye.BOTH, visionLevel = pushLevel(VisionEye.BOTH),
+                pushSpeedCmPerSec = null, instruction = pushInstruction(VisionEye.BOTH), warning = null) }
         }
     }
 
@@ -356,7 +331,6 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             val spec = OptotypeGeometry.calculate(platform.display, s.visionLevel, PresbyopiaProtocol.NEAR_DISTANCE_CM)
             nextTrialId++
             questionStartMs = 0L
-            approachUncoveredSinceMs = null
             lastPushReadingMs = now
             _state.update { it.copy(pushStage = PushStage.APPROACH, pushAlignmentHint = null, pushDistanceReady = true, pushDistanceRetry = false,
                 trialVisible = true, trialId = nextTrialId, distanceCm = distance, instruction = ScreeningInstructions.pushMove,
@@ -419,35 +393,35 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
 
     fun markPushBlur() = confirmPushPoint(stillClear = false)
 
-    fun markPushStillClear() = confirmPushPoint(stillClear = true)
+    fun markPushStillClear(frameMs: Long) = confirmPushPoint(stillClear = true, frameMs = frameMs)
 
-    private fun confirmPushPoint(stillClear: Boolean) = with(host) {
+    private fun confirmPushPoint(stillClear: Boolean, frameMs: Long? = null) = with(host) {
         val s = _state.value
         if (s.step != ScreeningStep.PUSH_UP || s.pushStage != PushStage.APPROACH || !s.trialVisible ||
             s.pausedForBackground || helpSession.paused) return@with
-        val now = platform.nowMs()
-        if (approachUncoveredSinceMs?.let { now - it >= 1_200L } == true) { invalidateUnsupervisedTrial(); return@with }
+        val now = frameMs ?: platform.nowMs()
         val distance = distanceTracker.pushDistance(now)
         if (!s.pushDistanceReady || distance == null) {
             retryMissingDistance()
             return@with
         }
-        if (pushFramePending) return@with
+        if (!stillClear && pushFramePending) return@with
         if (questionStartMs == 0L || now - questionStartMs < 1_000L) {
             _state.update { it.copy(warning = "请先看清 E 再慢慢移近") }
             return@with
         }
-        if (stillClear && distance > PresbyopiaProtocol.PUSH_MIN_CM) return@with
+        val belowMinimum = distance < PresbyopiaProtocol.PUSH_MIN_CM
+        if (stillClear && !belowMinimum) return@with
         val speed = recentApproachSpeed(now)
-        if (!stillClear && speed != null && speed > PresbyopiaProtocol.PUSH_MAX_SPEED_CM_S) {
+        if (!belowMinimum && speed != null && speed > PresbyopiaProtocol.PUSH_MAX_SPEED_CM_S) {
             _state.update { it.copy(warning = "移动过快（约 ${decimalString(speed.toDouble(), 1)} cm/秒），本次不计，请放慢重做",
                 pushStage = PushStage.READY, pushDistanceReady = false, trialVisible = false,
                 pushSpeedCmPerSec = null, instruction = pushInstruction(it.visionEye), invalidTrialCount = it.invalidTrialCount + 1) }
             return@with
         }
         platform.feedback(ScreeningFeedbackCue.ANSWER)
-        val endpoint = if (stillClear) PresbyopiaProtocol.PUSH_MIN_CM else distance
-        finishPushTrial(NearPoint(endpoint, speed, s.pushStartCm, censored = stillClear, eye = s.visionEye))
+        val endpoint = if (belowMinimum) PresbyopiaProtocol.PUSH_MIN_CM else distance
+        finishPushTrial(NearPoint(endpoint, speed, s.pushStartCm, censored = belowMinimum, eye = s.visionEye))
     }
 
     fun recentApproachSpeed(now: Long): Float? = with(host) { distanceTracker.velocityCmPerSec(now)?.let { -it }
@@ -462,15 +436,10 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
                 pushStage = PushStage.READY, pushDistanceReady = false, trialVisible = false,
                 pushSpeedCmPerSec = null, instruction = pushInstruction(eye),
                 warning = if (point.censored) "移近到 ${PresbyopiaProtocol.PUSH_MIN_CM.toInt()} cm 仍未模糊，已记为「近点 < ${PresbyopiaProtocol.PUSH_MIN_CM.toInt()} cm」" else null) }
-            if (done < PresbyopiaProtocol.PUSH_REPEATS) return
-            val next = PresbyopiaProtocol.PUSH_EYES.getOrNull(PresbyopiaProtocol.PUSH_EYES.indexOf(eye) + 1)
-            if (next == null) startFlipper()
-            else {
-                coverDetector.resetCandidate()
-                distanceTracker.clear()
-                _state.update { it.copy(visionEye = next, trialIndex = 0, visionLevel = pushLevel(next),
-                    presbyopiaCoverReady = false, presbyopiaCoverHint = null, instruction = pushInstruction(next)) }
-            }
+            distanceTracker.clear()
+            coverDetector.resetCandidate()
+            _state.update { it.copy(presbyopiaCoverReady = false, distanceCm = 0f, pushAlignmentHint = null) }
+            if (done >= PresbyopiaProtocol.PUSH_REPEATS) startFlipper()
         }
     }
 
@@ -556,7 +525,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             val nextIndex = s.curveIndex + 1
             if (nextIndex >= PresbyopiaProtocol.CURVE_DISTANCES.size) {
                 _state.update { it.copy(curvePoints = points) }
-                // 只有满足标准调节幅度条件（A1 / A2）才做单眼移近法与远近切换，其余路径到此结束
+                // 只有满足标准调节幅度条件（A1 / A2）才做双眼移近法与远近切换，其余路径到此结束
                 if (s.presbyopiaPath?.standardAmplitude == true) startPushUp() else finish()
             } else {
                 _state.update { it.copy(curvePoints = points, curveIndex = nextIndex, trialIndex = 0, nearDescending = false,

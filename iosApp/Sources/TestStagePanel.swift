@@ -19,7 +19,7 @@ struct TestDistanceBanner: View {
         let target = Int(runtime.number("targetDistanceCm"))
         let minimum = runtime.bool("minimumOnly")
         let position = runtime.number("distancePosition")
-        let oneEye = !runtime.bool("guidePending") && ["NEAR_VISION", "PUSH_UP", "COVER"].contains(runtime.string("phase"))
+        let oneEye = !runtime.bool("guidePending") && ["NEAR_VISION", "COVER"].contains(runtime.string("phase"))
         let known = position >= 0 && runtime.number("distanceCm") > 0 && (runtime.bool("faceDetected") || oneEye)
         let close = known && position < 0.375
         let far = known && !minimum && position > 0.625

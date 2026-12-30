@@ -3,7 +3,7 @@ package com.zkyjss.eyeproject.feature.services
 /**
  * 老视测试的检查路径（专家 2026-11-02《老视-回复》第三节）。由测前问卷与本次实际戴镜状态决定，
  * 决定做哪些检查、怎样判定：
- * - A1 / A2 满足标准调节幅度条件：近视力 → 多距离视力 → 单眼移近法（调节幅度、初步 ADD）→ 可选远近切换；
+ * - A1 / A2 满足标准调节幅度条件：近视力 → 多距离视力 → 双眼移近法（调节幅度、初步 ADD）→ 可选远近切换；
  * - B 戴老花镜或多焦点眼镜：只评价现有眼镜下的近视觉表现；
  * - C 远用矫正不充分、不明确或不符合标准条件：只评价当前状态下的近视觉功能。
  * B、C 不做标准调节幅度，也不估算 ADD；不同戴镜状态的结果分别记录、分别解释。
@@ -63,6 +63,10 @@ object PresbyopiaIntake {
     const val OTHER_UNKNOWN = "是，但不清楚镜片类型"
     const val OTHER_UNSURE = "不是或不确定"
 
+    const val READING = "阅读困难频率"
+    const val OFTEN = "经常"
+    val readingChoices = listOf("从不", "偶尔", OFTEN, "不确定")
+
     val questions = listOf(
         Question(TEST_STATE, "这次测试，您会戴哪种眼镜？",
             listOf(STATE_NONE, STATE_DISTANCE, STATE_READING, STATE_MULTIFOCAL, STATE_OTHER)),
@@ -75,12 +79,13 @@ object PresbyopiaIntake {
             visibleWhen = { it[DISTANCE_NEED] == NEED_NONE && it[TEST_STATE] in setOf(STATE_NONE, STATE_READING, STATE_MULTIFOCAL) }),
         Question(LENS_ZONES, "这副眼镜用的是哪种镜片？", listOf(ZONES_NO, ZONES_YES, ZONES_UNKNOWN),
             visibleWhen = { it[TEST_STATE] == STATE_DISTANCE && it[DISTANCE_NEED] == NEED_CLEAR_WITH }),
+        Question(READING, "最近看手机或书上的小字时，您是否需要拿远一些才能看清？", readingChoices),
     )
 
     /** 包括旧版的眼镜使用方式，防止换镜重测时带入上一副眼镜的答案。 */
     val keys: Set<String> = questions.map { it.key }.toSet() + GLASSES_USE
 
-    /** 首题只列常见戴镜方式。其他眼镜的追问同时确认矫正用途与镜片，最多三题。 */
+    /** 首题只列常见戴镜方式。其他眼镜的追问同时确认矫正用途与镜片，另询阅读困难。 */
     fun testState(fields: Map<String, String>): String? = when (val raw = fields[TEST_STATE]) {
         "戴平时看远用的眼镜" -> STATE_DISTANCE
         "老花镜", "戴现在用的老花镜" -> STATE_READING

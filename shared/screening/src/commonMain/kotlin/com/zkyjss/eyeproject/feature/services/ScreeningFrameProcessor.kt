@@ -62,47 +62,43 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             }
             val eyePosition = state.kind == ScreeningKind.STRABISMUS
             val testEye = if (presbyopia.needsCoverCheck(state) && !state.guidePending) state.visionEye else VisionEye.BOTH
-            val distanceBlink = alignmentDistance.blinkGate.blinking(time, face, coverActive, testEye)
+            val pushing = state.step == ScreeningStep.PUSH_UP && !state.guidePending
+            val gate = alignmentDistance.blinkGate
+            val distanceBlink = gate.blinking(time, face, coverActive, testEye, binocularPush = pushing)
             var pushHint: String? = null
             var rejection = if (distanceBlink) "BLINK" else null
-            val iris = if (distanceBlink) emptyList() else if (testEye != VisionEye.BOTH) {
-                val eye = if (testEye == VisionEye.LEFT) face?.leftEye else face?.rightEye
-                val optical = if (testEye == VisionEye.LEFT) face?.leftOptical else face?.rightOptical
-                val center = eye?.irisPoints?.firstOrNull()
-                val diameter = eye?.distanceIrisDiameterPx ?: 0f
-                val inside = center != null && center.x >= 0f && center.x < frame.sourceWidth &&
-                    center.y >= 0f && center.y < frame.sourceHeight
-                val contrast = optical?.irisVisibilityContrast
-                // 很近时眼角可能被裁掉，眼白对比度失效。只允许本帧真实双侧虹膜边缘与关键点吻合时补测。
-                val edgeVerified = eye != null && center != null && eye.refinedIrisDiameterPx > 0f &&
-                    diameter / eye.irisDiameterPx in 0.90f..1.10f &&
-                    center.x in diameter * 0.55f..frame.sourceWidth - diameter * 0.55f &&
-                    center.y in diameter * 0.25f..frame.sourceHeight - diameter * 0.25f &&
-                    cachedGeometry?.distanceCm(diameter)?.let { it in 10f..25f } == true
-                // 近处视线下移，睑裂会变窄。自适应眨眼检测已通过且双侧边界有像素支持时，
-                // 不再用固定 0.16 二次拒绝窄睑；闭眼、出框和无证据的帧仍不可用于终点。
-                val open = eye != null && (BlinkDetector.ear(eye.earPoints) ?: 0f) >= (if (edgeVerified) 0.14f else 0.16f)
-                val visible = state.step != ScreeningStep.PUSH_UP || (inside && open &&
-                    (contrast != null && contrast.isFinite() && contrast >= 4f || edgeVerified))
-                if (state.step == ScreeningStep.PUSH_UP && state.pushStage == PushStage.APPROACH) {
-                    rejection = when {
-                        face == null -> "NO_SINGLE_FACE"
-                        eye == null -> "TEST_EYE_MISSING"
+            val iris = if (distanceBlink) emptyList() else if (pushing) {
+                // 只用本帧可见且睁开的眼。近处若一侧出框，另一眼仍可提供距离。
+                fun usable(eye: EyeLandmarks?, contrast: Float?, blink: Boolean): EyeLandmarks? {
+                    val center = eye?.irisPoints?.firstOrNull() ?: return null
+                    val diameter = eye.distanceIrisDiameterPx
+                    val inside = center.x >= 0f && center.x < frame.sourceWidth &&
+                        center.y >= 0f && center.y < frame.sourceHeight
+                    val edges = eye.refinedIrisDiameterPx > 0f && diameter / eye.irisDiameterPx in 0.90f..1.10f &&
+                        center.x in diameter * 0.55f..frame.sourceWidth - diameter * 0.55f &&
+                        center.y in diameter * 0.25f..frame.sourceHeight - diameter * 0.25f &&
+                        cachedGeometry?.distanceCm(diameter)?.let { it in 10f..25f } == true
+                    val reason = when {
+                        blink -> "BLINK"
                         !inside -> "OUT_OF_FRAME"
-                        !open -> "LID_CLOSED"
-                        !visible -> "LOW_IRIS_CONTRAST"
-                        else -> null
+                        (BlinkDetector.ear(eye.earPoints) ?: 0f) < (if (edges) 0.14f else 0.16f) -> "LID_CLOSED"
+                        !edges && (contrast == null || !contrast.isFinite() || contrast < 4f) -> "LOW_IRIS_CONTRAST"
+                        else -> return eye
                     }
-                    val aim = "请把前摄对准${testEye.label}"
-                    pushHint = when {
-                        !inside -> aim
-                        center.x < diameter || center.x > frame.sourceWidth - diameter ||
-                            center.y < diameter || center.y > frame.sourceHeight - diameter -> aim
-                        !visible -> "请稍微拿远，让前摄看清${testEye.label}"
-                        else -> null
-                    }
+                    rejection = reason
+                    return null
                 }
-                listOfNotNull(diameter.takeIf { visible && it.isFinite() && it > 0f })
+                val l = usable(face?.leftEye, face?.leftOptical?.irisVisibilityContrast, gate.blinkLeft)
+                val r = usable(face?.rightEye, face?.rightOptical?.irisVisibilityContrast, gate.blinkRight)
+                if (l == null && r == null) {
+                    if (face == null) rejection = "NO_SINGLE_FACE"
+                    else if (rejection == null) rejection = "TEST_EYE_MISSING"
+                    pushHint = "请稍微拿远，正对前摄"
+                } else rejection = null
+                DepthFromIris.diametersPx(l, r)
+            } else if (testEye != VisionEye.BOTH) {
+                val eye = if (testEye == VisionEye.LEFT) face?.leftEye else face?.rightEye
+                listOfNotNull(eye?.distanceIrisDiameterPx?.takeIf { it.isFinite() && it > 0f })
             } else if (coverActive) {
                 coverIris.diameters(time, face, state.coverMarks.lastOrNull()?.covered)
             } else DepthFromIris.diametersPx(face?.leftEye, face?.rightEye)
@@ -471,6 +467,10 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 val traceSec = (time - pushTraceStartMs) / 1000f
                 if (smoothedDistance > 0f && (pushTrace.isEmpty() || traceSec - pushTrace.last().first >= 0.1f) && pushTrace.size < 1_200)
                     pushTrace += traceSec to smoothedDistance
+                if (st.pushDistanceReady && distanceTracker.belowPushMinimum(time) &&
+                    questionStartMs > 0 && time - questionStartMs >= 1_000L) {
+                    presbyopia.markPushStillClear(time)
+                }
 
             }
         }

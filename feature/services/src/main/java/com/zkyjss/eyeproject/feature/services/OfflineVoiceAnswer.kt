@@ -22,7 +22,7 @@ internal class OfflineVoiceAnswer(private val context: Context, private val call
     private var active = false
     private var closed = false
     private var generation = 0
-    private val results = OfflineVoiceResults(callbacks::onHeard, callbacks::onCommand, callbacks::isEcho)
+    private val results = OfflineVoiceResults(callbacks::onHeard, callbacks::onCommand, callbacks::parseCommand, callbacks::isEcho)
 
     fun start() {
         if (closed || active) return
@@ -108,6 +108,7 @@ internal class OfflineVoiceAnswer(private val context: Context, private val call
 internal class OfflineVoiceResults(
     private val heard: (String) -> Unit,
     private val command: (VoiceCommand) -> Unit,
+    private val parse: (String) -> VoiceCommand? = VoiceCommandParser::parse,
     private val echo: (VoiceCommand) -> Boolean = { false },
 ) {
     private var fired = false
@@ -117,7 +118,7 @@ internal class OfflineVoiceResults(
         // 环境噪声常被识别为 [unk] 夹在指令前后：去掉它再解析，而不是整句丢弃
         val text = raw.replace("[unk]", " ").trim()
         if (text.isNotBlank()) heard(text)
-        if (!fired) VoiceCommandParser.parse(text)?.let { fired = true; if (!echo(it)) command(it) }
+        if (!fired) parse(text)?.let { fired = true; if (!echo(it)) command(it) }
         if (final) fired = false
     }
 }

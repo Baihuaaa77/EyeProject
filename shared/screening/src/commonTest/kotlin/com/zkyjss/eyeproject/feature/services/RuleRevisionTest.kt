@@ -143,13 +143,13 @@ class RuleRevisionTest {
 
     // region 老视
 
-    /** 每只眼 3 次移近：[nearCm]、+0.5 cm、[nearCm]；或直接给 [points]。 */
+    /** 双眼 2 次移近：[nearCm]、+0.5 cm；或直接给 [points]。 */
     private fun presbyopia(age: Int, nearCm: Float, path: PresbyopiaPath = PresbyopiaPath.A1, level: Float = 0.8f,
                            fields: Map<String, String> = emptyMap(), points: List<NearPoint>? = null): ScreeningAssessment {
         val answers = VisionEye.entries.flatMap { eye -> List(4) { VisionAnswer(ScreeningStep.NEAR_VISION, 40f, level, 0, 0, true, 500, 20f, eye) } } +
             List(8) { VisionAnswer(ScreeningStep.FLIPPER, if (it % 2 == 0) 50f else 25f, 0.2f, 1, if (it < 2) 1 else 0, it < 2, 500, 20f) }
         val nearPoints = points ?: PresbyopiaProtocol.PUSH_EYES.flatMap { eye ->
-            listOf(nearCm, nearCm + 0.5f, nearCm).map { NearPoint(it, eye = eye) } }
+            listOf(nearCm, nearCm + 0.5f).map { NearPoint(it, eye = eye) } }
         return ScreeningAssessmentModel.presbyopia(ScreeningState(fields = mapOf("年龄" to "$age") + fields, presbyopiaPath = path,
             answers = answers, nearPoints = if (path.standardAmplitude) nearPoints else emptyList(),
             curvePoints = listOf(CurvePoint(67f, 0.8f), CurvePoint(50f, 0.8f), CurvePoint(33f, 0.8f))))
@@ -189,27 +189,28 @@ class RuleRevisionTest {
         answers = VisionEye.entries.flatMap { eye -> List(4) { VisionAnswer(ScreeningStep.NEAR_VISION, 40f, 0.8f, 0, 0, true, 500, 20f, eye) } },
         curvePoints = listOf(CurvePoint(67f, 0.8f), CurvePoint(50f, 0.8f), CurvePoint(33f, 0.8f)))
 
-    @Test fun eachEyeAveragesThreeAmplitudesAndGivesTentativeAdd() {
-        // 三次近点 20 / 25 / 50 cm → 5 / 4 / 2 D，算术平均 3.67 D（不是近点中位数 25 cm 的 4 D）
-        val right = listOf(20f, 25f, 50f).map { NearPoint(it, eye = VisionEye.RIGHT) }
-        val left = List(3) { NearPoint(40f, eye = VisionEye.LEFT) }
-        val result = presbyopia(50, 0f, points = right + left)
-        assertEquals(11.0 / 3, result.features["amplitude_right_d"]!!, 1e-9)
-        assertEquals(2.5, result.features["amplitude_left_d"]!!, 1e-9)
-        // 较差眼 2.5 D：初步 ADD = 2.5 − 2.5 / 2 = 1.25 D
-        assertEquals(2.5, result.features["amplitude_d"]!!, 1e-9)
-        assertEquals(1.25, result.features["add_d"]!!, 1e-9)
-        assertTrue(result.findings.any { "初步 ADD 约 +1.25 D" in it })
+    @Test fun readingDifficultyPromptsReviewWithoutAlteringMeasuredThresholds() {
+        val result = presbyopia(50, 25f, fields = mapOf(PresbyopiaIntake.READING to PresbyopiaIntake.OFTEN))
+        assertEquals(ScreeningRiskLevel.UNCERTAIN, result.riskLevel)
+        assertTrue(result.findings.any { "经常" in it })
+        assertEquals(2.0, result.features["reading_difficulty"])
+    }
+
+    @Test fun binocularAmplitudeAveragesTwoPowers() {
+        val result = presbyopia(50, 0f, points = listOf(NearPoint(20f), NearPoint(40f)))
+        assertEquals(3.75, result.features["amplitude_both_d"])
+        assertEquals(3.75, result.features["amplitude_d"])
+        assertNull(result.features["amplitude_left_d"])
+        assertNull(result.features["amplitude_right_d"])
         assertEquals(0.0, PresbyopiaProtocol.tentativeAdd(8.0))
         assertEquals(2.0, PresbyopiaProtocol.tentativeAdd(1.0))
     }
 
-    @Test fun amplitudeNeedsThreeValidPushUpsPerEye() {
-        val result = presbyopia(50, 0f, points = List(3) { NearPoint(30f, eye = VisionEye.RIGHT) } + List(2) { NearPoint(30f, eye = VisionEye.LEFT) })
+    @Test fun amplitudeNeedsTwoBinocularPoints() {
+        val result = presbyopia(50, 0f, points = listOf(NearPoint(30f), NearPoint(27f, eye = VisionEye.RIGHT)))
         assertEquals(ScreeningRiskLevel.UNKNOWN, result.riskLevel)
-        assertTrue(result.findings.any { "左眼有效移近测量不足 3 次" in it })
-        assertNotNull(result.features["amplitude_right_d"])
-        assertNull(result.features["amplitude_left_d"])
+        assertTrue(result.findings.any { "双眼有效移近测量不足 2 次" in it })
+        assertNull(result.features["amplitude_both_d"])
         assertNull(result.features["near_point_cm"])
         assertNull(result.features["add_d"])
     }
@@ -217,15 +218,15 @@ class RuleRevisionTest {
     @Test fun skippingPushAfterDistanceLossDoesNotGradeTheRemainingPoints() {
         val state = presbyopiaState(PresbyopiaPath.A1).copy(
             fields = mapOf("年龄" to "30"), pushSkipped = true,
-            nearPoints = listOf(NearPoint(23.5f, eye = VisionEye.RIGHT), NearPoint(17.9f, eye = VisionEye.RIGHT)))
+            nearPoints = listOf(NearPoint(23.5f)))
         val result = ScreeningAssessmentModel.presbyopia(state)
         assertEquals(ScreeningRiskLevel.UNKNOWN, result.riskLevel)
-        assertEquals(listOf("单眼移近：测距中断，已跳过移近"), result.findings)
+        assertEquals(listOf("双眼移近：测距中断，已跳过移近"), result.findings)
         val report = checkNotNull(ResultReports.screening(state.copy(step = ScreeningStep.RESULT,
             riskLevel = result.riskLevel, features = result.features, findings = result.findings)))
-        val measured = report.readings.single { it.label == "右眼移近记录" }
-        assertEquals("23.5、17.9 cm", measured.value)
-        assertEquals(listOf("23.5 cm", "17.9 cm"), measured.rounds)
+        val measured = report.readings.single { it.label == "双眼移近记录" }
+        assertEquals("23.5 cm", measured.value)
+        assertEquals(listOf("23.5 cm"), measured.rounds)
         assertTrue("rounds" in report.toRecordObject().toString())
         assertTrue(report.readings.none { "调节能力" in it.label })
         for (key in listOf("amplitude_right_d", "amplitude_left_d", "amplitude_d", "near_point_cm", "add_d")) {
@@ -243,7 +244,7 @@ class RuleRevisionTest {
         // 未完成时只记录原因，不给循环数
         val skipped = ScreeningAssessmentModel.presbyopia(ScreeningState(fields = mapOf("年龄" to "50"), presbyopiaPath = PresbyopiaPath.A2,
             answers = presbyopiaState(PresbyopiaPath.A2).answers, curvePoints = presbyopiaState(PresbyopiaPath.A2).curvePoints,
-            nearPoints = PresbyopiaProtocol.PUSH_EYES.flatMap { eye -> List(3) { NearPoint(30f, eye = eye) } },
+            nearPoints = PresbyopiaProtocol.PUSH_EYES.flatMap { eye -> List(2) { NearPoint(30f, eye = eye) } },
             flipperIncomplete = "未达到测试条件：25 cm 处看不清视标"))
         assertNull(skipped.features["flipper_cycles_per_min"])
         assertTrue(skipped.findings.any { "远近切换未完成：未达到测试条件" in it })

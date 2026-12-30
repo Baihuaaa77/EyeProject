@@ -196,7 +196,7 @@ object ResultReports {
             }
             else -> when (level) {
                 ScreeningRiskLevel.LOW -> "老视评估：健康"
-                ScreeningRiskLevel.UNCERTAIN -> "老视评估：低风险"
+                ScreeningRiskLevel.UNCERTAIN -> "老视评估：待确认"
                 ScreeningRiskLevel.MEDIUM -> "老视评估：中风险"
                 else -> "老视评估：高风险"
             }
@@ -213,6 +213,8 @@ object ResultReports {
             strabismus && level == ScreeningRiskLevel.UNCERTAIN ->
                 if (status("far") == EvidenceStatus.ABNORMAL) "看远时两眼的反光位置不对称，建议到眼科复查眼位。"
                 else "请避开背光和强光直射，保持手机稳定再测一次。"
+            level == ScreeningRiskLevel.UNCERTAIN && s.fields[PresbyopiaIntake.READING] == PresbyopiaIntake.OFTEN ->
+                "您经常需要把小字拿远才能看清，建议结合日常阅读距离和戴镜情况复查。"
             level == ScreeningRiskLevel.UNCERTAIN -> "看近时调焦能力接近参考下限，请按原戴镜方式再测。"
             strabismus && level == ScreeningRiskLevel.HIGH -> "双眼的位置可能不一致，建议尽快到眼科检查眼位。"
             strabismus && level == ScreeningRiskLevel.MEDIUM -> "双眼位置或移动有差异，建议近期到眼科复查。"
@@ -237,10 +239,10 @@ object ResultReports {
             eyeReadings.filter { it.status != EvidenceStatus.UNAVAILABLE }
                 .map { ResultMetric(it.label, it.value, it.status) }
         } else if (path.standardAmplitude) listOf(
-            ResultMetric("调节能力（较差眼）", f["amplitude_d"]?.let { "${fmt1(it)} D" } ?: "—", status("amplitude")),
+            ResultMetric("双眼调节能力", f["amplitude_d"]?.let { "${fmt1(it)} D" } ?: "—", status("amplitude")),
             ResultMetric("初步 ADD", f["add_d"]?.let { if (it > 0.0) "+${decimalString(it, 2)} D" else "暂不需要" } ?: "—", EvidenceStatus.UNAVAILABLE),
             ResultMetric("40 cm 双眼视力", nearMetricValue(VisionEye.BOTH, f["near_both_decimal"]), status("near")),
-            ResultMetric("看清最近距离", f["near_point_cm"]?.let { "${it.toInt()} cm" } ?: "—", status("amplitude")),
+            ResultMetric("看清最近距离", f["near_point_cm"]?.let { if (s.nearPoints.isNotEmpty() && s.nearPoints.all { p -> p.censored }) "< 12 cm" else "${fmt1(it)} cm" } ?: "—", status("amplitude")),
         ) else listOf(
             ResultMetric("40 cm 右眼", nearMetricValue(VisionEye.RIGHT, f["near_right_decimal"]), status("near")),
             ResultMetric("40 cm 左眼", nearMetricValue(VisionEye.LEFT, f["near_left_decimal"]), status("near")),
@@ -280,14 +282,13 @@ object ResultReports {
                     }
                 }))
                 if (path.standardAmplitude) {
-                    add(ResultSection("单眼移近法（看清最近距离）", s.nearPoints.groupBy { it.eye }.flatMap { (eye, points) ->
+                    add(ResultSection("双眼移近法（看清最近距离）", s.nearPoints.groupBy { it.eye }.flatMap { (eye, points) ->
                         points.mapIndexed { i, p ->
                             ResultRow("${eye.label}第 ${i + 1} 次", if (p.censored) "< ${PresbyopiaProtocol.PUSH_MIN_CM.toInt()} cm 仍清晰" else
                                 "${fmt1(p.distanceCm.toDouble())} cm（${fmt1(100.0 / p.distanceCm)} D）· 速度 ${p.speedCmPerSec?.let { fmt1(it.toDouble()) } ?: "—"} cm/秒")
                         }
                     } + listOf(
-                        ResultRow("右眼调节幅度", "${fmt1(f["amplitude_right_d"])} D（标准差 ${fmt1(f["amplitude_right_sd_d"])}）"),
-                        ResultRow("左眼调节幅度", "${fmt1(f["amplitude_left_d"])} D（标准差 ${fmt1(f["amplitude_left_sd_d"])}）"),
+                        ResultRow("双眼调节幅度", "${fmt1(f["amplitude_both_d"])} D（两次平均，标准差 ${fmt1(f["amplitude_both_sd_d"])}）"),
                         ResultRow("同龄参考", "最低 ${fmt1(f["hofstetter_min_d"])} D · 平均 ${fmt1(f["hofstetter_mean_d"])} D"),
                         ResultRow("初步 ADD", f["add_d"]?.let { "+${decimalString(it, 2)} D（仅供参考，配镜以验光为准）" } ?: "—"),
                     )))
@@ -302,6 +303,7 @@ object ResultReports {
                         val value = if (q.key == PresbyopiaIntake.TEST_STATE) PresbyopiaIntake.testState(s.fields) else s.fields[q.key]
                         value?.let { add(ResultRow(q.key, it)) }
                     }
+                    s.fields[PresbyopiaIntake.READING]?.let { add(ResultRow("阅读困难频率", it)) }
                     if (path.standardAmplitude) add(ResultRow("作废的移近", "${s.invalidTrialCount} 次"))
                 }))
             }
@@ -326,8 +328,8 @@ object ResultReports {
     }
 
     /**
-     * 看近调节年龄参考，按较差眼的调节幅度用 Hofstetter 平均公式（18.5 − 0.3 × 年龄）反推。
-     * 只有 A1 / A2 路径做了单眼移近法才有；近点比可测下限还近（调节幅度到上限）时只能说「不超过」某个年龄。
+     * 看近调节年龄参考，按双眼的调节幅度用 Hofstetter 平均公式（18.5 − 0.3 × 年龄）反推。
+     * 只有 A1 / A2 路径做了双眼移近法才有；近点比可测下限还近（调节幅度到上限）时只能说「不超过」某个年龄。
      */
     internal fun eyeAge(f: Map<String, Double?>): ResultHighlight? {
         val ampAge = f["amplitude_age_years"] ?: return null

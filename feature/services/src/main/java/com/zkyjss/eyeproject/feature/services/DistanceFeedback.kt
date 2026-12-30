@@ -114,7 +114,7 @@ internal data class DistanceStatus(
 internal fun ScreeningState.screeningDistanceStatus(): DistanceStatus? {
     if (pausedForBackground) return null
     val (target, tolerance) = distanceGuideTarget(this) ?: return null
-    val monocular = visionEye.takeIf { (step == ScreeningStep.NEAR_VISION && it != VisionEye.BOTH) || step == ScreeningStep.PUSH_UP }
+    val monocular = visionEye.takeIf { step == ScreeningStep.NEAR_VISION && it != VisionEye.BOTH }
     // 单眼测试允许用未遮眼测距，眼位教程仍需露出双眼。
     val visible = faceDetected || (!alignmentDistanceRequired && distanceCm > 0f &&
         (monocular != null || step == ScreeningStep.COVER))

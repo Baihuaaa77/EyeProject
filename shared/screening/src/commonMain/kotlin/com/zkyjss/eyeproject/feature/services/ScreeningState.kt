@@ -74,7 +74,7 @@ data class NearPoint(
     val censored: Boolean = false,
     /** 本次移近的距离轨迹：(相对开始移近的秒数, 平滑距离 cm)，约每 100 ms 一点，用于离线评估反应延迟。 */
     val trace: List<Pair<Float, Float>> = emptyList(),
-    /** 测的是哪只眼（单眼移近法）；旧记录为双眼。 */
+    /** 移近时的眼别。新版只记录双眼，保留历史单眼记录。 */
     val eye: VisionEye = VisionEye.BOTH,
 )
 

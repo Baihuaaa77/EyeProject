@@ -60,12 +60,12 @@ class ServiceVisualTest {
         compose.onNodeWithText("仍看得清").assertDoesNotExist()
         compose.onNodeWithText("当前 12cm").assertDoesNotExist()
         compose.onNodeWithText("速度正常", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("看着 E 慢慢移近", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("可说“模糊”或“看不清”", substring = true).assertDoesNotExist()
         compose.runOnIdle { state = state.copy(pushDistanceReady = true) }
         // 画面已就绪，但测试引擎尚未开测，拒收的点击不能触发打卡。
         compose.onNodeWithText("持续模糊，点这里").assertIsEnabled().performClick()
         compose.onNodeWithText("小芽缺水萎蔫", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("仍看得清").assertIsEnabled()
+        compose.onNodeWithText("仍看得清").assertDoesNotExist()
 
         compose.runOnIdle { state = state.copy(pushStage = PushStage.READY, pushDistanceReady = false, pushDistanceRetry = true) }
         compose.onNodeWithText("测距中断，本次未记录").assertExists()
@@ -341,6 +341,8 @@ class ServiceVisualTest {
         compose.onNodeWithText("下一题").performClick()
         compose.onNodeWithText(PresbyopiaIntake.NEED_CLEAR_WITH).performClick()
         capture("profile")
+        compose.onNodeWithText("下一题").performScrollTo().performClick()
+        compose.onNodeWithText(PresbyopiaIntake.OFTEN).performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("开始测试").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(ScreeningStep.ENVIRONMENT, vm.state.value.step) }
         assertEquals(PresbyopiaPath.B, vm.state.value.presbyopiaPath)
@@ -510,6 +512,8 @@ class ServiceVisualTest {
         compose.onNodeWithText(PresbyopiaIntake.OTHER_UNKNOWN).performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("下一题").performScrollTo().performClick()
         compose.onNodeWithText(PresbyopiaIntake.NEED_CLEAR_WITH).performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("下一题").performScrollTo().performClick()
+        compose.onNodeWithText(PresbyopiaIntake.OFTEN).performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("开始测试").performScrollTo().assertIsDisplayed()
     }
 
@@ -678,9 +682,8 @@ class ServiceVisualTest {
                             startCm = 67f,
                             currentCm = 54f,
                             speedCmPerSec = 1.9f,
-                            roundLabel = "右眼 第 1/3 次",
+                            roundLabel = "双眼 第 1/2 次",
                             onBlur = { 54f },
-                            onStillClear = {},
                         )
                         else -> {
                             val okReport = ResultReport(
@@ -740,7 +743,7 @@ class ServiceVisualTest {
         compose.mainClock.advanceTimeBy(300)
         compose.onNodeWithText("持续模糊，点这里").assertExists()
         compose.onNodeWithText("速度正常：约 1.9 cm/s").assertExists()
-        compose.onNodeWithText("右眼 第 1/3 次").assertExists()
+        compose.onNodeWithText("双眼 第 1/2 次").assertExists()
         val target = compose.onNodeWithTag("answer-optotype")
             .assertWidthIsEqualTo(64.dp).assertHeightIsEqualTo(64.dp)
             .fetchSemanticsNode().boundsInRoot
@@ -763,7 +766,7 @@ class ServiceVisualTest {
     @Test fun presbyopiaSproutStagesRenderWiltAndReadyCards() {
         var page by androidx.compose.runtime.mutableIntStateOf(0)
         var distance by mutableStateOf(52f)
-        val cue = "请遮住左眼，保持${PresbyopiaProtocol.PUSH_START_MIN_CM.toInt()}cm"
+        val cue = "请露出双眼，保持${PresbyopiaProtocol.PUSH_START_MIN_CM.toInt()}cm"
         compose.mainClock.autoAdvance = false
         compose.setContent {
             EyeProjectTheme(darkTheme = true) {
@@ -778,7 +781,7 @@ class ServiceVisualTest {
                     when (page) {
                         0 -> {
                             SproutPushUpReadyCard(
-                                roundText = "本眼第 1/3 次",
+                                roundText = "双眼第 1/2 次",
                                 cueText = cue,
                                 distanceCm = distance,
                                 minStartCm = PresbyopiaProtocol.PUSH_START_MIN_CM,
@@ -793,9 +796,8 @@ class ServiceVisualTest {
                                 startCm = 67f,
                                 currentCm = 31f,
                                 speedCmPerSec = 1.6f,
-                                roundLabel = "右眼 第 1/3 次",
+                                roundLabel = "双眼 第 1/2 次",
                                 onBlur = { 31f },
-                                onStillClear = {},
                                 previewWiltPhase = 0.55f,
                             )
                         }
@@ -804,7 +806,7 @@ class ServiceVisualTest {
             }
         }
         compose.mainClock.advanceTimeBy(300)
-        compose.onNodeWithText("本眼第 1/3 次").assertExists()
+        compose.onNodeWithText("双眼第 1/2 次").assertExists()
         compose.onNodeWithText(cue).assertExists()
         compose.onNodeWithText("请遮住右眼").assertExists()
         compose.onNodeWithText("请把手机移远一点").assertDoesNotExist()
@@ -1089,11 +1091,11 @@ class ServiceVisualTest {
                             riskLevel = ScreeningRiskLevel.MEDIUM, category = "调节功能较同龄人偏低", presbyopiaPath = PresbyopiaPath.A1,
                             subject = TestSubject("1", "小林", "SELF"),
                             features = mapOf("amplitude_d" to 2.4, "amplitude_age_years" to 53.67, "age_years" to 45.0,
-                                "amplitude_right_d" to 2.4, "amplitude_left_d" to 4.2, "near_point_cm" to 42.0,
+                                "amplitude_both_d" to 2.4, "near_point_cm" to 42.0,
                                 "near_both_decimal" to 0.6, "near_right_decimal" to 0.6, "near_left_decimal" to 0.6),
                             evidence = listOf(
                                 Evidence("amplitude", "调节能力", EvidenceStatus.ABNORMAL, "原始判定线", components = mapOf(
-                                    "right" to EvidenceStatus.ABNORMAL, "left" to EvidenceStatus.NORMAL)),
+                                    "both" to EvidenceStatus.ABNORMAL)),
                                 Evidence("near", "近视力", EvidenceStatus.NORMAL, "", components = mapOf(
                                     "right" to EvidenceStatus.NORMAL, "left" to EvidenceStatus.NORMAL, "both" to EvidenceStatus.NORMAL)),
                             )), vm)
@@ -1140,8 +1142,8 @@ class ServiceVisualTest {
     @Config(qualifiers = "zh-rCN-w320dp-h960dp-mdpi")
     fun pushRoundsKeepTheUnitOnTheSameLineWithLargeText() {
         val state = ScreeningState(step = ScreeningStep.RESULT, presbyopiaPath = PresbyopiaPath.A1,
-            riskLevel = ScreeningRiskLevel.UNKNOWN, findings = listOf("单眼移近：测距中断，已跳过移近"),
-            nearPoints = listOf(29f, 30f, 28f).map { NearPoint(it, eye = VisionEye.RIGHT) })
+            riskLevel = ScreeningRiskLevel.UNKNOWN, findings = listOf("双眼移近：测距中断，已跳过移近"),
+            nearPoints = listOf(29f, 30f).map { NearPoint(it, eye = VisionEye.BOTH) })
         val report = checkNotNull(ResultReports.screening(state))
         compose.setContent {
             EyeProjectTheme {
@@ -1155,7 +1157,7 @@ class ServiceVisualTest {
         }
         compose.onNodeWithText("本次数据不足").assertIsDisplayed()
         capture("report-push-large-text")
-        for (text in listOf("29.0", "30.0", "28.0")) {
+        for (text in listOf("29.0", "30.0")) {
             val node = compose.onNodeWithText("$text\u00a0cm", useUnmergedTree = true)
             val results = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
             node.assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {

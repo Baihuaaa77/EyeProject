@@ -109,7 +109,7 @@ internal fun ScreeningState.nearReadings(path: PresbyopiaPath): List<ResultReadi
                 val power = features["amplitude_" + key + "_d"]?.takeIf { it.isFinite() && it > 0.0 }
                 // 用相同平均调节幅度对应的最近清晰距离展示，触及设备下限时保留界限。
                 val distance = power?.let {
-                    if (it >= PresbyopiaProtocol.MAX_AMPLITUDE_D - 1e-6) "≤ " + PresbyopiaProtocol.PUSH_MIN_CM.toInt() + " cm"
+                    if (it >= PresbyopiaProtocol.MAX_AMPLITUDE_D - 1e-6 && nearPoints.all { p -> p.censored }) "< " + PresbyopiaProtocol.PUSH_MIN_CM.toInt() + " cm"
                     else (100.0 / it).number(" cm")
                 }
                 add(reading(eye.label + "最近看清距离", distance, amplitude[key], "调焦偏弱"))
@@ -160,7 +160,7 @@ internal fun ScreeningState.partialNearReadings(path: PresbyopiaPath): List<Resu
         val value = features["near_${eye.name.lowercase()}_decimal"]?.takeIf { it.isFinite() && it > 0 }
         if (value != null) record(eye.label + "近视力",
             (if (eye in nearResolutionLimitedEyes) "≥ " else "") + decimalString(value, 1))
-        else if (answers.count { it.step == ScreeningStep.NEAR_VISION && it.eye == eye } >= 4) {
+        else if (NearAcuity.complete(answers, eye)) {
             record(eye.label + "近视力", "未通过最大档")
         }
     }
@@ -173,7 +173,7 @@ internal fun ScreeningState.partialNearReadings(path: PresbyopiaPath): List<Resu
             val points = nearPoints.filter { it.eye == eye && it.distanceCm.isFinite() && it.distanceCm > 0f }
             if (points.isEmpty()) continue
             val values = points.map {
-                (if (it.censored) "≤ " else "") + decimalString(it.distanceCm.toDouble(), 1)
+                (if (it.censored) "< " else "") + decimalString(it.distanceCm.toDouble(), 1)
             }
             add(ResultReading(eye.label + "移近记录", values.joinToString("、") + " cm",
                 EvidenceStatus.UNCERTAIN, "已测得", rounds = values.map { "$it cm" }))

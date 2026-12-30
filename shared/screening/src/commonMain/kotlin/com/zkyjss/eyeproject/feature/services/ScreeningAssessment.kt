@@ -1,5 +1,6 @@
 package com.zkyjss.eyeproject.feature.services
 
+import com.zkyjss.eyeproject.strabismuslab.SymmetricDualCodeProtocol
 import com.zkyjss.eyeproject.strabismuslab.SymmetricStageAnalysis
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -46,25 +47,23 @@ data class ScreeningAssessment(
 
 object ScreeningAssessmentModel {
     /** 双眼时空验真、恒亮遮盖跟踪和分段拒判。 */
-    const val VERSION = "strabismuslab-sym-v44-dual-cover"
+    const val VERSION = "strabismuslab-sym-v45-dual-cover"
 
     /**
-     * 老视 rules-3（专家 2026-11-02）：按测前戴镜问卷分 A1 / A2 / B / C 检查路径；只有 A1 / A2 做单眼移近法
-     * （每眼 3 次有效测量、调节幅度取算术平均）、与同龄参考比较并估算初步 ADD；B、C 只评价当前戴镜状态下的近视觉；
-     * 多距离视力改为 67 / 50 / 33 cm；远近切换可选，只描述不判定。
+     * 老视规则 4。双眼移近两次，按调节幅度取均值。阅读困难辅助提示复核，不改变分流。
      */
-    const val PRESBYOPIA_VERSION = "presbyopia-11.02-rules-3"
+    const val PRESBYOPIA_VERSION = "presbyopia-binocular-rules-4"
 
     fun version(kind: ScreeningKind): String = if (kind == ScreeningKind.PRESBYOPIA) PRESBYOPIA_VERSION else VERSION
 
     // region 老视
 
-    /** 一只眼的调节幅度：每次近点按 100 / 近点（cm）换算为 D，三次取算术平均；近点 < 12 cm 按可测上限计。 */
+    /** 双眼调节幅度：每次近点按 100 / 近点（cm）换算为 D，两次取算术平均；近点 < 12 cm 按可测上限计。 */
     private class EyeAmplitude(val eye: VisionEye, points: List<NearPoint>) {
         val count = points.size
         private val censored = points.count { it.censored }
         val values = points.map { if (it.censored || it.distanceCm <= 0f) PresbyopiaProtocol.MAX_AMPLITUDE_D else 100.0 / it.distanceCm }
-        val mean: Double? = values.takeIf { count >= PresbyopiaProtocol.PUSH_REPEATS }?.average()
+        val mean: Double? = values.takeIf { count == PresbyopiaProtocol.PUSH_REPEATS }?.average()
         val sd: Double? = mean?.takeIf { values.size >= 2 }?.let { m -> sqrt(values.sumOf { (it - m) * (it - m) } / (values.size - 1)) }
         val range = PresbyopiaProtocol.amplitudeRange(points.filter { !it.censored }.map { it.distanceCm.toDouble() }, censored > 0)
         val speed = median(points.mapNotNull { it.speedCmPerSec?.toDouble() })
@@ -77,8 +76,9 @@ object ScreeningAssessmentModel {
         val standard = path.standardAmplitude
         val near = state.answers.filter { it.step == ScreeningStep.NEAR_VISION }
         val flip = state.answers.filter { it.step == ScreeningStep.FLIPPER }
-        fun threshold(eye: VisionEye): Double? = near.filter { it.eye == eye }.groupBy { it.level }
-            .filterValues { it.size >= 4 && it.count(VisionAnswer::correct) >= 3 }.keys.maxOrNull()?.toDouble()
+        fun threshold(eye: VisionEye) = NearAcuity.threshold(near, eye)?.toDouble()
+        val reading = state.fields[PresbyopiaIntake.READING]
+        val often = reading == PresbyopiaIntake.OFTEN
         val right = threshold(VisionEye.RIGHT)
         val left = threshold(VisionEye.LEFT)
         val both = threshold(VisionEye.BOTH)
@@ -87,24 +87,22 @@ object ScreeningAssessmentModel {
         val age = state.fields["年龄"]?.toDoubleOrNull()
         val minAmp = age?.let(PresbyopiaProtocol::minimumAmplitude)
         val avgAmp = age?.let(PresbyopiaProtocol::averageAmplitude)
-        val eyes = if (standard) PresbyopiaProtocol.PUSH_EYES.map { eye -> EyeAmplitude(eye, state.nearPoints.filter { it.eye == eye }) } else emptyList()
-        // 与同龄比较、阅读储备与 ADD 按调节幅度较低的一只眼
-        val worse = eyes.takeIf { group -> group.all { it.mean != null } }?.minByOrNull { it.mean!! }
-        val amplitude = worse?.mean
+        val eyes = if (standard && !state.pushSkipped) PresbyopiaProtocol.PUSH_EYES.map { eye -> EyeAmplitude(eye, state.nearPoints.filter { it.eye == eye }) } else emptyList()
+        val binocular = eyes.singleOrNull()
+        val amplitude = binocular?.mean
         val ampAge = amplitude?.let(PresbyopiaProtocol::amplitudeAge)
         val addD = amplitude?.let(PresbyopiaProtocol::tentativeAdd)
         val flipDone = standard && state.flipperIncomplete == null && flip.isNotEmpty()
         val cycles = PresbyopiaProtocol.flipperCycles(flip)
         val curve = state.curvePoints
         fun curveAt(cm: Float) = curve.firstOrNull { it.distanceCm == cm }?.thresholdDecimal?.toDouble()
-        fun eye(e: VisionEye) = eyes.firstOrNull { it.eye == e }
         val features = linkedMapOf<String, Double?>(
             "age_years" to age,
             "near_right_decimal" to right, "near_left_decimal" to left, "near_both_decimal" to both,
-            "amplitude_right_d" to eye(VisionEye.RIGHT)?.mean, "amplitude_left_d" to eye(VisionEye.LEFT)?.mean,
-            "amplitude_right_sd_d" to eye(VisionEye.RIGHT)?.sd, "amplitude_left_sd_d" to eye(VisionEye.LEFT)?.sd,
+            "amplitude_both_d" to amplitude, "amplitude_both_sd_d" to binocular?.sd,
+            "reading_difficulty" to PresbyopiaIntake.readingChoices.take(3).indexOf(reading).takeIf { it >= 0 }?.toDouble(),
             "amplitude_d" to amplitude,
-            "amplitude_low_d" to worse?.range?.first, "amplitude_high_d" to worse?.range?.second,
+            "amplitude_low_d" to binocular?.range?.first, "amplitude_high_d" to binocular?.range?.second,
             "near_point_cm" to amplitude?.let { 100.0 / it },
             "push_speed_cm_s" to median(eyes.mapNotNull { it.speed }),
             "hofstetter_min_d" to minAmp,
@@ -123,7 +121,9 @@ object ScreeningAssessmentModel {
         val qualityReasons = buildList {
             for (eye in VisionEye.entries) {
                 val count = near.count { it.eye == eye }
-                if (count < 4) add("${eye.label}近视力：有效作答 $count 题，至少需要 4 题")
+                if (eye in state.nearResolutionLimitedEyes && (threshold(eye) ?: 0.0) < 0.5)
+                    add("${eye.label}近视力：屏幕无法显示 0.5 档，无法确认看近视力")
+                else if (!NearAcuity.complete(near, eye)) add("${eye.label}近视力：有效作答 $count 题，尚未确认视力档位")
             }
             if (curve.count { it.thresholdDecimal != null } < 2) {
                 val missing = PresbyopiaProtocol.CURVE_DISTANCES.mapNotNull { cm ->
@@ -138,8 +138,8 @@ object ScreeningAssessmentModel {
                 add("多距离视力有效距离不足 2 个：${missing.joinToString("，")}")
             }
             if (standard) {
-                if (state.pushSkipped) add("单眼移近：测距中断，已跳过移近")
-                else eyes.filter { it.count < PresbyopiaProtocol.PUSH_REPEATS }
+                if (state.pushSkipped) add("双眼移近：测距中断，已跳过移近")
+                else eyes.filter { it.count != PresbyopiaProtocol.PUSH_REPEATS }
                     .forEach { add("${it.eye.label}有效移近测量不足 ${PresbyopiaProtocol.PUSH_REPEATS} 次，已记录 ${it.count} 次") }
                 if (age == null) add("缺少年龄，无法与同龄参考对照")
             }
@@ -174,8 +174,10 @@ object ScreeningAssessmentModel {
         val eyeStatus = eyes.associate { e -> e.eye to guardBand(e.mean!!, e.range.first, e.range.second, normalMin = minAmp!!) }
         val ampStatus = if (standard) combineStatus(eyeStatus.values.toList()) else EvidenceStatus.UNAVAILABLE
         // 较早老视样下降：45 岁前、可靠地低于同龄最小值且不足舒适阅读所需（误差范围上界都不够）
-        val early = ampStatus == EvidenceStatus.ABNORMAL && age!! < 45 && worse!!.range.second < PresbyopiaProtocol.COMFORT_RESERVE_D
+        val early = ampStatus == EvidenceStatus.ABNORMAL && age!! < 45 && binocular!!.range.second < PresbyopiaProtocol.COMFORT_RESERVE_D
+        val reviewReading = often && reducedEyes.isEmpty() && ampStatus != EvidenceStatus.ABNORMAL
         val status = when {
+            reviewReading -> "自述经常阅读困难，建议复核近用视力"
             path == PresbyopiaPath.B -> if (reducedEyes.isEmpty()) "戴现有眼镜时看近基本够用" else "戴现有眼镜时看近仍较吃力"
             path == PresbyopiaPath.C -> if (reducedEyes.isEmpty()) "当前戴镜状态下看近基本够用" else "当前戴镜状态下看近较吃力"
             early -> "存在较早老视样功能下降"
@@ -200,7 +202,7 @@ object ScreeningAssessmentModel {
                     }
                     add("同龄参考：最低 ${fmt(minAmp!!)} D、平均 ${fmt(avgAmp!!)} D（Hofstetter 公式，${age!!.toInt()} 岁）")
                     add("40 cm 阅读需调节 ${fmt(PresbyopiaProtocol.READING_DEMAND_D)} D，舒适阅读约需 ${fmt(PresbyopiaProtocol.COMFORT_RESERVE_D)} D")
-                    add("判定：每只眼的误差范围整体低于同龄最低参考才算偏低；两只眼取较差的结论")
+                    add("判定：双眼两次测量的误差范围整体低于同龄参考才提示偏低，仅供筛查参考")
                 },
                 components = PresbyopiaProtocol.PUSH_EYES.associate { eye ->
                     eye.name.lowercase() to (eyeStatus[eye] ?: EvidenceStatus.UNAVAILABLE)
@@ -211,7 +213,7 @@ object ScreeningAssessmentModel {
                 buildList {
                     add(nearText)
                     add("不同距离双眼视力：$curveText")
-                    add("每档 4 题、对 3 题算通过；老视手机初筛参考 ≥ 0.5")
+                    add("每档最多 4 题，答对 3 题通过，试探档不单独计分；老视手机初筛参考 ≥ 0.5")
                     if (state.nearResolutionLimitedEyes.isNotEmpty() || curve.any { it.resolutionLimited }) {
                         add("注：标有「屏限」表示已达到本机屏幕清晰显示的最小视标极限，并非您的实际视力上限；老视初筛重点识别 0.5 以下近视力下降。")
                     }
@@ -221,8 +223,9 @@ object ScreeningAssessmentModel {
                 }),
         )
         val findings = buildList {
+            if (often) add("您经常需要把小字拿远才能看清，建议结合日常阅读距离和戴镜情况复查。")
             if (standard) {
-                add("$status：${eyes.joinToString("、") { "${it.eye.label}调节幅度约 ${fmt(it.mean!!)} D" }}（每眼 ${PresbyopiaProtocol.PUSH_REPEATS} 次平均），" +
+                add("$status：${eyes.joinToString("、") { "${it.eye.label}调节幅度约 ${fmt(it.mean!!)} D" }}（${PresbyopiaProtocol.PUSH_REPEATS} 次平均），" +
                     "同龄最低参考 ${fmt(minAmp!!)} D、平均 ${fmt(avgAmp!!)} D。")
                 add("40 cm 阅读需调节 ${fmt(PresbyopiaProtocol.READING_DEMAND_D)} D；舒适阅读一般需约 ${fmt(PresbyopiaProtocol.COMFORT_RESERVE_D)} D（保留一半储备），" +
                     "本次${if (amplitude!! >= PresbyopiaProtocol.COMFORT_RESERVE_D) "可满足" else "不足"}。")
@@ -240,7 +243,7 @@ object ScreeningAssessmentModel {
         val riskLevel = when {
             early || (ampStatus == EvidenceStatus.ABNORMAL && nearStatus == EvidenceStatus.ABNORMAL) -> ScreeningRiskLevel.HIGH
             ampStatus == EvidenceStatus.ABNORMAL || nearStatus == EvidenceStatus.ABNORMAL -> ScreeningRiskLevel.MEDIUM
-            ampStatus == EvidenceStatus.UNCERTAIN -> ScreeningRiskLevel.UNCERTAIN
+            reviewReading || ampStatus == EvidenceStatus.UNCERTAIN -> ScreeningRiskLevel.UNCERTAIN
             else -> ScreeningRiskLevel.LOW
         }
         return ScreeningAssessment(PRESBYOPIA_VERSION, "可用于探索性评估", riskLevel, path.scope, status, features, findings,
@@ -274,7 +277,7 @@ object ScreeningAssessmentModel {
             when {
                 !bothCodeVerified -> "${stage}时${which(left.codeVerified, right.codeVerified)}反光未能匹配双灯变化"
                 !bothSpatialVerified -> "${stage}时${which(left.spatialVerified, right.spatialVerified)}反光位置不稳定"
-                effectiveFrames < 12 -> "${stage}仅取得 $effectiveFrames 帧，需要至少 12 帧"
+                effectiveFrames < SymmetricDualCodeProtocol.MIN_LIT_FRAMES -> "${stage}仅取得 $effectiveFrames 帧，需要至少 ${SymmetricDualCodeProtocol.MIN_LIT_FRAMES} 帧"
                 originalAsymmetry != null && !calibrated -> "${stage}双眼反光已确认（$effectiveFrames 帧），缺少遮盖参考，暂不能计算眼位"
                 else -> "${stage}眼位不稳定"
             }
@@ -590,7 +593,7 @@ data class StrabismusMeasures(
         internal fun needsReleaseRetry(
             samples: List<EyeMotionSample>, mark: CoverMark, near: SymmetricStageAnalysis,
         ): Boolean = mark.source == "CAMERA" && mark.uncovered != null &&
-            near.bothCodeVerified && near.bothSpatialVerified && near.effectiveFrames >= 12 &&
+            near.bothCodeVerified && near.bothSpatialVerified && near.effectiveFrames >= SymmetricDualCodeProtocol.MIN_LIT_FRAMES &&
             releaseTracks(samples, listOf(mark), near).isEmpty()
 
         private fun releaseTracks(
@@ -707,7 +710,7 @@ data class StrabismusMeasures(
 }
 
 internal fun SymmetricStageAnalysis.reportable() =
-        (originalAsymmetry == null || calibrated) && fullyVerified && effectiveFrames >= 12 && deltaL1L2Prism in 0.0..6.0 &&
+        (originalAsymmetry == null || calibrated) && fullyVerified && effectiveFrames >= SymmetricDualCodeProtocol.MIN_LIT_FRAMES && deltaL1L2Prism in 0.0..6.0 &&
             hde3dPrism.isFinite() && vde3dPrism.isFinite() &&
             sigmaGeomHdePrism?.let { it.isFinite() && it >= 0.0 } == true &&
             sigmaGeomVdePrism?.let { it.isFinite() && it >= 0.0 } == true

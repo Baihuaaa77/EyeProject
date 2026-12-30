@@ -77,7 +77,7 @@ class EvidenceComponentsTest {
             List(4) { VisionAnswer(ScreeningStep.NEAR_VISION, 40f, level, 0, 0, true, 500, 20f, eye) }
         },
         nearPoints = if (path.standardAmplitude) PresbyopiaProtocol.PUSH_EYES.flatMap { eye ->
-            List(PresbyopiaProtocol.PUSH_REPEATS) { NearPoint(if (eye == VisionEye.RIGHT) 41f else 25f, eye = eye) }
+            List(PresbyopiaProtocol.PUSH_REPEATS) { NearPoint(41f, eye = eye) }
         } else emptyList(),
         curvePoints = listOf(CurvePoint(50f, 0.8f), CurvePoint(33f, 0.8f)),
     )
@@ -91,13 +91,13 @@ class EvidenceComponentsTest {
             assertEquals("左眼近视力", readings.first().label)
             assertEquals("偏低", readings.first().verdict)
             assertEquals("正常", readings.single { it.label == "右眼近视力" }.verdict)
-            assertEquals(if (path.standardAmplitude) 5 else 3, readings.size)
+            assertEquals(if (path.standardAmplitude) 4 else 3, readings.size)
             val amplitude = result.item("amplitude")
             if (path.standardAmplitude) {
-                assertEquals(mapOf("right" to EvidenceStatus.UNCERTAIN, "left" to EvidenceStatus.NORMAL), amplitude.components)
+                assertEquals(mapOf("both" to EvidenceStatus.UNCERTAIN), amplitude.components)
                 assertEquals(EvidenceStatus.UNCERTAIN, amplitude.status)
             } else {
-                assertEquals(mapOf("right" to EvidenceStatus.UNAVAILABLE, "left" to EvidenceStatus.UNAVAILABLE), amplitude.components)
+                assertEquals(mapOf("both" to EvidenceStatus.UNAVAILABLE), amplitude.components)
             }
             assertEquals(ScreeningRiskLevel.MEDIUM, result.riskLevel)
         }
@@ -105,7 +105,7 @@ class EvidenceComponentsTest {
 
     @Test fun incompleteNearVisionHasNoComponentGrades() {
         val state = nearState(PresbyopiaPath.A1)
-        val result = ScreeningAssessmentModel.presbyopia(state.copy(answers = state.answers.drop(1)))
+        val result = ScreeningAssessmentModel.presbyopia(state.copy(answers = state.answers.drop(2)))
         assertEquals(ScreeningRiskLevel.UNKNOWN, result.riskLevel)
         assertTrue(result.evidence.isEmpty())
     }

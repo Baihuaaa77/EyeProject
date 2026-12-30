@@ -67,12 +67,12 @@ internal class DualCodeTiming(val ticks: List<SymmetricDisplayTick>, val split: 
         return best
     }
 
-    private fun response(rows: List<AlignedEye>, dark: FloatArray, a: XY, b: XY): DoubleArray {
+    private fun response(rows: List<AlignedEye>, dark: FloatArray, a: XY, b: XY, local: LocalReflectionBackground? = null): DoubleArray {
         val x = Probe(a)
         val y = Probe(b)
         val raw = DoubleArray(rows.size) { i ->
             val img = rows[i].image
-            max(x.value(img,dark),y.value(img,dark))
+            local?.response(rows[i]) ?: max(x.value(img,dark),y.value(img,dark))
         }
         val median = raw.toList().mid()
         val range = 3.5*1.4826*(raw.map { abs(it-median) }.mid()+1e-6)
@@ -100,16 +100,30 @@ internal class DualCodeTiming(val ticks: List<SymmetricDisplayTick>, val split: 
     fun fitAnchors(track: EyeTrack, dark: FloatArray, a: XY, b: XY): Pair<Double, Double>? {
         val train = track.frames.takeWhile { it.frame.timeMs < split }
         if (train.size < 12) return null
-        val first = response(train,dark,a,b)
-        return (0..60 step 4).map { it.toDouble() to corr(train,first,it.toDouble(),0) }
-            .filter { it.second.isFinite() }.maxByOrNull { it.second }
+        return fit(train,response(train,dark,a,b))
     }
 
-    fun verify(track: EyeTrack, dark: FloatArray, a: XY, b: XY): Verification? {
-        val (lag,fit) = fitAnchors(track,dark,a,b) ?: return null
+    private fun fit(train: List<AlignedEye>, first: DoubleArray) =
+        (0..60 step 4).map { it.toDouble() to corr(train,first,it.toDouble(),0) }
+            .filter { it.second.isFinite() }.maxByOrNull { it.second }
+
+    /** 前半段锁定背景方案和时延。强信号沿用旧算法，不按留出段的通过与否切换方案。 */
+    fun prepare(track: EyeTrack, dark: FloatArray, a: XY, b: XY, groupingLag: Double): ReflectionFit? {
+        val train = track.frames.takeWhile { it.frame.timeMs < split }
+        val (lag, score) = fitAnchors(track,dark,a,b) ?: return null
+        val original = ReflectionFit(lag,score,null)
+        if (score >= .65) return original
+        val local = LocalReflectionBackground.create(train,this,groupingLag,a,b) ?: return original
+        val (adjusted, quality) = fit(train, response(train,dark,a,b,local)) ?: return original
+        return if (quality >= .35 && quality > score + .05) ReflectionFit(adjusted,quality,local) else original
+    }
+
+    fun verify(track: EyeTrack, dark: FloatArray, a: XY, b: XY, prepared: ReflectionFit? = null): Verification? {
+        val chosen = prepared ?: fitAnchors(track,dark,a,b)?.let { ReflectionFit(it.first,it.second,null) } ?: return null
+        val (lag,fit,background) = chosen
         val held = track.frames.dropWhile { it.frame.timeMs < split }
         if (held.size < 12) return null
-        val second = response(held,dark,a,b)
+        val second = response(held,dark,a,b,background)
         val actual = corr(held,second,lag,0)
         val wrong = (1..63).map { corr(held,second,lag,it) }
         if (!actual.isFinite() || wrong.any { !it.isFinite() }) return null
@@ -117,14 +131,25 @@ internal class DualCodeTiming(val ticks: List<SymmetricDisplayTick>, val split: 
     }
 }
 
+internal data class ReflectionFit(val lag: Double, val quality: Double, val background: LocalReflectionBackground?)
+
 internal data class Verification(val lag: Double, val train: Double, val held: Double, val wrong: Double) {
     val passed get() = train >= 0.35 && held >= 0.30 && held-wrong > 0.15
 }
 
 /** 只在两处锚点算 3×3 DoG 均值，等价于全图带通后采样，避免每帧建立大数组。 */
-private class Probe(p: XY) {
+internal class Probe(p: XY) {
     val x = p.x.roundToInt()
     val y = p.y.roundToInt()
+    fun sample(img: ByteArray, shift: Int): Double {
+        var sum = 0.0
+        var i = 0
+        for (dy in -r..r) {
+            val base = (y+dy)*W+x+shift
+            for (dx in -r..r) sum += kernel[i++] * img[base+dx].gray()
+        }
+        return sum
+    }
     fun value(img: ByteArray, dark: FloatArray): Double {
         var s = 0.0
         for (d in -r..r) for (e in -r..r) {

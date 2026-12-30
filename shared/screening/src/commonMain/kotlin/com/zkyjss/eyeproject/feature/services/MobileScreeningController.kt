@@ -159,7 +159,6 @@ class MobileScreeningController(
             "eyeReady" -> screening.readyForNearEye()
             "pushStart" -> screening.startPushTrial()
             "blur" -> screening.markPushBlur()
-            "pushStillClear" -> screening.markPushStillClear()
             "skipPushUp" -> screening.skipPushUp()
             "retryNearQuestion" -> screening.retryNearQuestion()
             "advanceAfterDisplayLimit" -> screening.advanceAfterDisplayLimit()
@@ -209,12 +208,16 @@ class MobileScreeningController(
      * 返回 1 已作答、0 没有指令、-1 回声（苹果端据此丢弃本次识别会话里已累积的文字）。
      */
     fun voiceAnswer(text: String, echoOf: String?): Int {
-        val parsed = VoiceCommandParser.parse(text)
+        val state = screening.state.value
+        val moving = state.step == ScreeningStep.PUSH_UP && state.pushStage == PushStage.APPROACH
+        if (moving && echoOf != null && VoiceCommandParser.mentions(echoOf, VoiceCommand.Blur) &&
+            VoiceCommandParser.mentions(text, VoiceCommand.Blur)) return -1
+        val parsed = if (moving) VoiceCommandParser.parsePush(text) else VoiceCommandParser.parse(text)
         if (parsed != null && echoOf != null && VoiceCommandParser.mentions(echoOf, parsed)) return -1
         when(val command = parsed) {
             is VoiceCommand.Direction -> answer(command.direction,true)
             VoiceCommand.Unsure -> answer(-1,true)
-            VoiceCommand.Blur -> action("blur")
+            VoiceCommand.Blur -> if (moving && state.pushDistanceReady) action("blur") else return 0
             VoiceCommand.Ready -> {
                 val s = screening.state.value
                 if (s.step == ScreeningStep.PUSH_UP) action("pushStart")
@@ -420,7 +423,7 @@ class MobileScreeningController(
                 put("leftEyeVisible",s.leftEyeVisible); put("rightEyeVisible",s.rightEyeVisible)
                 put("pausedForBackground",s.pausedForBackground)
                 put("canSkipCurve67",s.step == ScreeningStep.DISTANCE_CURVE && !s.resolutionAdvancePending && PresbyopiaProtocol.CURVE_DISTANCES.getOrNull(s.curveIndex)?.let { it >= 60f } == true)
-                val monocularEye = if ((s.step == ScreeningStep.NEAR_VISION && s.visionEye != VisionEye.BOTH) || s.step == ScreeningStep.PUSH_UP) s.visionEye else null
+                val monocularEye = if (s.step == ScreeningStep.NEAR_VISION && s.visionEye != VisionEye.BOTH) s.visionEye else null
                 put("monocularEye",monocularEye?.name)
                 put("secondsLeft",s.secondsLeft); put("trialVisible",s.trialVisible); put("trialId",s.trialId)
                 val target = distanceGuideTarget(s)
@@ -463,8 +466,7 @@ class MobileScreeningController(
                 put("visionQuestion", s.trialIndex + 1)
                 put("pushDistanceReady", s.pushDistanceReady)
                 put("pushDistanceRetry", s.pushDistanceRetry)
-                put("pushStillClearAvailable", s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.APPROACH && s.pushDistanceReady &&
-                    s.distanceCm in 1f..PresbyopiaProtocol.PUSH_MIN_CM)
+                put("pushRepeats", PresbyopiaProtocol.PUSH_REPEATS)
                 put("pushSpeedCmPerSec", s.pushSpeedCmPerSec?.toDouble())
                 put("pushStartCm", s.pushStartCm?.toDouble())
                 put("correctCount", s.answers.count { it.correct })

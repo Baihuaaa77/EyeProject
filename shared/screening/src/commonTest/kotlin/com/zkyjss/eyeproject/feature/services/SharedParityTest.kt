@@ -26,7 +26,7 @@ class SharedParityTest {
         val answers = VisionEye.entries.flatMap { eye -> List(4) { VisionAnswer(ScreeningStep.NEAR_VISION,40f,0.8f,0,0,true,500,20f,eye) } } +
             List(8) { VisionAnswer(ScreeningStep.FLIPPER,if (it % 2 == 0) 50f else 25f,0.2f,1,1,true,500,20f) }
         val state = ScreeningState(fields = mapOf("年龄" to "50"),presbyopiaPath = PresbyopiaPath.A1,answers = answers,
-            nearPoints = PresbyopiaProtocol.PUSH_EYES.flatMap { eye -> List(3) { NearPoint(20f,eye = eye) } },
+            nearPoints = PresbyopiaProtocol.PUSH_EYES.flatMap { eye -> List(2) { NearPoint(20f,eye = eye) } },
             curvePoints = listOf(CurvePoint(67f,0.8f),CurvePoint(50f,0.8f),CurvePoint(33f,0.8f)))
         val result = ScreeningAssessmentModel.presbyopia(state)
         assertEquals(ScreeningRiskLevel.LOW,result.riskLevel)
@@ -42,7 +42,8 @@ class SharedParityTest {
         engine.configure(ScreeningKind.PRESBYOPIA)
         val distance = PresbyopiaProtocol.CURVE_DISTANCES.first()
         engine._state.value = engine.state.value.copy(step = ScreeningStep.DISTANCE_CURVE,
-            direction = 2, trialVisible = true, trialId = 1, trialDistanceCm = distance)
+            direction = 2, trialVisible = true, trialId = 1, trialDistanceCm = distance,
+            visionLevel = 0.3f, trialOptotypePx = OptotypeGeometry.calculate(platform.display, 0.3f, distance).sizePx)
         engine.markTrialPresented(1, now)
 
         fun sample(direction: Int) {
@@ -242,7 +243,8 @@ class SharedParityTest {
         engine.nextFromProfile()
         assertEquals(ScreeningStep.PROFILE,engine.state.value.step, "没答戴镜问卷不能开始")
         mapOf(PresbyopiaIntake.REFRACTION to PresbyopiaIntake.REFRACTION_NO, PresbyopiaIntake.GLASSES_USE to PresbyopiaIntake.USE_READING,
-            PresbyopiaIntake.DISTANCE_NEED to PresbyopiaIntake.NEED_NONE, PresbyopiaIntake.TEST_STATE to PresbyopiaIntake.STATE_NONE)
+            PresbyopiaIntake.DISTANCE_NEED to PresbyopiaIntake.NEED_NONE, PresbyopiaIntake.TEST_STATE to PresbyopiaIntake.STATE_NONE,
+            PresbyopiaIntake.READING to "从不")
             .forEach { (k, v) -> engine.setField(k, v) }
         engine.nextFromProfile(); engine.startCamera(); runCurrent()
         assertEquals(PresbyopiaPath.A2,engine.state.value.presbyopiaPath)

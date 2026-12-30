@@ -9,11 +9,10 @@ object PresbyopiaMetrics {
         return buildList {
             VisionEye.entries.forEach { eye ->
                 val eyeAnswers = near.filter { it.eye == eye }
-                val threshold = eyeAnswers.groupBy { it.level }
-                    .filterValues { group -> group.size == 4 && group.count { it.correct } >= 3 }.keys.maxOrNull()
+                val threshold = NearAcuity.threshold(near, eye)
                 add("40 cm ${eye.label}近视力：${threshold?.let { "最高通过 $it" } ?: "未通过测试等级"}；${eyeAnswers.count { it.correct }}/${eyeAnswers.size} 题正确${if (eye in resolutionLimitedEyes) "；更小视标受屏幕像素限制" else ""}")
             }
-            add("距离—视觉表现：40 cm ${near.filter { it.eye == VisionEye.BOTH }.groupBy { it.level }.filterValues { g -> g.size == 4 && g.count { it.correct } >= 3 }.keys.maxOrNull() ?: "—"} · " +
+            add("距离—视觉表现：40 cm ${NearAcuity.threshold(near, VisionEye.BOTH) ?: "—"} · " +
                 curve.joinToString(" · ") { "${it.distanceCm.toInt()} cm ${it.thresholdDecimal ?: "—"}${if (it.resolutionLimited) "（像素受限）" else ""}" })
             points.groupBy { it.eye }.forEach { (eye, eyePoints) ->
                 if (eyePoints.size < PresbyopiaProtocol.PUSH_REPEATS) {

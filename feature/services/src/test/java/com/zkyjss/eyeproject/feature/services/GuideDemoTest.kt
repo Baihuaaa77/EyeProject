@@ -33,7 +33,9 @@ class GuideDemoTest {
     }
 
     @Test fun eyePreparationNamesOnlyTheCoveredEyeAndDistance() {
-        val left = ScreeningState(step = ScreeningStep.PUSH_UP, visionEye = VisionEye.LEFT)
+        val binocular = ScreeningState(step = ScreeningStep.PUSH_UP, visionEye = VisionEye.BOTH)
+        assertEquals("请露出双眼，保持40cm", binocular.coverPreparationCue())
+        val left = ScreeningState(step = ScreeningStep.NEAR_VISION, visionEye = VisionEye.LEFT)
         assertEquals("请遮住右眼，保持40cm", left.coverPreparationCue())
         assertEquals("请遮住左眼，保持40cm", left.copy(visionEye = VisionEye.RIGHT).coverPreparationCue())
         assertEquals("请露出双眼，保持40cm", left.copy(step = ScreeningStep.NEAR_VISION, visionEye = VisionEye.BOTH).coverPreparationCue())

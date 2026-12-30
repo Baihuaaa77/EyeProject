@@ -133,7 +133,7 @@ fun screeningVoiceCue(s: ScreeningState): String {
         ScreeningStep.NEAR_VISION -> "请遮住左眼，选择视标的开口方向。"
         ScreeningStep.DISTANCE_CURVE -> "请用双眼看视标。够不到六十七厘米，可以跳过这一段。"
         ScreeningStep.FLIPPER -> "请在五十厘米和二十五厘米之间切换，停稳后选择方向。"
-        ScreeningStep.PUSH_UP -> "请遮住左眼，从四十厘米开始。模糊时停一下，仍看不清再点按。"
+        ScreeningStep.PUSH_UP -> "请睁开双眼。持续看不清时，说模糊，或点按屏幕。"
         else -> screeningGuideText(s)
     }
     if (s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.APPROACH) {

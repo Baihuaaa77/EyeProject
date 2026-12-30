@@ -62,7 +62,6 @@ class ScreeningTestViewModel @Inject constructor(
     fun startPushTrial() = engine.startPushTrial()
     fun skipPushUp() = engine.skipPushUp()
     fun markPushBlur() = engine.markPushBlur()
-    fun markPushStillClear() = engine.markPushStillClear()
     fun retryNearQuestion() = engine.retryNearQuestion()
     fun advanceAfterDisplayLimit() = engine.advanceAfterDisplayLimit()
     fun markCover() = engine.markCover()

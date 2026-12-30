@@ -102,7 +102,7 @@ final class EyeRuntime: ObservableObject {
     private var gestureActive = false
     private var gestureGeneration = 0
     @Published var voiceAnswersForThisTest = false
-    private var allowsVoiceAnswer: Bool { kind != "PRESBYOPIA" || voiceAnswersForThisTest }
+    private var allowsVoiceAnswer: Bool { kind != "PRESBYOPIA" || voiceAnswersForThisTest || pushApproaching }
     private lazy var presentation = FramePresentationMarker { [weak self] id in
         guard let self = self, !self.closed, self.isForeground else { return }
         self.controller.markPresented(trialId: id)
@@ -278,7 +278,7 @@ final class EyeRuntime: ObservableObject {
         if pushApproaching && !moveSpoken {
             moveSpoken = true
             readQuestion(ScreeningInstructions.shared.pushSpeech)
-            entrySpeechUntil = Date().addingTimeInterval(2.6)
+            entrySpeechUntil = Date().addingTimeInterval(4.0)
         }
         if phase == "Profile" || phase == "PROFILE" || Date() < entrySpeechUntil { return }
         if number("alignmentCountdown") > 0 {

@@ -43,7 +43,7 @@ struct SystemSettingsPage: View {
             ListGroup(title: "语音") {
                 SwitchRow(title: "语音辅助",isOn: Binding(get: { voice.enabled || voice.answersEnabled },set: { voice.enabled = $0; voice.answersEnabled = $0 }),subtitle: "播报与作答")
                 if let testVoiceAnswers {
-                    SwitchRow(title: "本次使用语音作答", isOn: Binding(
+                    SwitchRow(title: "本次方向题语音作答", isOn: Binding(
                         get: { voice.answersEnabled && testVoiceAnswers.wrappedValue },
                         set: { testVoiceAnswers.wrappedValue = $0 }
                     ))

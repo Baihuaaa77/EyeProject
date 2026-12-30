@@ -247,28 +247,18 @@ class CoverDetectorTest {
         engine.close()
     }
 
-    @Test fun presbyopiaPushUpRejectsWrongCoverAndAnInterruptedAttempt() = runTest {
+    @Test fun pushStartsWithBothEyesAndNeedsNoCover() = runTest {
         val session = cameraSession(ScreeningKind.PRESBYOPIA)
         val engine = session.engine
-        val both = atDistance(face(), 9f)
-        val leftHidden = atDistance(face(left = 0f, leftClosed = true), 9f)
-        val rightHidden = atDistance(face(right = 0f, rightClosed = true), 9f)
-        feedFor(session, both, 800)
+        feedFor(session, face(), 800)
         engine.startPushUp()
         engine.confirmGuide()
-        feedFor(session, rightHidden, 1_200)
+        feedFor(session, atDistance(face(), 9f), 1_600)
         engine.startPushTrial()
-        assertEquals(PushStage.READY, engine.state.value.pushStage)
-        feedFor(session, leftHidden, 1_600)
-        engine.startPushTrial()
+        assertEquals(VisionEye.BOTH, engine.state.value.visionEye)
         assertEquals(PushStage.APPROACH, engine.state.value.pushStage)
-        // 短暂丢脸/瞬时露出不中断移近；明确松手变成双眼睁开持续 ≥ 1.2 秒才判遮盖中断
-        feedFor(session, both, 100)
+        feedFor(session, atDistance(face(), 9f), 1_800)
         assertEquals(PushStage.APPROACH, engine.state.value.pushStage)
-        feedFor(session, both, 1_800)
-        assertEquals(PushStage.READY, engine.state.value.pushStage)
-        engine.markPushBlur()
-        assertTrue(engine.state.value.nearPoints.isEmpty())
         engine.close()
     }
 
@@ -285,13 +275,13 @@ class CoverDetectorTest {
             engine.startPushUp()
             engine.confirmGuide()
         }
-        feedFor(session, rightEyeAt(42f), 1_600)
+        feedFor(session, atDistance(face(), 400f * 1.17f / 42f), 1_600)
         engine.startPushTrial()
         assertEquals(PushStage.APPROACH, engine.state.value.pushStage)
         // 从 42 cm 缓慢移近，停稳后再测试丢帧或点按。
-        for (i in 1..100) feedFor(session, rightEyeAt(42f + (cm - 42f) * i / 100f), 100)
-        feedFor(session, rightEyeAt(cm), 1_200)
-        assertTrue(engine.state.value.pushDistanceReady)
+        for (i in 1..100) feedFor(session, atDistance(face(), 400f * 1.17f / (42f + (cm - 42f) * i / 100f)), 100)
+        feedFor(session, atDistance(face(), 400f * 1.17f / cm), 1_200)
+        if (cm >= 12f) assertTrue(engine.state.value.pushDistanceReady)
         return session
     }
 
@@ -313,7 +303,7 @@ class CoverDetectorTest {
         session.engine.close()
     }
 
-    @Test fun pushUsesOnlyRefinementOfTheVisibleTestEye() = runTest {
+    @Test fun pushUsesVisibleEyeWhenOtherEyeIsLost() = runTest {
         val session = pushTrialAt(23.5f)
         val sample = rightEyeAt(21f)
         val refined = sample.copy(
@@ -400,7 +390,7 @@ class CoverDetectorTest {
         engine.markPushBlur()
         val first = engine.state.value.nearPoints.single()
         assertEquals(17.9f, first.distanceCm, 0.01f)
-        assertEquals(VisionEye.RIGHT, first.eye)
+        assertEquals(VisionEye.BOTH, first.eye)
         assertFalse(first.censored)
         engine.skipPushUp()
         assertEquals(ScreeningStep.PUSH_UP, engine.state.value.step)
@@ -426,19 +416,30 @@ class CoverDetectorTest {
         engine.close()
     }
 
+    @Test fun twoAutomaticNearPointsMoveOnWithoutTaps() = runTest {
+        val session = pushTrialAt(11.8f)
+        assertEquals(PushStage.READY, session.engine.state.value.pushStage)
+        assertEquals(1, session.engine.state.value.nearPoints.size)
+        pushTrialAt(11.7f, session)
+        val state = session.engine.state.value
+        assertEquals(ScreeningStep.FLIPPER, state.step)
+        assertEquals(2, state.nearPoints.size)
+        assertTrue(state.nearPoints.all { it.censored && it.eye == VisionEye.BOTH && it.distanceCm == 12f })
+        session.engine.close()
+    }
+
     @Test fun stillClearRequiresALiveReadingAndOnlyFailedTrialsOfferSkip() = runTest {
         val session = pushTrialAt(11.8f)
         val engine = session.engine
         engine.skipPushUp()
         assertEquals(ScreeningStep.PUSH_UP, engine.state.value.step)
-        engine.markPushStillClear()
         val first = engine.state.value.nearPoints.single()
         assertTrue(first.censored)
         assertEquals(PresbyopiaProtocol.PUSH_MIN_CM, first.distanceCm)
 
-        pushTrialAt(11.8f, session)
+        pushTrialAt(18f, session)
         feedFor(session, null, 100)
-        engine.markPushStillClear()
+        engine.markPushBlur()
         assertTrue(engine.state.value.pushDistanceRetry)
         assertEquals(listOf(first), engine.state.value.nearPoints)
         val diagnosis = engine.pushInterruptions.single().toString()

@@ -33,7 +33,7 @@ fun screeningGuidance(s: ScreeningState): String? {
         }
     }
     if (s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.APPROACH && !s.pushDistanceReady) return null
-    val monocular = (s.step == ScreeningStep.NEAR_VISION && s.visionEye != VisionEye.BOTH) || s.step == ScreeningStep.PUSH_UP
+    val monocular = s.step == ScreeningStep.NEAR_VISION && s.visionEye != VisionEye.BOTH
     if ((!s.faceDetected && !monocular) || !s.distanceCm.isFinite() || s.distanceCm <= 0f) {
         return when {
             monocular && s.visionEye == VisionEye.RIGHT -> "保持遮住左眼，让右眼正对屏幕"

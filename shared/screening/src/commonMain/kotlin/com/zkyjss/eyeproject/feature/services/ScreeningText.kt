@@ -27,11 +27,11 @@ object ScreeningInstructions {
 
     val pushDistanceLost = "测不到距离，请稍微拿远"
     val pushRetry = "测距中断，本次未记录"
-    val pushTitle = "单眼移近 · 每眼 ${PresbyopiaProtocol.PUSH_REPEATS} 次"
+    val pushTitle = "双眼移近 · 共 ${PresbyopiaProtocol.PUSH_REPEATS} 次"
     val pushReady = "手机离眼至少 ${PresbyopiaProtocol.PUSH_START_MIN_CM.toInt()} cm"
-    val pushSpeech = "请慢慢移近，直到看不清视标。"
-    val pushMove = "让前摄对准没遮住的眼睛，慢慢移近。看不清时停一下，仍模糊再点按"
-    val pushCue = "遮一只眼，$pushReady。$pushMove。"
+    val pushSpeech = "请从四十厘米外缓慢移近，直到视标模糊。"
+    val pushMove = "双眼看 E，缓慢移近。持续模糊时说“模糊”或点按。小于 12 cm 自动记录"
+    val pushCue = "$pushReady。$pushMove。"
     private val curve = PresbyopiaProtocol.CURVE_DISTANCES.map { it.toInt() }
     val curveCue = "双眼看 E 选方向，依次停在 ${curve.joinToString("、")} cm。够不到可跳过 ${curve.first()} cm。"
 

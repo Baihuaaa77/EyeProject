@@ -3,6 +3,7 @@ package com.zkyjss.eyeproject.strabismuslab
 import kotlin.math.*
 
 internal class LightMeans(val track: EyeTrack, val images: List<FloatArray>, val counts: List<Int>) {
+    val litFrames get() = counts[1] + counts[2]
     val off get() = images[0]
     val upper get() = images[1]
     val lower get() = images[2]
@@ -37,7 +38,7 @@ internal fun EyeTrack.means(time: DualCodeTiming, lag: Double): LightMeans? {
     return LightMeans(this,means,counts)
 }
 
-private data class Anchors(val upper: XY, val lower: XY, val score: Double, val residual: Double, val neural: Boolean)
+internal data class Anchors(val upper: XY, val lower: XY, val score: Double, val residual: Double, val neural: Boolean)
 
 private fun peakOffset(l: Double, c: Double, r: Double): Double {
     val d = l+r-2*c
@@ -129,11 +130,22 @@ private fun LightMeans.anchors(iris: IrisCircle, predicted: Double, net: EyeNetw
     return if (fit >= .35 && fit > neuralFit + .05) differential else neural
 }
 
-internal fun LightMeans.solve(
-    time: DualCodeTiming, circle: IrisCircle, predicted: Double, net: EyeNetworks,
-): SymmetricEyeSolution? {
+internal data class PreparedReflection(
+    val means: LightMeans, val circle: IrisCircle, val points: Anchors, val fit: ReflectionFit,
+)
+
+internal fun LightMeans.prepare(
+    time: DualCodeTiming, circle: IrisCircle, predicted: Double, net: EyeNetworks, lag: Double,
+): PreparedReflection? {
     val points = anchors(circle,predicted,net,time) ?: return null
-    val verify = time.verify(track,off,points.upper,points.lower) ?: return null
+    val fit = time.prepare(track,off,points.upper,points.lower,lag) ?: return null
+    return PreparedReflection(this,circle,points,fit)
+}
+
+internal fun PreparedReflection.solve(time: DualCodeTiming): SymmetricEyeSolution? {
+    val track = means.track
+    val counts = means.counts
+    val verify = time.verify(track,means.off,points.upper,points.lower,fit) ?: return null
     val train = track.frames.takeWhile { it.frame.timeMs < time.split }
     val offset = train.map { it.pos }.middle() - train.map { it.original }.middle()
     val radius = circle.radius
@@ -144,6 +156,6 @@ internal fun LightMeans.solve(
         a.x,a.y,b.x,b.y,refined.x,refined.y,points.score,points.residual,
         verify.train,verify.held,verify.wrong,verify.passed,
         circle.confidence >= 1.5 && points.residual <= 1.5 && (points.neural || points.score >= 1.8),
-        counts[1],counts[2],counts[0],verify.lag,track.neural,points.neural,circle.confidence,
+        counts[1],counts[2],counts[0],verify.lag,track.neural,points.neural,circle.confidence,fit.background != null,
     )
 }

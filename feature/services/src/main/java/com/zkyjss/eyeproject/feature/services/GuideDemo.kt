@@ -58,8 +58,8 @@ internal fun guidePoseLabel(pose: GuidePose) = when (pose) {
     GuidePose.LIGHTING_LEFT -> "本人遮左眼 · 屏幕映光"
     GuidePose.LIGHTING_RIGHT -> "本人遮右眼 · 屏幕映光"
     GuidePose.LIGHTING_OPEN -> "双眼注视 · 屏幕映光"
-    GuidePose.SIDE_FAR -> "遮左眼 · ${ScreeningInstructions.pushReady}"
-    GuidePose.SIDE_NEAR -> "保持遮眼 · 慢慢移近手机"
+    GuidePose.SIDE_FAR -> "双眼看 E · ${ScreeningInstructions.pushReady}"
+    GuidePose.SIDE_NEAR -> "双眼看 E · 缓慢移近手机"
     GuidePose.BLINK -> "自然眨眼"
     GuidePose.OPEN -> "双眼注视"
 }

@@ -15,7 +15,13 @@ internal class IrisBlinkGate {
         lastFrame = null
     }
 
-    fun blinking(time: Long, face: FaceMetrics?, cover: Boolean, testEye: VisionEye = VisionEye.BOTH): Boolean {
+    var blinkLeft = false
+        private set
+    var blinkRight = false
+        private set
+
+    fun blinking(time: Long, face: FaceMetrics?, cover: Boolean, testEye: VisionEye = VisionEye.BOTH,
+                 binocularPush: Boolean = false): Boolean {
         if (face == null || lastFrame?.let { time - it !in 1L..500L } == true) clear()
         face ?: return false
         lastFrame = time
@@ -23,6 +29,9 @@ internal class IrisBlinkGate {
         val r = face.rightEye?.let { BlinkDetector.ear(it.earPoints) }
         val blinkL = left.isBlinking(time, l)
         val blinkR = right.isBlinking(time, r)
+        blinkLeft = blinkL
+        blinkRight = blinkR
+        if (binocularPush) return blinkL && blinkR
         // 单眼检查只用测试眼。被手遮住的一侧不能让测距一直冻结。
         if (testEye == VisionEye.LEFT) return blinkL
         if (testEye == VisionEye.RIGHT) return blinkR

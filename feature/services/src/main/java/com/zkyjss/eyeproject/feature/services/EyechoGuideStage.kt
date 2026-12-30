@@ -276,7 +276,7 @@ private fun guideStageBadge(motion: GuideMotion, phase: Float, pose: GuidePose):
     GuideMotion.LIGHTING -> "固定支架 · 正对双眼"
     GuideMotion.COVER, GuideMotion.COVER_SELF -> guidePoseLabel(pose)
     GuideMotion.NEAR -> "${guidePoseLabel(pose)} · 看 E 浇水"
-    GuideMotion.MOVE -> if (phase < 0.68f) guidePoseLabel(pose) else "持续模糊 · 点击确认"
+    GuideMotion.MOVE -> if (phase < 0.68f) guidePoseLabel(pose) else "持续模糊 · 说“模糊”或点按"
     else -> guideDiagramLabel(motion, phase).ifEmpty { guidePoseLabel(pose) }
 }
 
@@ -570,7 +570,7 @@ private fun DrawScope.drawSproutMoveGuide(p: Float, pose: GuidePose) {
     }
     drawTumblingE(EyeGamePalette.Sprout.cloudWhite.copy(alpha = if (blurred) 0.72f else 1f), boxC, eEdge, 0)
 
-    // 左侧小眼徽标示意保持遮左眼，右侧小手机移近示意
+    // 左侧小眼徽标示意双眼观看，右侧小手机移近示意
     drawRoundRect(
         color = EyeGamePalette.Sprout.arrowDark.copy(alpha = 0.54f),
         topLeft = Offset(w * 0.05f, h * 0.30f),
@@ -582,7 +582,7 @@ private fun DrawScope.drawSproutMoveGuide(p: Float, pose: GuidePose) {
         eyeRadius = u * 0.055f,
         lookTarget = boxC,
         blinking = false,
-        cover = VisionEye.LEFT,
+        cover = null,
         darkTheme = true,
     )
     // 右侧小露随移近凑近加油

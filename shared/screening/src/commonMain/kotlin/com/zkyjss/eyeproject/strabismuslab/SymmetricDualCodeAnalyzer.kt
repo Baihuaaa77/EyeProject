@@ -24,6 +24,7 @@ data class LabCameraIntrinsics(
  * - 单侧最长连续亮灯 ≤ 125 ms（短于反射性眼跳潜伏期 180–220 ms），中央准星靶位于 L1/L2 几何正中（47 mm）。
  */
 object SymmetricDualCodeProtocol {
+    const val MIN_LIT_FRAMES = 12
     const val CHIP_MS: Long = 125L
     const val TOTAL_CHIPS: Int = 64
     const val DURATION_MS: Long = CHIP_MS * TOTAL_CHIPS // 8,000 ms
@@ -117,6 +118,7 @@ data class SymmetricEyeSolution(
     val neuralTracking: Boolean = false,
     val neuralGlint: Boolean = false,
     val irisConfidence: Double = 0.0,
+    val localBackground: Boolean = false,
 )
 
 data class SymmetricStageAnalysis(
@@ -170,14 +172,36 @@ object SymmetricDualCodeAnalyzer {
         val left = trackEye(sorted,true,split,networks) ?: return null
         val right = trackEye(sorted,false,split,networks) ?: return null
         if (left.scale != right.scale) return null
-        val bestLagMs = ((time.fit(left) ?: return null)+(time.fit(right) ?: return null))/2
-        val l = left.means(time,bestLagMs) ?: return null
-        val r = right.means(time,bestLagMs) ?: return null
-        val (lc,rc) = sharedCircles(l.off,r.off,(left.radius+right.radius)/2,networks) ?: return null
+        val initialLag = ((time.fit(left) ?: return null)+(time.fit(right) ?: return null))/2
         val z = 10*train.map { it.distanceCm.toDouble() }.average()
         val predicted = intrinsics.fy*left.scale*3.9/(z+3.9)*SymmetricDualCodeProtocol.DELTA_Y_MM/z
-        val leftSol = l.solve(time,lc,predicted,networks) ?: return null
-        val rightSol = r.solve(time,rc,predicted,networks) ?: return null
+
+        // 保留已有足够实测帧的分组。仅欠采样且双眼前段配准都改善时，允许按新时延重分一次。
+        // 仍剔除跨灯曝光帧，留出段不能反过来影响时延和有效帧数。
+        fun prepare(lag: Double): Pair<PreparedReflection, PreparedReflection>? {
+            val l = left.means(time,lag) ?: return null
+            val r = right.means(time,lag) ?: return null
+            val (lc,rc) = sharedCircles(l.off,r.off,(left.radius+right.radius)/2,networks) ?: return null
+            val a = l.prepare(time,lc,predicted,networks,lag) ?: return null
+            val b = r.prepare(time,rc,predicted,networks,lag) ?: return null
+            return a to b
+        }
+        val first = prepare(initialLag) ?: return null
+        val a = first.first.fit
+        val b = first.second.fit
+        val refinedLag = (a.lag + b.lag) / 2
+        fun Pair<PreparedReflection, PreparedReflection>.litFrames() =
+            min(this.first.means.litFrames, second.means.litFrames)
+        val refined = if (first.litFrames() < SymmetricDualCodeProtocol.MIN_LIT_FRAMES &&
+            a.background != null && b.background != null && refinedLag != initialLag) {
+            prepare(refinedLag)?.takeIf { it.litFrames() > first.litFrames() }
+        } else null
+        val bestLagMs = if (refined == null) initialLag else refinedLag
+        val (l,r) = refined ?: first
+        val lc = l.circle
+        val rc = r.circle
+        val leftSol = l.solve(time) ?: return null
+        val rightSol = r.solve(time) ?: return null
         val leftDiamMed = 2*lc.radius/left.scale
         val rightDiamMed = 2*rc.radius/right.scale
         val lmp = left.frames.takeWhile { it.frame.timeMs < split }.map { it.original }.middle()

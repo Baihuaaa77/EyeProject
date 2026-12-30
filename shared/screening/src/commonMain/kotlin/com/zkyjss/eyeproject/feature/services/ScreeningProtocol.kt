@@ -33,10 +33,10 @@ object PresbyopiaProtocol {
     const val PUSH_MAX_SPEED_CM_S = 8f
     /** 低于该距离仍未模糊记为「近点 < 12 cm」（虹膜测距在更近处不可靠）。 */
     const val PUSH_MIN_CM = 12f
-    /** 每只眼的有效移近次数（专家：每眼 3 次有效测量，取三次调节幅度的算术平均）。 */
-    const val PUSH_REPEATS = 3
-    /** 单眼移近法依次测右眼、左眼。 */
-    val PUSH_EYES = listOf(VisionEye.RIGHT, VisionEye.LEFT)
+    /** 双眼两次，分别换算调节幅度后取算术平均。 */
+    const val PUSH_REPEATS = 2
+    /** 双眼自然观看。 */
+    val PUSH_EYES = listOf(VisionEye.BOTH)
     /** 移近视标：取该眼 40 cm 近视力阈值，但不小于 0.5 档的物理尺寸（候选）；移动中物理尺寸不变。 */
     const val PUSH_MAX_LEVEL = 0.5f
 

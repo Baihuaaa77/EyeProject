@@ -54,13 +54,55 @@ class DualCodeTimingTest {
             override fun glint(on: ByteArray, off: ByteArray) =
                 floatArrayOf(90f, if (calls++ % 2 == 0) 40f else 43f, .99f)
         }
-        fun solve(trace: EyeTrack) = assertNotNull(trace.means(clock,40.0)?.solve(clock,IrisCircle(pos,20.0,10.0),3.0,net))
+        fun solve(trace: EyeTrack) = assertNotNull(trace.means(clock,40.0)?.prepare(clock,IrisCircle(pos,20.0,10.0),3.0,net,40.0)?.solve(clock))
         val recovered = solve(a)
         assertFalse(recovered.neuralGlint)
         assertTrue(kotlin.math.abs(recovered.glint1RelX) < .02)
         assertTrue(recovered.codeVerified && recovered.spatialVerified)
         assertFalse(solve(b).codeVerified)
 
+    }
+
+    @Test fun movingWindowCannotSupplyTheHeldOutLightCode() {
+        // 在暗区上沿模拟随时间漂移的矩形反光。使用相同前半段，只改变后半段的真实刺激响应。
+        val upper = XY(80.0,46.0)
+        val lower = XY(80.0,48.0)
+        val dark = FloatArray(N) { 22f }
+        for (y in 37..46) for (x in 74..86) dark[y*W+x] = 130f
+        fun track(shift: Int, signal: Boolean = true): EyeTrack {
+            val observations = (0 until 240).map { i ->
+                val t = 1000L+i*100/3
+                val tick = ticks.lastOrNull { it.timeMs <= t-40 }
+                val slot = if (tick == null) 0 else ticks[(tick.chip + if (t < 5000) 0 else shift)%64].slot
+                val image = ByteArray(N) { 22 }
+                val drift = (i*7%5)-2
+                for (y in 37..46) for (x in 74..86) image[(y+drift)*W+x] = 130.toByte()
+                if (slot > 0 && (signal || t < 5000)) {
+                    val y = if (slot == 1) 46 else 48
+                    for (dx in -1..1) for (dy in -1..1) {
+                        val k = (y+dy)*W+80+dx
+                        image[k] = (image[k].gray()+38).toByte()
+                    }
+                }
+                AlignedEye(frame(t),upper,upper,image,800.0,0.0)
+            }
+            return EyeTrack(observations,20.0,true,0.5)
+        }
+        val original = track(0)
+        val shifted = track(9)
+        val missing = track(0,false)
+        val fit = assertNotNull(clock.prepare(original,dark,upper,lower,40.0))
+        assertNotNull(fit.background)
+        val other = assertNotNull(clock.prepare(shifted,dark,upper,lower,40.0))
+        assertEquals(fit.lag,other.lag)
+        assertEquals(fit.quality,other.quality)
+        assertTrue(fit.quality > assertNotNull(clock.fitAnchors(original,dark,upper,lower)).second + .05)
+        assertTrue(assertNotNull(clock.verify(original,dark,upper,lower,fit)).passed)
+        assertFalse(clock.verify(shifted,dark,upper,lower,other)?.passed == true)
+        assertFalse(clock.verify(missing,dark,upper,lower,fit)?.passed == true)
+        // 禁止使用留出段暗帧补足前段参考，不在图像边缘越界采样。
+        assertNull(LocalReflectionBackground.create(original.frames.takeLast(100),clock,40.0,upper,lower))
+        assertNull(LocalReflectionBackground.create(original.frames,clock,40.0,XY(3.0,3.0),lower))
     }
 
     @Test fun allFarObservationsOutsideWorkingDistanceAreExcludedBeforeInference() {

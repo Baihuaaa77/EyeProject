@@ -33,7 +33,7 @@ class ScreeningAssessmentTest {
         assertEquals("暂无法评估，请复测", result.category)
     }
 
-    /** 每只眼 3 次移近：[nearPointCm]、+1 cm、[nearPointCm]。 */
+    /** 双眼两次移近：[nearPointCm]、+1 cm。 */
     private fun presbyopiaState(age: Int, level: Float, nearPointCm: Float, path: PresbyopiaPath = PresbyopiaPath.A1): ScreeningState {
         val answers = VisionEye.entries.flatMap { eye ->
             (0 until 4).map { VisionAnswer(ScreeningStep.NEAR_VISION, 40f, level, 0, 0, true, 800L, 20f, eye) }
@@ -43,7 +43,7 @@ class ScreeningAssessmentTest {
         return ScreeningState(
             presbyopiaPath = path, fields = mapOf("年龄" to "$age"), answers = answers,
             nearPoints = if (!path.standardAmplitude) emptyList() else PresbyopiaProtocol.PUSH_EYES.flatMap { eye ->
-                listOf(nearPointCm, nearPointCm + 1f, nearPointCm).map { NearPoint(it, 1.5f, 50f, eye = eye) } },
+                listOf(nearPointCm, nearPointCm + 1f).map { NearPoint(it, 1.5f, 50f, eye = eye) } },
             curvePoints = listOf(CurvePoint(67f, 0.6f), CurvePoint(50f, 0.5f), CurvePoint(33f, 0.4f)),
         )
     }
@@ -53,8 +53,8 @@ class ScreeningAssessmentTest {
         val matched = ScreeningAssessmentModel.presbyopia(presbyopiaState(45, 0.8f, 25f))
         assertEquals(ScreeningRiskLevel.LOW, matched.riskLevel)
         assertEquals("调节能力与实际年龄基本匹配", matched.category)
-        // 每只眼 4 / 3.85 / 4 D 取算术平均，换回近点
-        assertEquals(100.0 / ((8 + 100.0 / 26) / 3), matched.features["near_point_cm"]!!, 0.001)
+        // 双眼 4 / 3.85 D 取算术平均，换回近点
+        assertEquals(100.0 / ((4 + 100.0 / 26) / 2), matched.features["near_point_cm"]!!, 0.001)
         assertEquals(3.75, matched.features["hofstetter_min_d"]!!, 0.001)
 
         val lower = ScreeningAssessmentModel.presbyopia(presbyopiaState(45, 0.8f, 42f))

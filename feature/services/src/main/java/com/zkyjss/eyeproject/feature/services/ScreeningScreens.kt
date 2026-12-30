@@ -154,13 +154,14 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
         onDispose { if (gestureActive) viewModel.stopGestureAnswers() }
     }
     val lostPushDistance = s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.APPROACH && !s.pushDistanceReady
-    val voiceActive = voiceAnswersForThisTest && !s.guidePending && !lostPushDistance && s.step in setOf(
+    val moving = s.step == ScreeningStep.PUSH_UP && s.pushStage == PushStage.APPROACH
+    val voiceActive = !exitConfirmationOpen && (voiceAnswersForThisTest || moving) && !s.guidePending && !lostPushDistance && s.step in setOf(
         ScreeningStep.NEAR_VISION, ScreeningStep.FLIPPER, ScreeningStep.DISTANCE_CURVE, ScreeningStep.PUSH_UP)
-    val voiceAnswer = rememberVoiceAnswer(voiceActive && !settingsOpen && !helpOpen, voice, settings.answersEnabled) { command ->
+    val voiceAnswer = rememberVoiceAnswer(voiceActive && !settingsOpen && !helpOpen, voice, settings.answersEnabled, push = moving) { command ->
         val st = viewModel.state.value
         when {
             st.step == ScreeningStep.PUSH_UP -> when (command) {
-                VoiceCommand.Blur -> viewModel.markPushBlur()
+                VoiceCommand.Blur -> if (st.pushStage == PushStage.APPROACH && st.pushDistanceReady) viewModel.markPushBlur()
                 VoiceCommand.Ready -> viewModel.startPushTrial()
                 else -> Unit
             }
@@ -288,7 +289,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
     if (settingsOpen) TestSettingsPage(settings, voiceAnswer, { settingsOpen = false }, speechAvailable = voice.available,
         showGestureAnswers = kind == ScreeningKind.PRESBYOPIA) {
         if (kind == ScreeningKind.PRESBYOPIA) {
-            com.zkyjss.eyeproject.core.ui.component.EyeSwitchRow("本次使用语音作答",
+            com.zkyjss.eyeproject.core.ui.component.EyeSwitchRow("本次方向题语音作答",
                 voiceAnswersForThisTest && settings.answersEnabled, { voiceAnswersForThisTest = it },
                 enabled = settings.answersEnabled)
         }
@@ -298,7 +299,7 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
             EyeText("距离 ${if (!lostPushDistance && s.distanceCm > 0f) "%.1f cm".format(s.distanceCm) else "—"} · 光照 ${lightingLabel(s)}", typography.bodySecondary, colors.textSecondary)
             s.headPose?.let { EyeText("头姿 偏航 %.0f° · 俯仰 %.0f° · 翻滚 %.0f°".format(it.yawDeg, it.pitchDeg, it.rollDeg), typography.bodySecondary, colors.textSecondary) }
             if (kind == ScreeningKind.STRABISMUS) EyeText(s.opticalStatus, typography.bodySecondary, colors.textSecondary)
-            if (s.step == ScreeningStep.PUSH_UP) EyeText("已记录：${s.nearPoints.joinToString("、") { "%.1f cm".format(it.distanceCm) }.ifEmpty { "—" }}", typography.bodySecondary, colors.textSecondary)
+            if (s.step == ScreeningStep.PUSH_UP) EyeText("已记录：${s.nearPoints.joinToString("、") { if (it.censored) "< 12 cm" else "%.1f cm".format(it.distanceCm) }.ifEmpty { "—" }}", typography.bodySecondary, colors.textSecondary)
         }
     }
 }
@@ -477,7 +478,7 @@ internal fun VisionContent(s: ScreeningState, vm: ScreeningTestViewModel) {
                 direction = s.direction,
                 size = size,
                 visible = s.trialVisible,
-                stageBadge = "40cm · 第 ${(s.trialIndex + 1).coerceAtMost(4)}/4 题",
+                stageBadge = "40 cm · 本档第 ${s.trialIndex + 1} 题",
                 stageHeadline = "看 E 的开口方向",
                 correctCount = correctCount,
                 wrongCount = wrongCount,
@@ -499,7 +500,7 @@ internal fun VisionContent(s: ScreeningState, vm: ScreeningTestViewModel) {
 internal fun PushUpContent(s: ScreeningState, vm: ScreeningTestViewModel) {
     val size = with(LocalDensity.current) { s.trialOptotypePx.toDp() }
     val stageName = if (s.pushDistanceReady) "慢慢靠近" else "暂停移近"
-    TestStageCard(title = "第二关 | $stageName · ${s.visionEye.label} (${s.visionEye.ordinal + 1}/2)") {
+    TestStageCard(title = "第二关 | $stageName · 双眼 (${s.pushRound()}/${PresbyopiaProtocol.PUSH_REPEATS})") {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             SproutPushUpStage(
                 size = size,
@@ -514,7 +515,6 @@ internal fun PushUpContent(s: ScreeningState, vm: ScreeningTestViewModel) {
                     vm.markPushBlur()
                     vm.state.value.nearPoints.getOrNull(before)?.distanceCm
                 },
-                onStillClear = vm::markPushStillClear,
             )
         }
     }

@@ -49,6 +49,10 @@ class ScreeningDistanceTracker {
         return value.takeIf { abs(current - it) <= 3f }
     }
 
+    /** 连续三帧均严格低于 12 cm 才自动结束，避免单帧跳变。 */
+    internal fun belowPushMinimum(nowMs: Long) = pushDistance(nowMs) != null &&
+        samples.takeLast(3).all { it.distanceCm < PresbyopiaProtocol.PUSH_MIN_CM }
+
     fun estimate(nowMs: Long): Estimate? {
         val window = samples.filter { it.timeMs in (nowMs - WINDOW_MS)..nowMs }
         if (window.isEmpty() || nowMs - window.last().timeMs > MAX_AGE_MS) return null

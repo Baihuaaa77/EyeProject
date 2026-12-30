@@ -3,6 +3,16 @@ import XCTest
 @testable import EyeProject
 
 final class HeadAlignmentGuideTests: XCTestCase {
+    func testNearScreenScaleAndDisplayZoom() {
+        for (height, ppi) in [(2622, 460), (2340, 476), (2688, 458), (1792, 326), (1920, 401)] {
+            for ratio: CGFloat in [2.6, 3.0, 3.2] {
+                let density = EyeTestView.nearPixelsPerMm(native: CGSize(width: 1000, height: CGFloat(height)),
+                                                         scale: 3, nativeScale: ratio, tablet: false)
+                XCTAssertEqual(density * Float(ratio / 3) * 25.4, Float(ppi), accuracy: 0.001)
+            }
+        }
+    }
+
     func testDistanceChangesBothPreviewHeightAndHeadWidth() {
         for cm: CGFloat in [25, 33, 35, 40, 50, 67] {
             let outline = HeadAndShoulders(targetCm: cm)

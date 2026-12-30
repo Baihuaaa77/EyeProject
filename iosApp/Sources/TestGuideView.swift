@@ -112,8 +112,8 @@ enum GuidePose {
         case .lightingOpen: "双眼注视 · 屏幕映光"
         case .lightingLeft: "本人遮左眼 · 屏幕映光"
         case .lightingRight: "本人遮右眼 · 屏幕映光"
-        case .sideFar: "遮左眼 · \(ScreeningInstructions.shared.pushReady)"
-        case .sideNear: "保持遮眼 · 慢慢移近手机"
+        case .sideFar: "双眼看 E · \(ScreeningInstructions.shared.pushReady)"
+        case .sideNear: "双眼看 E · 缓慢移近手机"
         }
     }
 
@@ -204,7 +204,7 @@ private func guideStageBadge(_ motion: GuideMotion, _ phase: Double, _ pose: Gui
     case .lighting: return "固定支架 · 正对双眼"
     case .cover, .coverSelf: return pose.label
     case .near: return "\(pose.label) · 看 E 浇水"
-    case .move: return phase < 0.68 ? pose.label : "持续模糊 · 点击确认"
+    case .move: return phase < 0.68 ? pose.label : "持续模糊 · 说“模糊”或点按"
     default:
         let label = guideDiagramLabel(motion, phase)
         return label.isEmpty ? pose.label : label
@@ -557,7 +557,7 @@ fileprivate enum GuideAnimationRenderer {
         ctx.fill(RoundedRectangle(cornerRadius: u * 0.05).path(in: CGRect(x: w * 0.05, y: h * 0.30, width: w * 0.22, height: h * 0.24)),
                  with: .color(EyeStyle.Game.Sprout.arrowDark.opacity(0.54)))
         drawCuteEyesPair(ctx, center: CGPoint(x: w * 0.16, y: h * 0.42), eyeRadius: u * 0.055,
-                         lookTarget: boxC, blinking: false, cover: .left, darkTheme: true)
+                         lookTarget: boxC, blinking: false, cover: nil, darkTheme: true)
         SproutSceneRenderer.drawDropletMascot(ctx, center: CGPoint(x: w * (0.86 - approach * 0.08), y: h * 0.70), radius: u * 0.125, cheer: blurred ? 0.45 : 0.08)
     }
 

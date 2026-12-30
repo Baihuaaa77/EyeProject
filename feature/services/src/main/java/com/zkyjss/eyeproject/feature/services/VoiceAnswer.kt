@@ -45,6 +45,7 @@ internal class VoiceAnswerRecognizer(
     interface Callbacks {
         fun onListening(listening: Boolean)
         fun onHeard(text: String)
+        fun parseCommand(text: String): VoiceCommand? = VoiceCommandParser.parse(text)
         fun onCommand(command: VoiceCommand)
         fun onUnavailable(reason: String)
         fun onPreparing(preparing: Boolean) = Unit
@@ -165,7 +166,7 @@ internal class VoiceAnswerRecognizer(
         if (first != null) callbacks.onHeard(first)
         if (!firedThisUtterance) {
             val candidates = if (final) texts else listOfNotNull(first)
-            val command = candidates.firstNotNullOfOrNull(VoiceCommandParser::parse)
+            val command = candidates.firstNotNullOfOrNull(callbacks::parseCommand)
             if (command != null) {
                 firedThisUtterance = true
                 if (!callbacks.isEcho(command)) callbacks.onCommand(command)
@@ -229,11 +230,12 @@ internal class VoiceAnswerState {
  * （防止把「左眼」「右眼」当成作答）。首次需要时请求麦克风权限；不可用时界面回退到按钮。
  */
 @Composable
-internal fun rememberVoiceAnswer(active: Boolean, voice: ScreeningVoice?, enabled: Boolean = true, onCommand: (VoiceCommand) -> Unit): VoiceAnswerState {
+internal fun rememberVoiceAnswer(active: Boolean, voice: ScreeningVoice?, enabled: Boolean = true, push: Boolean = false, onCommand: (VoiceCommand) -> Unit): VoiceAnswerState {
     val context = LocalContext.current
     val state = remember { VoiceAnswerState() }
     state.enabled = enabled
     var askedPermission by rememberSaveable { mutableStateOf(false) }
+    val moving by rememberUpdatedState(push)
     val latestOnCommand by rememberUpdatedState(onCommand)
     val latestVoice by rememberUpdatedState(voice)
     val recognizer = remember(context) {
@@ -241,6 +243,8 @@ internal fun rememberVoiceAnswer(active: Boolean, voice: ScreeningVoice?, enable
             override fun onListening(listening: Boolean) { state.listening = listening }
             override fun onPreparing(preparing: Boolean) { state.preparing = preparing }
             override fun onHeard(text: String) { state.heard = text }
+            override fun parseCommand(text: String) =
+                if (moving) VoiceCommandParser.parsePush(text) else VoiceCommandParser.parse(text)
             override fun onCommand(command: VoiceCommand) = latestOnCommand(command)
             override fun isEcho(command: VoiceCommand) = latestVoice?.echoes(command) == true
             override fun onUnavailable(reason: String) { state.unavailableReason = reason }

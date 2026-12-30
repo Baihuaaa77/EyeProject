@@ -41,7 +41,7 @@ class SubjectProfileTest {
         assertTrue(PreTestCheck.complete("DRY_EYE", noSymptom))
         assertFalse("症状频率" in PreTestCheck.clean("DRY_EYE", noSymptom), "改成都没有后不保留之前选的频率")
         assertEquals(listOf("近期重影", "协助测试者"), PreTestCheck.visible("STRABISMUS", emptyMap()).map { it.key })
-        assertEquals(listOf("本次戴镜状态", "看远是否需要眼镜"), PreTestCheck.visible("PRESBYOPIA", emptyMap()).map { it.key })
+        assertEquals(listOf("本次戴镜状态", "看远是否需要眼镜", "阅读困难频率"), PreTestCheck.visible("PRESBYOPIA", emptyMap()).map { it.key })
         assertTrue("眼镜镜片分区" in PreTestCheck.visible("PRESBYOPIA", mapOf("本次戴镜状态" to PresbyopiaIntake.STATE_DISTANCE, "看远是否需要眼镜" to PresbyopiaIntake.NEED_CLEAR_WITH)).map { it.key },
             "同一副眼镜看远看近才追问镜片分区")
         assertTrue(PreTestCheck.visible("DRY_EYE", emptyMap()).size <= 3 && PreTestCheck.questions("STRABISMUS").size <= 3, "平时只问两三题")
@@ -81,8 +81,8 @@ class SubjectProfileTest {
             val answers = mapOf(TEST_STATE to option)
             assertEquals(option == STATE_OTHER, PreTestCheck.visible(kind, answers).any { it.key == OTHER_TYPE })
         }
-        val base = mapOf(TEST_STATE to STATE_OTHER, DISTANCE_NEED to NEED_CLEAR_WITH)
-        assertEquals(listOf(TEST_STATE, OTHER_TYPE, DISTANCE_NEED), PreTestCheck.visible(kind, base).map { it.key })
+        val base = mapOf(TEST_STATE to STATE_OTHER, DISTANCE_NEED to NEED_CLEAR_WITH, READING to "偶尔")
+        assertEquals(listOf(TEST_STATE, OTHER_TYPE, DISTANCE_NEED, READING), PreTestCheck.visible(kind, base).map { it.key })
         val single = PreTestCheck.choose(kind, base, OTHER_TYPE, OTHER_SINGLE)
         assertTrue(PreTestCheck.complete(kind, single))
         assertEquals(STATE_CORRECTION, testState(single))
@@ -134,7 +134,7 @@ class SubjectProfileTest {
             assertFalse(controller.proceedFromProfile())
             assertTrue("本次戴镜状态" in controller.checkQuestionsJson("{}"))
             assertFalse(controller.confirmCheck("""{"已知屈光不正":"有"}"""))
-            assertTrue(controller.confirmCheck("""{"已知屈光不正":"有","眼镜镜片分区":"${PresbyopiaIntake.ZONES_NO}",""" +
+            assertTrue(controller.confirmCheck("""{"已知屈光不正":"有","阅读困难频率":"偶尔","眼镜镜片分区":"${PresbyopiaIntake.ZONES_NO}",""" +
                 """"看远是否需要眼镜":"${PresbyopiaIntake.NEED_CLEAR_WITH}","本次戴镜状态":"${PresbyopiaIntake.STATE_DISTANCE}"}"""))
             val presbyopia = Json.parseToJsonElement(controller.snapshotJson()).jsonObject
             assertEquals("标准模式（A1）", presbyopia["mode"]!!.jsonPrimitive.content)

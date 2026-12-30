@@ -894,7 +894,6 @@ internal fun SproutPushUpStage(
     speedCmPerSec: Float?,
     roundLabel: String,
     onBlur: () -> Float?,
-    onStillClear: () -> Unit,
     alignmentHint: String? = null,
     previewWiltPhase: Float? = null,
     modifier: Modifier = Modifier,
@@ -1166,7 +1165,7 @@ internal fun SproutPushUpStage(
                         .padding(horizontal = 10.dp, vertical = 2.dp),
                 ) {
                     EyeText(
-                        if (distanceReady) alignmentHint ?: "看着 E 慢慢移近，模糊时停一下" else " ",
+                        if (distanceReady) alignmentHint ?: "可说“模糊”或“看不清”" else " ",
                         style = typography.caption,
                         color = textColor.copy(alpha = 0.96f),
                         textAlign = TextAlign.Center,
@@ -1235,13 +1234,10 @@ internal fun SproutPushUpStage(
                 }
             }
         }
-        if (currentCm != null && currentCm in 1f..PresbyopiaProtocol.PUSH_MIN_CM) {
-            EyeButton("仍看得清", EyeButtonRole.SECONDARY, onStillClear, Modifier.fillMaxWidth())
-        }
     }
 }
 
-/** 移近前显示遮眼提示，只有实测过近时才补充纠正动作。 */
+/** 移近前显示双眼提示，只有实测过近时才补充纠正动作。 */
 @Composable
 internal fun SproutPushUpReadyCard(
     roundText: String,
