@@ -50,11 +50,11 @@ class TestProgressTest {
         val left = screeningProgress(a1.copy(step = ScreeningStep.NEAR_VISION, visionEye = VisionEye.LEFT))!!
         val curve = screeningProgress(a1.copy(step = ScreeningStep.DISTANCE_CURVE, guidePending = true))!!
         val push = screeningProgress(a1.copy(step = ScreeningStep.PUSH_UP, guidePending = true))!!
-        val flipper = screeningProgress(a1.copy(step = ScreeningStep.FLIPPER, secondsLeft = 30))!!
+        val flipper = screeningProgress(a1.copy(step = ScreeningStep.FLIPPER, secondsLeft = 15))!!
         assertTrue(right.fraction < left.fraction && left.fraction < curve.fraction && curve.fraction < push.fraction && push.fraction < flipper.fraction)
-        assertEquals(30, flipper.remainingSeconds)
+        assertEquals(15, flipper.remainingSeconds)
         // 看清确认阶段还没开始计时
-        assertEquals(60, screeningProgress(a1.copy(step = ScreeningStep.FLIPPER, secondsLeft = 60, flipperCheck = true))!!.remainingSeconds)
+        assertEquals(30, screeningProgress(a1.copy(step = ScreeningStep.FLIPPER, secondsLeft = 30, flipperCheck = true))!!.remainingSeconds)
         // 同一只眼答再多题也不会越过下一只眼的起点。
         val many = List(40) { VisionAnswer(ScreeningStep.NEAR_VISION, 40f, 0.3f, 0, 0, true, 500, 20f, VisionEye.RIGHT) }
         val busy = screeningProgress(a1.copy(step = ScreeningStep.NEAR_VISION, answers = many))!!

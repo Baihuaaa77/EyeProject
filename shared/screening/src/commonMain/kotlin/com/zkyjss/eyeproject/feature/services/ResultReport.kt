@@ -239,7 +239,7 @@ object ResultReports {
             eyeReadings.filter { it.status != EvidenceStatus.UNAVAILABLE }
                 .map { ResultMetric(it.label, it.value, it.status) }
         } else if (path.standardAmplitude) listOf(
-            ResultMetric("双眼调节能力", f["amplitude_d"]?.let { "${fmt1(it)} D" } ?: "—", status("amplitude")),
+            ResultMetric("双眼调节能力", if (f["both_clear_below_min"] == 1.0) "正常" else f["amplitude_d"]?.let { "${fmt1(it)} D" } ?: "—", status("amplitude")),
             ResultMetric("初步 ADD", f["add_d"]?.let { if (it > 0.0) "+${decimalString(it, 2)} D" else "暂不需要" } ?: "—", EvidenceStatus.UNAVAILABLE),
             ResultMetric("40 cm 双眼视力", nearMetricValue(VisionEye.BOTH, f["near_both_decimal"]), status("near")),
             ResultMetric("看清最近距离", f["near_point_cm"]?.let { if (s.nearPoints.isNotEmpty() && s.nearPoints.all { p -> p.censored }) "< 12 cm" else "${fmt1(it)} cm" } ?: "—", status("amplitude")),
@@ -287,13 +287,15 @@ object ResultReports {
                             ResultRow("${eye.label}第 ${i + 1} 次", if (p.censored) "< ${PresbyopiaProtocol.PUSH_MIN_CM.toInt()} cm 仍清晰" else
                                 "${fmt1(p.distanceCm.toDouble())} cm（${fmt1(100.0 / p.distanceCm)} D）· 速度 ${p.speedCmPerSec?.let { fmt1(it.toDouble()) } ?: "—"} cm/秒")
                         }
-                    } + listOf(
+                    } + if (f["both_clear_below_min"] == 1.0) listOf(
+                        ResultRow("双眼调焦", "正常（两次均在 12 cm 以内仍清晰）"),
+                    ) else listOf(
                         ResultRow("双眼调节幅度", "${fmt1(f["amplitude_both_d"])} D（两次平均，标准差 ${fmt1(f["amplitude_both_sd_d"])}）"),
                         ResultRow("同龄参考", "最低 ${fmt1(f["hofstetter_min_d"])} D · 平均 ${fmt1(f["hofstetter_mean_d"])} D"),
                         ResultRow("初步 ADD", f["add_d"]?.let { "+${decimalString(it, 2)} D（仅供参考，配镜以验光为准）" } ?: "—"),
                     )))
                     add(ResultSection("远近切换（探索性，受手持移动速度影响仅供参考）", if (f["flipper_completed"] == 1.0) listOf(
-                        ResultRow("60 秒正确完整循环", "${f["flipper_cycles_per_min"]?.toInt() ?: 0} 个"),
+                        ResultRow("${f["flipper_seconds"]?.toInt() ?: 60} 秒正确完整循环", "${(f["flipper_cycles"] ?: f["flipper_cycles_per_min"])?.toInt() ?: 0} 个"),
                         ResultRow("答错", "${f["flipper_errors"]?.toInt() ?: 0} 题"),
                     ) else listOf(ResultRow("未完成", s.flipperIncomplete ?: "未进行"))))
                 }

@@ -155,6 +155,27 @@ class RuleRevisionTest {
             curvePoints = listOf(CurvePoint(67f, 0.8f), CurvePoint(50f, 0.8f), CurvePoint(33f, 0.8f))))
     }
 
+    @Test fun twoClearTrialsDoNotCompareTheCapWithTheAgeMinimum() {
+        val clear = List(2) { NearPoint(12f, censored = true) }
+        val result = presbyopia(20, 12f, points = clear)
+        val amplitude = result.evidence.first { it.key == "amplitude" }
+        assertEquals(EvidenceStatus.NORMAL, amplitude.status)
+        assertEquals(EvidenceStatus.NORMAL, amplitude.components["both"])
+        val reading = ScreeningState(nearPoints = clear, features = result.features, evidence = result.evidence)
+            .nearReadings(PresbyopiaPath.A1).single { it.label == "双眼最近看清距离" }
+        assertEquals("< 12 cm", reading.value)
+        assertEquals("正常", reading.verdict)
+        assertEquals(ScreeningRiskLevel.LOW, result.riskLevel)
+        assertNull(result.features["amplitude_age_years"])
+        assertEquals(ScreeningRiskLevel.UNCERTAIN, presbyopia(20, 12f, points = clear,
+            fields = mapOf(PresbyopiaIntake.READING to PresbyopiaIntake.OFTEN)).riskLevel)
+        assertEquals(ScreeningRiskLevel.MEDIUM, presbyopia(20, 12f, points = clear, level = 0.4f).riskLevel)
+        for (other in listOf(listOf(clear.first(), NearPoint(22f)), List(2) { NearPoint(12f) })) {
+            assertEquals(EvidenceStatus.ABNORMAL, presbyopia(20, 12f, points = other)
+                .evidence.first { it.key == "amplitude" }.status)
+        }
+    }
+
     @Test fun ageCutoffNoLongerFlipsAt45() {
         // 44 岁、约 4.6 D：高于同龄最低 4 D，旧规则因「< 45 岁且 < 5 D」判高风险
         val result = presbyopia(44, 21.5f)

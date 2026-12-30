@@ -418,7 +418,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
 
     internal fun finishCurveDistance(limitedNow: Boolean) = presbyopia.finishCurveDistance(limitedNow)
 
-    /** 远近切换（可选）：引导页可选择跳过；开始后先在两个距离确认看得清，再计时 60 秒。 */
+    /** 远近切换（可选）：引导页可选择跳过；开始后先在两个距离确认看得清，再计时 30 秒。 */
     internal fun startFlipper() = presbyopia.startFlipper()
 
     /** 远近切换引导页选择跳过：直接出结果，记录未完成原因。 */

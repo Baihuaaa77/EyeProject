@@ -64,12 +64,12 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
             val testEye = if (presbyopia.needsCoverCheck(state) && !state.guidePending) state.visionEye else VisionEye.BOTH
             val pushing = state.step == ScreeningStep.PUSH_UP && !state.guidePending
             val gate = alignmentDistance.blinkGate
-            val distanceBlink = gate.blinking(time, face, coverActive, testEye, binocularPush = pushing)
+            val distanceBlink = gate.blinking(time, face, coverActive, testEye)
             var pushHint: String? = null
             var rejection = if (distanceBlink) "BLINK" else null
             val iris = if (distanceBlink) emptyList() else if (pushing) {
                 // 只用本帧可见且睁开的眼。近处若一侧出框，另一眼仍可提供距离。
-                fun usable(eye: EyeLandmarks?, contrast: Float?, blink: Boolean): EyeLandmarks? {
+                fun usable(eye: EyeLandmarks?, contrast: Float?): EyeLandmarks? {
                     val center = eye?.irisPoints?.firstOrNull() ?: return null
                     val diameter = eye.distanceIrisDiameterPx
                     val inside = center.x >= 0f && center.x < frame.sourceWidth &&
@@ -79,7 +79,6 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                         center.y in diameter * 0.25f..frame.sourceHeight - diameter * 0.25f &&
                         cachedGeometry?.distanceCm(diameter)?.let { it in 10f..25f } == true
                     val reason = when {
-                        blink -> "BLINK"
                         !inside -> "OUT_OF_FRAME"
                         (BlinkDetector.ear(eye.earPoints) ?: 0f) < (if (edges) 0.14f else 0.16f) -> "LID_CLOSED"
                         !edges && (contrast == null || !contrast.isFinite() || contrast < 4f) -> "LOW_IRIS_CONTRAST"
@@ -88,8 +87,8 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                     rejection = reason
                     return null
                 }
-                val l = usable(face?.leftEye, face?.leftOptical?.irisVisibilityContrast, gate.blinkLeft)
-                val r = usable(face?.rightEye, face?.rightOptical?.irisVisibilityContrast, gate.blinkRight)
+                val l = usable(face?.leftEye, face?.leftOptical?.irisVisibilityContrast)
+                val r = usable(face?.rightEye, face?.rightOptical?.irisVisibilityContrast)
                 if (l == null && r == null) {
                     if (face == null) rejection = "NO_SINGLE_FACE"
                     else if (rejection == null) rejection = "TEST_EYE_MISSING"
@@ -110,13 +109,13 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 state.step == ScreeningStep.PUSH_UP -> {
                     val current = _state.value
                     val tracking = current.pushStage == PushStage.APPROACH || current.presbyopiaCoverReady
-                    distanceTracker.addPushFrame(time, if (tracking || current.guidePending) distance else 0f)
+                    distanceTracker.addPushFrame(time, if (tracking || current.guidePending) distance else 0f, distanceBlink)
                     if (current.pushStage == PushStage.APPROACH && distanceTracker.pushDistance(time) == null) {
                         val reason = rejection ?: if (distance !in 10f..100f) "DISTANCE_RANGE" else "REACQUIRING"
                         pushRejects[reason] = (pushRejects[reason] ?: 0) + 1
                     }
                     presbyopia.checkPushDistance(time, fromFrame = true)
-                    distanceTracker.pushDistance(time) ?: 0f
+                    distanceTracker.pushDistance(time) ?: distanceTracker.heldPushDistance(time) ?: 0f
                 }
                 distanceBlink -> distanceTracker.heldDistance(time) ?: 0f
                 face != null -> {
@@ -461,7 +460,8 @@ internal class ScreeningFrameProcessor(private val host: ScreeningEngine) {
                 !st.guidePending && !st.trialVisible) {
                 trialTargetCm(st)?.let { target -> if (distanceStable(target, nearDistanceToleranceCm)) showTrial() }
             }
-            if (step == ScreeningStep.PUSH_UP && st.pushStage == PushStage.APPROACH) {
+            if (step == ScreeningStep.PUSH_UP && st.pushStage == PushStage.APPROACH &&
+                distanceTracker.heldPushDistance(time) == null) {
                 if (questionStartMs == 0L && st.trialVisible) questionStartMs = time
                 if (lastUiFrameMs == time && st.pushDistanceReady) _state.update { it.copy(pushSpeedCmPerSec = recentApproachSpeed(time)) }
                 val traceSec = (time - pushTraceStartMs) / 1000f

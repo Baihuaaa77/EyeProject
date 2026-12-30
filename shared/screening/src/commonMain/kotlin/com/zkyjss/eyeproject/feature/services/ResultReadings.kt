@@ -178,7 +178,7 @@ internal fun ScreeningState.partialNearReadings(path: PresbyopiaPath): List<Resu
             add(ResultReading(eye.label + "移近记录", values.joinToString("、") + " cm",
                 EvidenceStatus.UNCERTAIN, "已测得", rounds = values.map { "$it cm" }))
         }
-        if (features["flipper_completed"] == 1.0) features["flipper_cycles_per_min"]?.let {
+        if (features["flipper_completed"] == 1.0) (features["flipper_cycles"] ?: features["flipper_cycles_per_min"])?.let {
             record("远近切换", "${it.toInt()} 个完整循环")
         }
     }

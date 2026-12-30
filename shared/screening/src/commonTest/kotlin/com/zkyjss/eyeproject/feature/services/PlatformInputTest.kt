@@ -51,6 +51,8 @@ class PlatformInputTest {
         assertEquals("遮住右眼", coverSpokenPrompt(ScreeningState(kind = ScreeningKind.STRABISMUS)))
         val holding = ScreeningState(kind = ScreeningKind.STRABISMUS, coverMarks = listOf(first), coverHolding = true)
         val active = holding.copy(step = ScreeningStep.COVER, coverHolding = false)
+        assertEquals("盯住屏幕中央的萤火虫，按语音提示遮盖和移开。", screeningVoiceCue(active.copy(guidePending = true)))
+        assertEquals("盯住屏幕中央的萤火虫。", screeningVoiceCue(active.copy(step = ScreeningStep.FIXATION)))
         assertEquals("遮右眼", screeningVoiceCue(active.copy(coverMarks = emptyList())))
         assertEquals("移开", screeningVoiceCue(active))
         assertEquals("遮左眼", screeningVoiceCue(active.copy(coverMarks = listOf(first, CoverMark("移开", 1500L)))))

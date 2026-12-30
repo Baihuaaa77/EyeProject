@@ -52,7 +52,7 @@ object ScreeningAssessmentModel {
     /**
      * 老视规则 4。双眼移近两次，按调节幅度取均值。阅读困难辅助提示复核，不改变分流。
      */
-    const val PRESBYOPIA_VERSION = "presbyopia-binocular-rules-4"
+    const val PRESBYOPIA_VERSION = "presbyopia-binocular-rules-5"
 
     fun version(kind: ScreeningKind): String = if (kind == ScreeningKind.PRESBYOPIA) PRESBYOPIA_VERSION else VERSION
 
@@ -62,6 +62,7 @@ object ScreeningAssessmentModel {
     private class EyeAmplitude(val eye: VisionEye, points: List<NearPoint>) {
         val count = points.size
         private val censored = points.count { it.censored }
+        val clearBelowMin = censored == PresbyopiaProtocol.PUSH_REPEATS && count == censored
         val values = points.map { if (it.censored || it.distanceCm <= 0f) PresbyopiaProtocol.MAX_AMPLITUDE_D else 100.0 / it.distanceCm }
         val mean: Double? = values.takeIf { count == PresbyopiaProtocol.PUSH_REPEATS }?.average()
         val sd: Double? = mean?.takeIf { values.size >= 2 }?.let { m -> sqrt(values.sumOf { (it - m) * (it - m) } / (values.size - 1)) }
@@ -90,7 +91,8 @@ object ScreeningAssessmentModel {
         val eyes = if (standard && !state.pushSkipped) PresbyopiaProtocol.PUSH_EYES.map { eye -> EyeAmplitude(eye, state.nearPoints.filter { it.eye == eye }) } else emptyList()
         val binocular = eyes.singleOrNull()
         val amplitude = binocular?.mean
-        val ampAge = amplitude?.let(PresbyopiaProtocol::amplitudeAge)
+        val clearBelowMin = binocular?.clearBelowMin == true
+        val ampAge = amplitude?.takeUnless { clearBelowMin }?.let(PresbyopiaProtocol::amplitudeAge)
         val addD = amplitude?.let(PresbyopiaProtocol::tentativeAdd)
         val flipDone = standard && state.flipperIncomplete == null && flip.isNotEmpty()
         val cycles = PresbyopiaProtocol.flipperCycles(flip)
@@ -103,13 +105,16 @@ object ScreeningAssessmentModel {
             "reading_difficulty" to PresbyopiaIntake.readingChoices.take(3).indexOf(reading).takeIf { it >= 0 }?.toDouble(),
             "amplitude_d" to amplitude,
             "amplitude_low_d" to binocular?.range?.first, "amplitude_high_d" to binocular?.range?.second,
+            "both_clear_below_min" to if (clearBelowMin) 1.0 else 0.0,
             "near_point_cm" to amplitude?.let { 100.0 / it },
             "push_speed_cm_s" to median(eyes.mapNotNull { it.speed }),
             "hofstetter_min_d" to minAmp,
             "hofstetter_mean_d" to avgAmp,
             "amplitude_age_years" to ampAge,
             "add_d" to addD,
-            "flipper_cycles_per_min" to if (flipDone) cycles.toDouble() else null,
+            "flipper_seconds" to if (flipDone) PresbyopiaProtocol.FLIPPER_SECONDS.toDouble() else null,
+            "flipper_cycles" to if (flipDone) cycles.toDouble() else null,
+            "flipper_cycles_per_min" to if (flipDone) cycles * 60.0 / PresbyopiaProtocol.FLIPPER_SECONDS else null,
             "flipper_errors" to if (flipDone) flip.count { !it.correct }.toDouble() else null,
             "flipper_completed" to if (flipDone) 1.0 else 0.0,
             "curve_67_decimal" to curveAt(67f), "curve_50_decimal" to curveAt(50f), "curve_33_decimal" to curveAt(33f),
@@ -171,7 +176,11 @@ object ScreeningAssessmentModel {
             }
         }
         // 原文：以 15 − 0.25×年龄 为最小调节幅度参考；误差范围整体低于参考才算偏低，越线但范围覆盖参考线 → 不确定。
-        val eyeStatus = eyes.associate { e -> e.eye to guardBand(e.mean!!, e.range.first, e.range.second, normalMin = minAmp!!) }
+        // 两次都在 12 cm 内仍清晰时，封顶值只是下界，不能当成实测模糊点判弱。
+        val eyeStatus = eyes.associate { e ->
+            e.eye to if (e.clearBelowMin) EvidenceStatus.NORMAL
+            else guardBand(e.mean!!, e.range.first, e.range.second, normalMin = minAmp!!)
+        }
         val ampStatus = if (standard) combineStatus(eyeStatus.values.toList()) else EvidenceStatus.UNAVAILABLE
         // 较早老视样下降：45 岁前、可靠地低于同龄最小值且不足舒适阅读所需（误差范围上界都不够）
         val early = ampStatus == EvidenceStatus.ABNORMAL && age!! < 45 && binocular!!.range.second < PresbyopiaProtocol.COMFORT_RESERVE_D
@@ -180,6 +189,8 @@ object ScreeningAssessmentModel {
             reviewReading -> "自述经常阅读困难，建议复核近用视力"
             path == PresbyopiaPath.B -> if (reducedEyes.isEmpty()) "戴现有眼镜时看近基本够用" else "戴现有眼镜时看近仍较吃力"
             path == PresbyopiaPath.C -> if (reducedEyes.isEmpty()) "当前戴镜状态下看近基本够用" else "当前戴镜状态下看近较吃力"
+            clearBelowMin && reducedEyes.isEmpty() -> "双眼调焦正常"
+            clearBelowMin -> "双眼调焦正常，近视力需关注"
             early -> "存在较早老视样功能下降"
             ampStatus == EvidenceStatus.ABNORMAL -> "调节功能较同龄人偏低"
             ampStatus == EvidenceStatus.UNCERTAIN -> "调节能力接近同龄参考线，建议复测"
@@ -190,12 +201,14 @@ object ScreeningAssessmentModel {
                 when {
                     path == PresbyopiaPath.B -> "戴近用眼镜测试，不做标准调节幅度测量"
                     path == PresbyopiaPath.C -> "远用矫正条件不符合标准，不做标准调节幅度测量"
+                    clearBelowMin -> "两次移近均在 12 cm 以内仍清晰，双眼调焦正常"
                     early -> "调节能力明显低于同龄最低参考，也不够舒适阅读"
                     ampStatus == EvidenceStatus.ABNORMAL -> "调节能力明显低于同龄最低参考（${fmt(minAmp!!)} D）"
                     ampStatus == EvidenceStatus.UNCERTAIN -> "调节能力略低于同龄参考，但在测量误差范围内"
                     else -> "调节能力不低于同龄最低参考（${fmt(minAmp!!)} D）"
                 },
-                if (!standard) listOf("检查路径 ${path.code}：${path.title}") else buildList {
+                if (clearBelowMin) listOf("双眼两次均 < 12 cm，未测到模糊点，不用 12 cm 反推调节年龄。")
+                else if (!standard) listOf("检查路径 ${path.code}：${path.title}") else buildList {
                     eyes.forEach { e ->
                         add("${e.eye.label}：${e.values.joinToString(" / ") { fmt(it) }} D → 平均 ${fmt(e.mean!!)} D" +
                             "（标准差 ${e.sd?.let(::fmt) ?: "—"} D，考虑测距误差 ${e.rangeText}）")
@@ -224,7 +237,9 @@ object ScreeningAssessmentModel {
         )
         val findings = buildList {
             if (often) add("您经常需要把小字拿远才能看清，建议结合日常阅读距离和戴镜情况复查。")
-            if (standard) {
+            if (clearBelowMin) {
+                add("双眼两次移近至 12 cm 以内仍能看清，调焦正常。")
+            } else if (standard) {
                 add("$status：${eyes.joinToString("、") { "${it.eye.label}调节幅度约 ${fmt(it.mean!!)} D" }}（${PresbyopiaProtocol.PUSH_REPEATS} 次平均），" +
                     "同龄最低参考 ${fmt(minAmp!!)} D、平均 ${fmt(avgAmp!!)} D。")
                 add("40 cm 阅读需调节 ${fmt(PresbyopiaProtocol.READING_DEMAND_D)} D；舒适阅读一般需约 ${fmt(PresbyopiaProtocol.COMFORT_RESERVE_D)} D（保留一半储备），" +
@@ -236,7 +251,7 @@ object ScreeningAssessmentModel {
                 add("不同距离双眼视力：$curveText。")
             }
             if (reducedEyes.isNotEmpty()) add("${reducedEyes.joinToString("、") { it.label }}在 40 cm 处看近的视力低于 0.5，看小字可能吃力。")
-            if (standard) add(if (flipDone) "远近切换 60 秒完成 $cycles 个正确完整循环（50 → 25 → 50 cm）、答错 ${flip.count { !it.correct }} 次；" +
+            if (standard) add(if (flipDone) "远近切换 ${PresbyopiaProtocol.FLIPPER_SECONDS} 秒完成 $cycles 个正确完整循环（50 → 25 → 50 cm）、答错 ${flip.count { !it.correct }} 次；" +
                 "受手持移动速度影响，为探索性参考指标，暂无正常范围，不参与判断。" else "远近切换未完成：${state.flipperIncomplete ?: "未进行"}。")
             ampAge?.let { add("调节年龄参考约 ${it.toInt()} 岁（按平均调节幅度公式反推，未经验证，仅供参考）。") }
         }

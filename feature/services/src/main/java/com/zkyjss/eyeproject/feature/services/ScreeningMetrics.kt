@@ -37,8 +37,8 @@ internal object ScreeningHistory {
                 add("对比 $date（${current.fields[PresbyopiaIntake.TEST_STATE] ?: current.presbyopiaPath?.title ?: "同一戴镜方式"}）")
                 add(line("40 cm 双眼视力", "near_both_decimal", ""))
                 if (current.presbyopiaPath?.standardAmplitude == true) {
-                    add(line("调节幅度（较差眼）", "amplitude_d", "D"))
-                    add(line("远近切换正确循环", "flipper_cycles_per_min", "个"))
+                    add(line("调节幅度", "amplitude_d", "D"))
+                    add(line("远近切换正确循环（折算）", "flipper_cycles_per_min", "个/分"))
                 }
             }
             ScreeningKind.STRABISMUS -> listOf(

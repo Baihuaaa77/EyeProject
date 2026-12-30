@@ -27,6 +27,7 @@ final class EyeRuntime: ObservableObject {
         }
     }
     private var spokenPhase = ""
+    private var alignmentTaskCue = ""
     private var moveSpoken = false
     private var entrySpeechUntil = Date.distantPast
     private var lastPrompt = ""
@@ -280,6 +281,21 @@ final class EyeRuntime: ObservableObject {
             readQuestion(ScreeningInstructions.shared.pushSpeech)
             entrySpeechUntil = Date().addingTimeInterval(4.0)
         }
+        // 引导先于距离纠偏。遮盖动作切换时立即替换上一句，保持姿势时不重读。
+        let task = kind == "STRABISMUS" && !bool("stabilityInterrupted") &&
+            ["FIXATION", "FAR_FIXATION", "COVER", "PURSUIT"].contains(phase)
+        if task {
+            let cue = string("voiceCue")
+            if cue != alignmentTaskCue {
+                alignmentTaskCue = cue
+                readQuestion(cue)
+                entrySpeechUntil = Date().addingTimeInterval(4.5)
+            }
+            if phase == "COVER" && !bool("guidePending") { return }
+        } else {
+            if !alignmentTaskCue.isEmpty { entrySpeechUntil = .distantPast }
+            alignmentTaskCue = ""
+        }
         if phase == "Profile" || phase == "PROFILE" || Date() < entrySpeechUntil { return }
         if number("alignmentCountdown") > 0 {
             promptWork?.cancel()
@@ -291,7 +307,7 @@ final class EyeRuntime: ObservableObject {
         let aligning = !bool("guidePending") && !coverCue.isEmpty &&
             (phase == "NEAR_VISION" || (phase == "PUSH_UP" && string("pushStage") == "READY"))
         let base: String
-        if preview {
+        if preview || task {
             base = ""
         } else if kind == "PRESBYOPIA" || kind == "STRABISMUS" {
             base = string("voiceCue")

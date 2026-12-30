@@ -21,10 +21,10 @@ object PresbyopiaMetrics {
                 }
                 val values = eyePoints.map { if (it.censored) PresbyopiaProtocol.MAX_AMPLITUDE_D else 100.0 / it.distanceCm }
                 add("${eye.label}移近法近点：${eyePoints.joinToString("、") { p -> if (p.censored) "< ${PresbyopiaProtocol.PUSH_MIN_CM.toInt()} cm" else "%.1f cm".reportFormat(p.distanceCm) + (p.speedCmPerSec?.let { "（%.1f cm/秒）".reportFormat(it) } ?: "") }}" +
-                    "；调节幅度平均 ${"%.2f D".reportFormat(values.average())}")
+                    if (eyePoints.all { it.censored }) "；两次均仍清晰" else "；调节幅度平均 ${"%.2f D".reportFormat(values.average())}")
             }
             if (flip.isNotEmpty() || flipperIncomplete != null) add(if (flipperIncomplete != null) "远近切换未完成：$flipperIncomplete" else
-                "远近切换（50/25 cm）：60 秒 ${PresbyopiaProtocol.flipperCycles(flip)} 个正确完整循环；错误 ${flip.count { !it.correct }} 次；平均移动稳定 ${flip.mapNotNull { it.movementMs }.average().takeIf { !it.isNaN() }?.let { "%.0f ms".reportFormat(it) } ?: "—"}；平均反应 ${flip.mapNotNull { it.clarityMs }.average().takeIf { !it.isNaN() }?.let { "%.0f ms".reportFormat(it) } ?: "—"}")
+                "远近切换（50/25 cm）：${PresbyopiaProtocol.FLIPPER_SECONDS} 秒 ${PresbyopiaProtocol.flipperCycles(flip)} 个正确完整循环；错误 ${flip.count { !it.correct }} 次；平均移动稳定 ${flip.mapNotNull { it.movementMs }.average().takeIf { !it.isNaN() }?.let { "%.0f ms".reportFormat(it) } ?: "—"}；平均反应 ${flip.mapNotNull { it.clarityMs }.average().takeIf { !it.isNaN() }?.let { "%.0f ms".reportFormat(it) } ?: "—"}")
         }
     }
 }

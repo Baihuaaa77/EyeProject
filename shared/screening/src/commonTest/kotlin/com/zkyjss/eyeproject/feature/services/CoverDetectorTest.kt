@@ -263,7 +263,7 @@ class CoverDetectorTest {
     }
 
     private fun rightEyeAt(cm: Float) =
-        atDistance(face(left = 0f, leftClosed = true), 400f * 1.17f / cm)
+        atDistance(face().copy(leftEye = null, leftOptical = null), 400f * 1.17f / cm)
 
     private suspend fun TestScope.pushTrialAt(
         cm: Float,
@@ -303,11 +303,43 @@ class CoverDetectorTest {
         session.engine.close()
     }
 
+    @Test fun pushBlinkFreezesOnlyDisplayAndCannotTriggerEndpoint() = runTest {
+        val session = pushTrialAt(18f)
+        val engine = session.engine
+        val traceSize = engine.pushTrace.size
+        for (blink in listOf(face(leftClosed = true), face(closed = true), face(rightClosed = true))) {
+            session.feed(atDistance(blink, 400f * 1.17f / 11f))
+            runCurrent()
+            assertEquals(18f, engine.state.value.distanceCm, 0.01f)
+            assertTrue(engine.state.value.pushDistanceReady)
+            engine.markPushBlur()
+            advanceTimeBy(100)
+        }
+        assertEquals(traceSize, engine.pushTrace.size)
+        assertTrue(engine.state.value.nearPoints.isEmpty())
+        assertEquals(PushStage.APPROACH, engine.state.value.pushStage)
+        val close = atDistance(face(), 400f * 1.17f / 11f)
+        feedFor(session, close, 300)
+        assertTrue(engine.state.value.nearPoints.isEmpty())
+        feedFor(session, close, 100)
+        assertTrue(engine.state.value.nearPoints.single().censored)
+        engine.close()
+    }
+
+    @Test fun pushLongClosureExpiresInsteadOfRefreshingDisplay() = runTest {
+        val session = pushTrialAt(18f)
+        feedFor(session, face(closed = true), 600)
+        assertFalse(session.engine.state.value.pushDistanceReady)
+        assertEquals(0f, session.engine.state.value.distanceCm)
+        assertTrue(session.engine.state.value.nearPoints.isEmpty())
+        session.engine.close()
+    }
+
     @Test fun pushUsesVisibleEyeWhenOtherEyeIsLost() = runTest {
         val session = pushTrialAt(23.5f)
         val sample = rightEyeAt(21f)
         val refined = sample.copy(
-            leftEye = sample.leftEye!!.copy(refinedIrisDiameterPx = 36f),
+            leftEye = face().leftEye!!.copy(irisPoints = listOf(Point2f(-1f, 38f)), refinedIrisDiameterPx = 36f),
             rightEye = sample.rightEye!!.copy(refinedIrisDiameterPx = 400f * 1.17f / 23.5f),
         )
         feedFor(session, refined, 1_200)

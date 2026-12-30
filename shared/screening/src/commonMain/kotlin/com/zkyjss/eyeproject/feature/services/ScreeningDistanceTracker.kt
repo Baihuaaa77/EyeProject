@@ -16,7 +16,12 @@ class ScreeningDistanceTracker {
     private data class Sample(val timeMs: Long, val distanceCm: Float)
     private val samples = ArrayDeque<Sample>()
 
-    fun clear() = samples.clear()
+    private var beforeBlink: Sample? = null
+
+    fun clear() {
+        samples.clear()
+        beforeBlink = null
+    }
 
     fun add(timeMs: Long, distanceCm: Float) {
         if (distanceCm !in MEASURABLE_CM) return
@@ -33,12 +38,22 @@ class ScreeningDistanceTracker {
     }
 
     /** 移近途中不能跟固定距离的视力题一样容忍缺帧，重新入镜后单独积累新样本。 */
-    internal fun addPushFrame(timeMs: Long, distanceCm: Float) {
+    internal fun heldPushDistance(nowMs: Long): Float? =
+        beforeBlink?.takeIf { nowMs - it.timeMs in 0L..IrisBlinkGate.MAX_HOLD_MS }?.distanceCm
+
+    internal fun addPushFrame(timeMs: Long, distanceCm: Float, blinking: Boolean = false) {
+        if (blinking) {
+            // 只保留最后实测的显示值。睁眼后必须重新积累三帧，不能跨眨眼确认终点。
+            pushDistance(timeMs)?.let { beforeBlink = Sample(samples.last().timeMs, it) }
+            samples.clear()
+            return
+        }
         val last = samples.lastOrNull()
         if (distanceCm !in MEASURABLE_CM || (last != null && timeMs - last.timeMs !in 1L..CoverDetector.MAX_FRAME_GAP_MS)) {
             clear()
         }
         add(timeMs, distanceCm)
+        if (samples.size >= 3 || heldPushDistance(timeMs) == null) beforeBlink = null
     }
 
     /** 终点跟随最近三帧，当前帧不可靠时不接受先前的中位数。 */

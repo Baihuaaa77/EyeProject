@@ -349,6 +349,8 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             retryMissingDistance()
             return@with
         }
+        // 暂停更新显示和语音，短暂眨眼不算丢失，也不延长有效读数的时限。
+        if (distanceTracker.heldPushDistance(now) != null) return@with
         val cm = distanceTracker.pushDistance(now)
         if (cm != null && fromFrame) lastPushReadingMs = now
         if (s.pushDistanceReady != (cm != null)) {
@@ -400,6 +402,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
         if (s.step != ScreeningStep.PUSH_UP || s.pushStage != PushStage.APPROACH || !s.trialVisible ||
             s.pausedForBackground || helpSession.paused) return@with
         val now = frameMs ?: platform.nowMs()
+        if (distanceTracker.heldPushDistance(now) != null) return@with
         val distance = distanceTracker.pushDistance(now)
         if (!s.pushDistanceReady || distance == null) {
             retryMissingDistance()
@@ -545,7 +548,7 @@ internal class PresbyopiaStateMachine(private val host: ScreeningEngine) {
             _state.update { it.copy(step = ScreeningStep.FLIPPER, guidePending = true, trialIndex = 0, direction = Random.nextInt(4),
                 visionLevel = PresbyopiaProtocol.FLIPPER_LEVEL, trialVisible = false, visionEye = VisionEye.BOTH,
                 secondsLeft = PresbyopiaProtocol.FLIPPER_SECONDS, flipperCheck = false, flipperIncomplete = null,
-                instruction = "可选：在 50 cm 与 25 cm 之间来回移动手机，停稳后点选 E 的开口方向，限时 60 秒。", warning = null) }
+                instruction = "可选：在 50 cm 与 25 cm 之间来回移动手机，停稳后点选 E 的开口方向，限时 ${PresbyopiaProtocol.FLIPPER_SECONDS} 秒。", warning = null) }
         }
     }
 

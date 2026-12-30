@@ -33,7 +33,9 @@ class SharedParityTest {
         assertEquals(5.0,result.features["amplitude_d"])
         assertEquals(0.0,result.features["add_d"])
         // 8 题全对：50→25→50 完整循环 3 个
-        assertEquals(3.0,result.features["flipper_cycles_per_min"])
+        assertEquals(30.0, result.features["flipper_seconds"])
+        assertEquals(3.0, result.features["flipper_cycles"])
+        assertEquals(6.0, result.features["flipper_cycles_per_min"])
     }
     @Test fun presbyopiaGestureHonorsDistanceAndRecordsAnswerSource() = runTest {
         var now = 1_000L

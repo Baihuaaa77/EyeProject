@@ -45,12 +45,12 @@ object PresbyopiaProtocol {
 
     /**
      * 远近动态焦点转换（专家：探索性评估，不等同于临床调节灵敏度，暂不设正常与异常阈值）：
-     * 50 cm 与 25 cm 交替，60 秒内记正确完整循环（50 → 25 → 50 两处都答对）、错误次数与未完成原因。
+     * 50 cm 与 25 cm 交替，30 秒内记正确完整循环（50 → 25 → 50 两处都答对）、错误次数与未完成原因。
      * 开始计时前先在两个距离各确认能看清视标（各 [FLIPPER_CHECK_TRIES] 次机会）；近端看不清记为未达到测试条件。
      */
     const val FLIPPER_FAR_CM = 50f
     const val FLIPPER_NEAR_CM = 25f
-    const val FLIPPER_SECONDS = 60
+    const val FLIPPER_SECONDS = 30
     const val FLIPPER_LEVEL = 0.2f
     const val FLIPPER_CHECK_TRIES = 2
 

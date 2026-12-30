@@ -119,7 +119,9 @@ fun screeningVoiceCue(s: ScreeningState): String {
     if (s.stabilityInterrupted) return s.stabilityReason ?: s.instruction
     if (s.glassesCheckPending) return screeningGuideText(s)
     if (s.resolutionAdvancePending) return "已测到手机能显示的最小视标，请继续。"
+    if (s.step == ScreeningStep.FIXATION) return "盯住屏幕中央的萤火虫。"
     if (s.step == ScreeningStep.FAR_FIXATION) return ScreeningInstructions.farTarget
+    if (s.step == ScreeningStep.COVER && s.guidePending) return "盯住屏幕中央的萤火虫，按语音提示遮盖和移开。"
     if (s.step == ScreeningStep.COVER && !s.guidePending) {
         // 动作间隔仅约一秒半，只读动作口令，避免跨到下一步。
         return when (val cue = coverSpokenPrompt(s)) {

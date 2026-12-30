@@ -173,8 +173,22 @@ private fun ScreeningScreen(kind: ScreeningKind, onBack: () -> Unit, onEditSubje
     }
     val canRemind = s.alignmentCountdown == 0 && !s.stabilityInterrupted && (kind == ScreeningKind.STRABISMUS ||
         (!s.guidePending && s.warning == null && s.presbyopiaCoverHint == null && !s.nearRetryRequired))
-    SpeakTestPrompts(voice, voiceEnabled && !settingsOpen && !helpOpen, if (s.step == ScreeningStep.ENVIRONMENT) "" else screeningVoiceCue(s),
-        guidanceDistance, allowDistanceReminder = canRemind)
+    // 任务口令先播，不让测距稳定等待或频繁变化的距离提醒吞掉指令。
+    val cue = if (s.step == ScreeningStep.ENVIRONMENT) "" else screeningVoiceCue(s)
+    val taskCue = kind == ScreeningKind.STRABISMUS && !s.stabilityInterrupted &&
+        s.step in setOf(ScreeningStep.FIXATION, ScreeningStep.FAR_FIXATION, ScreeningStep.COVER, ScreeningStep.PURSUIT)
+    val promptEnabled = voiceEnabled && !settingsOpen && !helpOpen
+    var teaching by remember(s.step, cue) { mutableStateOf(taskCue) }
+    LaunchedEffect(taskCue, cue, promptEnabled) {
+        if (taskCue && promptEnabled && cue.isNotBlank()) {
+            voice.speak(cue)
+            delay(4_500L)
+        }
+        teaching = false
+    }
+    val protectCue = taskCue && (teaching || (s.step == ScreeningStep.COVER && !s.guidePending))
+    SpeakTestPrompts(voice, promptEnabled, if (taskCue) "" else cue,
+        guidanceDistance, allowDistanceReminder = canRemind && !protectCue)
     DisposableEffect(viewModel, voice) { onDispose { viewModel.stopCamera(); voice.close() } }
     DisposableEffect(kind, context) {
         val window = (context as? Activity)?.window
