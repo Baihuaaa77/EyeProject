@@ -45,7 +45,7 @@ private fun peakOffset(l: Double, c: Double, r: Double): Double {
     return if (d < -1e-8) (0.5*(l-r)/d).coerceIn(-0.5,0.5) else 0.0
 }
 
-private fun refine(img: FloatArray, p: XY): XY {
+internal fun refine(img: FloatArray, p: XY): XY {
     var best = -1
     for (y in floor(p.y-1.6).toInt()..ceil(p.y+1.6).toInt()) {
         for (x in floor(p.x-1.6).toInt()..ceil(p.x+1.6).toInt()) {
@@ -60,7 +60,7 @@ private fun refine(img: FloatArray, p: XY): XY {
 }
 
 /** 竖向双灯只补偿竖直分量。在眼区外围做小范围高通相关，屏蔽虹膜与眼部明灭。 */
-private fun LightMeans.pursuit(radius: Double, predicted: Double): Double {
+internal fun LightMeans.pursuit(radius: Double, predicted: Double): Double {
     val a = dog(upper)
     val b = dog(lower)
     val scores = DoubleArray(11)
@@ -140,22 +140,4 @@ internal fun LightMeans.prepare(
     val points = anchors(circle,predicted,net,time) ?: return null
     val fit = time.prepare(track,off,points.upper,points.lower,lag) ?: return null
     return PreparedReflection(this,circle,points,fit)
-}
-
-internal fun PreparedReflection.solve(time: DualCodeTiming): SymmetricEyeSolution? {
-    val track = means.track
-    val counts = means.counts
-    val verify = time.verify(track,means.off,points.upper,points.lower,fit) ?: return null
-    val train = track.frames.takeWhile { it.frame.timeMs < time.split }
-    val offset = train.map { it.pos }.middle() - train.map { it.original }.middle()
-    val radius = circle.radius
-    val a = (points.upper-center+offset)*(1/radius)
-    val b = (points.lower-center+offset)*(1/radius)
-    val refined = (circle.p-center+offset)*(1/radius)
-    return SymmetricEyeSolution(
-        a.x,a.y,b.x,b.y,refined.x,refined.y,points.score,points.residual,
-        verify.train,verify.held,verify.wrong,verify.passed,
-        circle.confidence >= 1.5 && points.residual <= 1.5 && (points.neural || points.score >= 1.8),
-        counts[1],counts[2],counts[0],verify.lag,track.neural,points.neural,circle.confidence,fit.background != null,
-    )
 }

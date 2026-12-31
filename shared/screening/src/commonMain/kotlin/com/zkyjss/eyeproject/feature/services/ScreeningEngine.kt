@@ -94,7 +94,7 @@ class ScreeningEngine(platform: ScreeningPlatform, internal val scope: Coroutine
         return scope.async(Dispatchers.Default) {
             try {
                 val networks = platform.eyeNetworks() ?: return@async null
-                SymmetricDualCodeAnalyzer.analyzeStage(
+                SymmetricDualCodeAnalyzer.analyzeStageAsync(
                     images, lights, start, camera, far, networks,
                     if (far) StrabismusProtocol.FAR_SETTLE_MS else 0L,
                 )

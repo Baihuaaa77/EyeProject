@@ -76,7 +76,7 @@ internal class ScreeningResultWriter(private val host: ScreeningEngine) {
                         if (s.kind == ScreeningKind.STRABISMUS) {
                             put("stimulusSource", "symmetric-vertical-dual-pos-v40")
                             put("acquisitionVersion", "strabismuslab-v40-source-time-2")
-                            put("opticsAlgorithm", "v45-dual-cover")
+                            put("opticsAlgorithm", "v46-v40-motion-cover")
                             put("coverCode", RecordObject().apply {
                                 put("scheme",CodedCover.SCHEME)
                                 put("verified",cover?.verified == true)
@@ -262,6 +262,14 @@ private fun SymmetricStageAnalysis.diagnosticRecord() = RecordObject().apply {
             put("neuralTracking",eye.neuralTracking)
             put("neuralGlint",eye.neuralGlint)
             put("localBackground",eye.localBackground)
+            eye.evidence?.let {
+                put("earlyPolarity",it.earlyPolarity)
+                put("latePolarity",it.latePolarity)
+                put("lampOrderScore",it.orderScore)
+                put("lampOrderRank",it.orderRank)
+                put("axisVotes",it.axisVotes)
+                put("candidateCount",it.candidates)
+            }
             put("irisConfidence",eye.irisConfidence)
             put("trainR",eye.trainR)
             put("heldOutR",eye.heldOutR)

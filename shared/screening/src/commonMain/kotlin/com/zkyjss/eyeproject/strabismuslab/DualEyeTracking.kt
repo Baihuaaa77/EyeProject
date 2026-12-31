@@ -144,12 +144,21 @@ internal fun EyeTrack.weights(train: List<AlignedEye>): DoubleArray {
     val motion = train.motion()
     val med = motion.mid()
     val mad = motion.map { abs(it-med) }.mid()*1.4826+0.5
-    val core = (0 until N).filter { i -> hypot((i%W-CX).toDouble(),(i/W-CY).toDouble()) <= 1.15*radius }
+    val core = IntArray(N)
+    var count = 0
+    val limit = 1.15*radius
+    for (i in 0 until N) {
+        val x = i%W-CX
+        val y = i/W-CY
+        if (x*x+y*y <= limit*limit) core[count++] = i
+    }
     return DoubleArray(train.size) { i ->
         val f = train[i]
         val ratio = f.area / area
         val vis = if (ratio < 0.55) ratio*0.2 else min(1.0,ratio)
-        val sat = core.count { f.image[it].gray() >= 235 }.toDouble() / core.size
+        var saturated = 0
+        for (j in 0 until count) if (f.image[core[j]].gray() >= 235) saturated++
+        val sat = saturated.toDouble()/count
         val z = max(0.0,(motion[i]-med)/mad)
         (vis*exp(-3.5*sat-0.35*z*z)).coerceIn(0.02,1.0)
     }

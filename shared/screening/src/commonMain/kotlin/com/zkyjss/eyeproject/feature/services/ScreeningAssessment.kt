@@ -47,7 +47,7 @@ data class ScreeningAssessment(
 
 object ScreeningAssessmentModel {
     /** 双眼时空验真、恒亮遮盖跟踪和分段拒判。 */
-    const val VERSION = "strabismuslab-sym-v45-dual-cover"
+    const val VERSION = "strabismuslab-sym-v46-v40-motion-cover"
 
     /**
      * 老视规则 4。双眼移近两次，按调节幅度取均值。阅读困难辅助提示复核，不改变分流。
@@ -291,6 +291,7 @@ object ScreeningAssessmentModel {
         return with(sample) {
             when {
                 !bothCodeVerified -> "${stage}时${which(left.codeVerified, right.codeVerified)}反光未能匹配双灯变化"
+                left.spatialVerified && right.spatialVerified && !bothSpatialVerified -> "${stage}时双灯反光方向不稳定"
                 !bothSpatialVerified -> "${stage}时${which(left.spatialVerified, right.spatialVerified)}反光位置不稳定"
                 effectiveFrames < SymmetricDualCodeProtocol.MIN_LIT_FRAMES -> "${stage}仅取得 $effectiveFrames 帧，需要至少 ${SymmetricDualCodeProtocol.MIN_LIT_FRAMES} 帧"
                 originalAsymmetry != null && !calibrated -> "${stage}双眼反光已确认（$effectiveFrames 帧），缺少遮盖参考，暂不能计算眼位"

@@ -3,7 +3,7 @@ package com.zkyjss.eyeproject.strabismuslab
 /** 3B 的原始五类标签及加权所需概率。背景、巩膜、虹膜、上睑、下睑依次为 0..4。 */
 class EyeMask(val labels: ByteArray, val iris: FloatArray, val upperLid: FloatArray)
 
-/** 灰度图均为 160×96，按行排列。推理不可用或输出异常时返回 null。 */
+/** 灰度图均为 160×96，按行排列。两眼可并行推理，每次调用独立持有张量。推理不可用或输出异常时返回 null。 */
 interface EyeNetworks {
     fun iris(gray: ByteArray): EyeMask?
     fun glint(on: ByteArray, off: ByteArray): FloatArray?

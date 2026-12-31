@@ -3,6 +3,7 @@ package com.zkyjss.eyeproject.feature.services
 import com.zkyjss.eyeproject.core.sync.Explanations
 import com.zkyjss.eyeproject.core.sync.RecordQuality
 import com.zkyjss.eyeproject.core.sync.RecordSummaries
+import com.zkyjss.eyeproject.strabismuslab.DualGlintEvidence
 import com.zkyjss.eyeproject.strabismuslab.SymmetricEyeSolution
 import com.zkyjss.eyeproject.strabismuslab.SymmetricStageAnalysis
 import com.zkyjss.eyeproject.strabismuslab.HorizontalZero
@@ -16,6 +17,7 @@ internal fun verifiedStage(h: Double = 0.0, v: Double = 0.0, sigma: Double = 1.0
         irisRefineShiftRelX = 0.0, irisRefineShiftRelY = 0.0, jointScore = 3.0, shiftResidualPx = 0.2,
         trainR = 0.8, heldOutR = 0.75, maxWrongR = 0.2, codeVerified = true, spatialVerified = true,
         l1Frames = frames / 2, l2Frames = frames / 2, offFrames = frames,
+        evidence = DualGlintEvidence(.7,.6,.6,1,2,1),
     )
     return SymmetricStageAnalysis(h, v, h, h, v, v, 0.0, sigma, 1.0, 40.0, eye, eye, frames)
 }
@@ -34,6 +36,14 @@ internal fun releaseFrames() = releaseMarks().flatMap { mark ->
 }
 
 class VerifiedPositionTest {
+    @Test fun verticalAxisNeedsThreeIndependentVotes() {
+        val stage = verifiedStage()
+        val one = stage.left.copy(evidence = stage.left.evidence!!.copy(axisVotes = 1))
+        assertTrue(stage.copy(left = one).fullyVerified)
+        assertFalse(stage.copy(left = one, right = one).fullyVerified)
+        assertFalse(stage.copy(right = one.copy(evidence = null)).fullyVerified)
+    }
+
     private fun assess(
         near: SymmetricStageAnalysis? = verifiedStage(), far: SymmetricStageAnalysis? = verifiedStage(),
         frames: List<EyeMotionSample> = releaseFrames(), marks: List<CoverMark> = releaseMarks(),

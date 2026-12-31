@@ -12,6 +12,16 @@ class DualCodeTimingTest {
     private fun frame(t: Long, cm: Float = 33f) = SymmetricObsFrame(
         t,cm,0.020,-1f,2160,3840,1360f,1920f,80f,null,true,940f,1920f,80f,null,true)
 
+    @Test fun exactIdentityAndBrightnessThresholds() {
+        assertTrue(LampOrder(.01,643).passed)
+        assertFalse(LampOrder(.01,644).passed)
+        assertFalse(LampOrder(0.0,1).passed)
+        assertFalse(Verification(44.0,.35,.30,.15).passed)
+        assertTrue(Verification(44.0,.35,.30,.149).passed)
+        assertFalse(Verification(44.0,.349,.30,.10).passed)
+        assertFalse(Verification(44.0,.35,.299,.10).passed)
+    }
+
     @Test fun exposureStraddlingRealDisplayCallbackIsExcludedFromMeans() {
         val change = ticks[6].timeMs
         assertEquals(-1,clock.slot(frame(change+40),40.0))
@@ -24,7 +34,7 @@ class DualCodeTimingTest {
     @Test fun freezeTrainingAndRejectUnrelatedHeldOutCode() {
         val pos = XY(80.0,48.0)
         val p2 = XY(80.0,51.0)
-        fun track(shift: Int): EyeTrack {
+        fun track(shift: Int, swapHeld: Boolean = false): EyeTrack {
             val observations = (0 until 240).map { i ->
                 val t = 1000L+i*100/3
                 val chip = ticks.lastOrNull { it.timeMs <= t-40 }?.chip
@@ -33,7 +43,8 @@ class DualCodeTimingTest {
                 // 固定亮斑比真实双灯更亮，模拟网络给出了高置信度的错误坐标。
                 image[40*W+90] = 249.toByte()
                 image[43*W+90] = 247.toByte()
-                if (slot > 0) image[(if(slot==1) 48 else 51)*W+80] = 180.toByte()
+                val lamp = if (swapHeld && t>=5000 && slot!=0) 3-slot else slot
+                if (lamp > 0) image[(if(lamp==1) 48 else 51)*W+80] = 180.toByte()
                 AlignedEye(frame(t),pos,pos,image,800.0,0.0)
             }
             return EyeTrack(observations,20.0,true,0.5)
@@ -54,12 +65,27 @@ class DualCodeTimingTest {
             override fun glint(on: ByteArray, off: ByteArray) =
                 floatArrayOf(90f, if (calls++ % 2 == 0) 40f else 43f, .99f)
         }
-        fun solve(trace: EyeTrack) = assertNotNull(trace.means(clock,40.0)?.prepare(clock,IrisCircle(pos,20.0,10.0),3.0,net,40.0)?.solve(clock))
+        fun solve(trace: EyeTrack) = assertNotNull(trace.means(clock,40.0)?.prepare(clock,IrisCircle(pos,20.0,10.0),3.0,net,40.0)?.solve(clock,3.0))
         val recovered = solve(a)
         assertFalse(recovered.neuralGlint)
         assertTrue(kotlin.math.abs(recovered.glint1RelX) < .02)
         assertTrue(recovered.codeVerified && recovered.spatialVerified)
-        assertFalse(solve(b).codeVerified)
+        val evidence = assertNotNull(recovered.evidence)
+        assertEquals(1,evidence.orderRank)
+        assertEquals(2,evidence.axisVotes)
+        val shifted = solve(b)
+        assertFalse(shifted.codeVerified)
+        // 留出段灯号互换时，亮灭依旧完全正确。前段位置和时延不能据此更换。
+        val swapped = solve(track(0,swapHeld=true))
+        assertTrue(Verification(swapped.verificationLagMs,swapped.trainR,swapped.heldOutR,swapped.maxWrongR).passed)
+        assertFalse(swapped.codeVerified)
+        assertTrue(assertNotNull(swapped.evidence).latePolarity < 0)
+        for (invalid in listOf(shifted,swapped)) {
+            assertEquals(recovered.verificationLagMs,invalid.verificationLagMs)
+            assertEquals(recovered.glint1RelX,invalid.glint1RelX)
+            assertEquals(recovered.glint2RelY,invalid.glint2RelY)
+            assertEquals(recovered.trainR,invalid.trainR)
+        }
 
     }
 

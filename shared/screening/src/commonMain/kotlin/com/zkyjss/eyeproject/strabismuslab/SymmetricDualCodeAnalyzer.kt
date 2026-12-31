@@ -4,6 +4,11 @@ import com.zkyjss.eyeproject.core.model.EyeRegion
 import com.zkyjss.eyeproject.feature.services.StrabismusProtocol
 import kotlin.math.abs
 import kotlin.math.min
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 /** 前置相机内参与光源相对镜头物理偏移（单位：mm，非镜像相机坐标系：+x 向右，+y 向下）。 */
 data class LabCameraIntrinsics(
@@ -119,6 +124,7 @@ data class SymmetricEyeSolution(
     val neuralGlint: Boolean = false,
     val irisConfidence: Double = 0.0,
     val localBackground: Boolean = false,
+    val evidence: DualGlintEvidence? = null,
 )
 
 data class SymmetricStageAnalysis(
@@ -142,13 +148,38 @@ data class SymmetricStageAnalysis(
     val calibrated: Boolean = false,
 ) {
     val bothCodeVerified: Boolean get() = left.codeVerified && right.codeVerified
-    val bothSpatialVerified: Boolean get() = left.spatialVerified && right.spatialVerified
+    val bothSpatialVerified: Boolean get() = left.spatialVerified && right.spatialVerified &&
+        (left.evidence?.axisVotes ?: 0)+(right.evidence?.axisVotes ?: 0) >= 3
     val fullyVerified: Boolean get() = bothCodeVerified && bothSpatialVerified && horizontalConsistent
 }
 
-/** EXP-022 双眼联合拟合，按 EXP-027 隔离前段选点和后段验真。 */
+/** EXP-232 竖向双灯。前段锁点，留出段独立验亮灭、灯序和方向，再做双眼光学反演。 */
 object SymmetricDualCodeAnalyzer {
+    // 看近和看远共用两个工作槽，避免阶段交叠时争抢相机和界面线程。
+    private val workers = Dispatchers.Default.limitedParallelism(2)
+
+    /** 兼容既有同步回放入口。应用本身通过挂起接口继承页面的取消信号。 */
     fun analyzeStage(
+        frames: List<SymmetricObsFrame>, ticks: List<SymmetricDisplayTick>, stageStartMs: Long,
+        intrinsics: LabCameraIntrinsics, farFixation: Boolean, networks: EyeNetworks, settleMs: Long = 0L,
+    ): SymmetricStageAnalysis? = runBlocking {
+        analyzeStageAsync(frames,ticks,stageStartMs,intrinsics,farFixation,networks,settleMs)
+    }
+
+    internal suspend fun analyzeStageAsync(
+        frames: List<SymmetricObsFrame>, ticks: List<SymmetricDisplayTick>, stageStartMs: Long,
+        intrinsics: LabCameraIntrinsics, farFixation: Boolean, networks: EyeNetworks, settleMs: Long = 0L,
+    ): SymmetricStageAnalysis? = withContext(workers) {
+        analyze(frames,ticks,stageStartMs,intrinsics,farFixation,networks,settleMs)
+    }
+
+    private suspend fun <T> bothEyes(block: (Boolean) -> T): Pair<T,T> = coroutineScope {
+        val left = async { block(true) }
+        val right = block(false)
+        left.await() to right
+    }
+
+    private suspend fun analyze(
         frames: List<SymmetricObsFrame>,
         ticks: List<SymmetricDisplayTick>,
         stageStartMs: Long,
@@ -169,10 +200,16 @@ object SymmetricDualCodeAnalyzer {
         }.sortedBy { it.timeMs }.distinctBy { it.timeMs }
         val train = sorted.takeWhile { it.timeMs < split }
         if (train.size < 12 || sorted.size-train.size < 12) return null
-        val left = trackEye(sorted,true,split,networks) ?: return null
-        val right = trackEye(sorted,false,split,networks) ?: return null
+        // 两眼只共享只读帧和模型，单眼工作区、纹理、时延和验码权重相互独立。
+        val (lFit,rFit) = bothEyes { isLeft ->
+            val track = trackEye(sorted,isLeft,split,networks) ?: return@bothEyes null
+            val lag = time.fit(track) ?: return@bothEyes null
+            track to lag
+        }
+        val (left,leftLag) = lFit ?: return null
+        val (right,rightLag) = rFit ?: return null
         if (left.scale != right.scale) return null
-        val initialLag = ((time.fit(left) ?: return null)+(time.fit(right) ?: return null))/2
+        val initialLag = (leftLag+rightLag)/2
         val z = 10*train.map { it.distanceCm.toDouble() }.average()
         val predicted = intrinsics.fy*left.scale*3.9/(z+3.9)*SymmetricDualCodeProtocol.DELTA_Y_MM/z
 
@@ -200,8 +237,7 @@ object SymmetricDualCodeAnalyzer {
         val (l,r) = refined ?: first
         val lc = l.circle
         val rc = r.circle
-        val leftSol = l.solve(time) ?: return null
-        val rightSol = r.solve(time) ?: return null
+        val (leftSol,rightSol) = bothEyes { (if (it) l else r).solve(time,predicted) }
         val leftDiamMed = 2*lc.radius/left.scale
         val rightDiamMed = 2*rc.radius/right.scale
         val lmp = left.frames.takeWhile { it.frame.timeMs < split }.map { it.original }.middle()

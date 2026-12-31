@@ -1,5 +1,6 @@
 package com.zkyjss.eyeproject.feature.services
 
+import com.zkyjss.eyeproject.strabismuslab.DualGlintEvidence
 import com.zkyjss.eyeproject.strabismuslab.SymmetricEyeSolution
 import com.zkyjss.eyeproject.strabismuslab.SymmetricStageAnalysis
 import kotlin.math.cos
@@ -10,7 +11,8 @@ import org.junit.Test
 
 /** 测试报告的双灯输入，模拟两眼均已验真。 */
 internal fun verifiedEyeStage(horizontal: Double): SymmetricStageAnalysis {
-    val eye = SymmetricEyeSolution(0.0, 0.0, 0.0, 0.08, 0.0, 0.0, 3.0, 0.2, 0.8, 0.75, 0.2, true, true, 30, 30, 60)
+    val eye = SymmetricEyeSolution(0.0, 0.0, 0.0, 0.08, 0.0, 0.0, 3.0, 0.2, 0.8, 0.75, 0.2, true, true, 30, 30, 60,
+        evidence = DualGlintEvidence(.7,.6,.6,1,2,1))
     return SymmetricStageAnalysis(horizontal, 0.0, horizontal, horizontal, 0.0, 0.0, 0.0, 1.0, 1.0, 40.0, eye, eye, 60)
 }
 

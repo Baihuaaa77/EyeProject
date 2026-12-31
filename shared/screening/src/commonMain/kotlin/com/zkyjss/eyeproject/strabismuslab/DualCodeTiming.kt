@@ -13,6 +13,7 @@ internal class DualCodeTiming(val ticks: List<SymmetricDisplayTick>, val split: 
         }
         return lo-1
     }
+    fun chipAtExposure(t: Double) = ticks.getOrNull(index(t))?.chip ?: -1
     private fun exposure(f: SymmetricObsFrame) = (1000*f.exposureSec).coerceIn(4.0,33.0)
     fun slot(f: SymmetricObsFrame, lag: Double): Int {
         val half = exposure(f)*0.5+10
